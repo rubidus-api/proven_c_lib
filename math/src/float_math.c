@@ -1054,6 +1054,42 @@ static u64 fm_atan2(u64 yb, u64 xb, bool s) {
     }
     if (x.cls == FC_ZERO) return fm_pi_mult(2, y.neg, s);
     if (x.cls == FC_INF) return x.neg ? fm_pi_mult(4, y.neg, s) : (y.neg ? FMT_SIGNB(s) : 0);
+    /*
+     * x > 0 and |y/x| below 2^-100: atan2 is q (1 - q^2/3 + ...), q = y/x, below q by less
+     * than 2^-200 of it - for a subnormal result less than the largest Ziv level resolves. When q is exactly halfway between two
+     * values (it can be: y/x is rational, and a subnormal result has few bits), the loop never
+     * decides and its last rounding may go up (pinax_lang's report: y = 0x0.000000ec6656bp-1022,
+     * x = 10, q exactly 24788311.5 units of 2^-1074). Decided with integers instead: q rounded
+     * once is the answer, except when q is the midpoint just below that rounding - ties to even
+     * went up - and the answer is the value below. q cannot lie nearer a midpoint than about
+     * 2^-106 of itself without being on it (its denominator is below 2^53), far above
+     * q^2/3.
+     */
+    if (!x.neg) {
+        mp_t yv, xv;
+        mp_set_u64(&yv, false, y.mant, y.ex, 2);
+        mp_set_u64(&xv, false, x.mant, x.ex, 2);
+        const proven_i64 ty = mp_top(&yv), tx = mp_top(&xv);
+        if (ty - tx < -101) {
+            const u64 sb = FMT_SIGNB(s);
+            u64 d = s ? proven_float32_to_bits(proven_float32_div(proven_float32_from_bits((proven_u32)(yb & ~sb)), proven_float32_from_bits((proven_u32)(xb & ~sb))))
+                      : proven_float_to_bits(proven_float_div(proven_float_from_bits(yb & ~sb), proven_float_from_bits(xb & ~sb)));
+            if (d) {
+                /* the midpoint of d - 1 and d, times |x|, against |y|, exactly */
+                const fm_val lo = fm_dec(d - 1, s), hi = fm_dec(d, s);
+                mp_t a1, a2, m, prod, ay;
+                if (lo.cls == FC_ZERO) mp_zero(&a1); else mp_set_u64(&a1, false, lo.mant, lo.ex, 2);
+                mp_set_u64(&a2, false, hi.mant, hi.ex, 2);
+                mp_add(&m, &a1, &a2, 3);
+                if (m.n) m.e -= 1;
+                mp_set_u64(&prod, false, x.mant, x.ex, 2);
+                mp_mul(&prod, &m, &prod, 6);
+                mp_set_u64(&ay, false, y.mant, y.ex, 2);
+                if (mp_cmp_abs(&prod, &ay) == 0) d -= 1;
+            }
+            return (y.neg ? sb : 0) | d;
+        }
+    }
     mp_t ym, xm, r;
     u64 out = 0;
     for (int i = 0; i < FM_LEVELS; i++) {

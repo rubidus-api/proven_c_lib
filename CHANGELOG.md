@@ -18,6 +18,19 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.123.1] - 2026-11-28
+
+### Fixed
+
+- `proven_float_atan2` on the integer path (every target without the FPU path, and
+  `PROVEN_FLOAT_SOFT` or `PROVEN_FLOAT_MATH_SMALL` builds) could round up when `y/x` was exactly
+  halfway between two results and below 2^-100. That happens for subnormal results such as
+  y = 0x0.000000ec6656bp-1022 with x = 10 (reported by pinax_lang). atan2 is just below y/x
+  there, by less than the multiple-precision levels resolve. Those cases are now decided with
+  integers: y/x rounded once, or the value below when y/x is the midpoint under that rounding.
+  On 40,000 binary64 inputs built on such midpoints, 1,535 were a unit too high before and none
+  are now; binary32 was not affected. The FPU path was right throughout.
+
 ## [0.123.0] - 2026-11-28
 
 ### Added
