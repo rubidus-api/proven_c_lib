@@ -18,6 +18,27 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.124.0] - 2026-11-29
+
+### Added
+
+- `PROVEN_FLOAT_DECIMAL_SMALL=1`, a build switch (`proven/float_config.h`) that leaves out the fast
+  paths of decimal conversion (Grisu3, Eisel-Lemire) and their tables; the exact big-integer path
+  answers instead, with the same digits, bits and errors. `float_decimal.o` goes from 48.9 to
+  14.5 KB (gcc -Os, x86-64). At -Os on the build machine, an everyday number prints in about 2 us
+  and parses in 0.3 us; a number with an exponent in the hundreds prints in about 45 us and parses
+  in 3 us (requested by pinax_lang).
+
+### Changed
+
+- The web site's first page is the project's home page, in English (`index.html`) and Korean
+  (`ko.html`): what the library is, its background, features and notes. The full contents and the
+  search are on each edition's own first page (`en/index.html`, `ko/index.html`), as before;
+  `scripts/site_root.py`, which repeated both contents on one page, is gone. `build-site.sh` needs
+  `DOC_HOME`.
+- The CRC size switches, `PROVEN_CRC32_SMALL` and `PROVEN_CRC64_SMALL`, are tested:
+  `test_unit_small_tables` compares both, and the new switch, with the default build.
+
 ## [0.123.1] - 2026-11-28
 
 ### Fixed

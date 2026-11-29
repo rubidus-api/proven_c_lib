@@ -1,4 +1,4 @@
-# Proven Freestanding 모드 (v0.123.1)
+# Proven Freestanding 모드 (v0.124.0)
 
 **6부 — 더 나아가기. 선행 조건: 2–5부, 그리고
 [6장](manual-06-execution-and-platform-ko.md).**
@@ -458,6 +458,21 @@ proven_u8str_append_fmt_grow(alloc, &s, "{}", PROVEN_ARG(3.14));
 Eisel-Lemire 빠른 경로는 큰 정수를 사용하지 않으므로, 일반적인 짧은 입력은 영향을
 받지 않는다. binary64 반올림 경계는 최대 767개의 유효 자릿수를 필요로 할 수 있으므로,
 병적으로 긴 십진수의 정확한 반올림이 중요할 때는 기본값(160)을 유지하라.
+
+### 빠른 경로의 표 없이
+
+`-DPROVEN_FLOAT_DECIMAL_SMALL=1`은 Grisu3와 Eisel-Lemire 경로, 그리고 그 표를 뺀다(x86-64, gcc
+-Os에서 약 34 KB). 출력과 파싱은 같은 자릿수와 같은 비트를 준다. Clinger 경로가 답하지 않는 것은
+모두 정확 경로가 답한다. 달라지는 것은 세 가지다.
+
+- **시간.** 일상적인 수는 출력에 약 2 us, 파싱에 0.3 us 걸린다. 지수가 수백인 수는 최대 약 45 us와
+  3 us다(x86-64, -Os).
+- **스택.** 이제 모든 변환이 정확 경로의 스택을 쓸 수 있다. 기본 `PROVEN_FLOAT_BIGINT_LIMBS`에서
+  최단 출력은 약 17 KB, 파싱은 약 10 KB다.
+- **limb 수.** 작은 `PROVEN_FLOAT_BIGINT_LIMBS`를 빠른 경로가 더는 가려 주지 않는다. 같은 비트라는
+  약속은 기본값 160에 대한 것이다.
+
+라이브러리 빌드 전체에 설정한다.
 
 ## 9. 호스티드 API 피하기
 

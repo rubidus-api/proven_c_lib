@@ -1,4 +1,4 @@
-# Proven Freestanding Mode (v0.123.1)
+# Proven Freestanding Mode (v0.124.0)
 
 **Part VI - Going further. Prerequisites: Parts II-V, and
 [Chapter 6](manual-06-execution-and-platform.md).**
@@ -462,6 +462,21 @@ within one ULP for longer inputs. The Clinger and Eisel-Lemire fast paths do not
 use the big integer, so typical short inputs are unaffected. Keep the default
 (160) when exact rounding of pathological long decimals matters, since a binary64
 rounding boundary can need up to 767 significant digits.
+
+### Without the fast paths' tables
+
+`-DPROVEN_FLOAT_DECIMAL_SMALL=1` leaves out the Grisu3 and Eisel-Lemire paths and their tables
+(about 34 KB with gcc -Os on x86-64). Printing and parsing give the same digits and bits; the exact
+path answers all that Clinger's path does not. Three things change:
+
+- **Time.** Everyday numbers take about 2 us to print and 0.3 us to parse; numbers with exponents in
+  the hundreds, up to about 45 us and 3 us (x86-64, -Os).
+- **Stack.** Every conversion can now need the exact path's stack: about 17 KB to print the shortest
+  form, about 10 KB to parse, at the default `PROVEN_FLOAT_BIGINT_LIMBS`.
+- **The limb count.** The fast paths no longer cover for a small `PROVEN_FLOAT_BIGINT_LIMBS`; the
+  promise of the same bits is for the default, 160.
+
+Set it for the whole library build.
 
 ## 9. Avoid hosted APIs
 

@@ -28,6 +28,8 @@ fonts=${TYPST_FONT_PATHS:-$tc/fonts}
 # the same on every published site; DOC_KIT names the kit's tools folder (scripts/site_pages.py).
 [ -n "${DOC_KIT:-}" ] && [ -f "$DOC_KIT/docweb.py" ] || { echo "build-site: set DOC_KIT to the document kit's tools folder (it holds docweb.py)" >&2; exit 1; }
 
+[ "$#" -gt 0 ] || [ -f "${DOC_HOME:-}" ] || { echo "build-site: set DOC_HOME to the home page's doc.toml" >&2; exit 1; }
+
 version=$(sed -n 's/^#define PROVEN_VERSION_STRING "\(.*\)"$/\1/p' "$root/include/proven/version.h")
 [ -n "$version" ] || { echo "build-site: cannot read the version" >&2; exit 1; }
 # The release tag drops the project prefix the version string carries: the tags in this
@@ -133,12 +135,13 @@ for lang in $langs; do
     build_lang "$lang"
 done
 
-# The landing page is the front door, and it shows the whole house: the complete contents of
-# both editions, every chapter and every section, so a reader lands and goes straight to the
-# paragraph they want. The contents are what the per-language build just wrote.
+# The project's home page (index.html in English, ko.html), written by the document kit's home.py
+# from the file DOC_HOME names. It stands above the editions, whose own index pages carry the full
+# contents and the search. A single-language build leaves it as it is.
 : > "$out/.nojekyll"
-python3 "$root/scripts/site_root.py" "$out" "$version" \
-    "$work/en/frag/contents.json" "$work/ko/frag/contents.json"
+if [ "$#" -eq 0 ]; then
+    python3 "$DOC_KIT/home.py" --config "$DOC_HOME" --root "$root" --out "$out"
+fi
 
 # Every link the manual makes between chapters and to its own sections must resolve in the
 # generated site. A cross-reference that works in Markdown and 404s on the web is the failure

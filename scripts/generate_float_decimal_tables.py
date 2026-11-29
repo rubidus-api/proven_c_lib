@@ -106,6 +106,7 @@ def emit() -> str:
         "#ifndef PROVEN_FLOAT_DECIMAL_TABLES_H",
         "#define PROVEN_FLOAT_DECIMAL_TABLES_H",
         "",
+        '#include "proven/float_config.h"',
         '#include "proven/types.h"',
         "",
         "#define PROVEN_FLOAT_CACHED_POW5_U64_MAX_Q 27u",
@@ -138,6 +139,9 @@ def emit() -> str:
         [
             "};",
             "",
+            "/* Only the 64-bit powers above are left with PROVEN_FLOAT_DECIMAL_SMALL: the exact path builds",
+            " * the rest by multiplication. */",
+            "#if !PROVEN_FLOAT_DECIMAL_SMALL",
             "static const proven_float_cached_pow5_u128_entry_t proven_float_cached_pow5_u128[] = {",
         ]
     )
@@ -207,6 +211,7 @@ def emit() -> str:
     lines.extend(
         [
             "};",
+            "#endif /* !PROVEN_FLOAT_DECIMAL_SMALL */",
             "",
             "#endif /* PROVEN_FLOAT_DECIMAL_TABLES_H */",
             "",

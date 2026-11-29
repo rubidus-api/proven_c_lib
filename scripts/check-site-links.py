@@ -48,28 +48,20 @@ def main():
                     broken.append('%s/%s -> %s (no such page)' % (lang, name, href))
                 elif anchor and anchor not in ids[page]:
                     broken.append('%s/%s -> %s (no such heading)' % (lang, name, href))
-    # The landing page links into every edition: <lang>/<page>.html#<anchor>. Its links are
-    # generated from the same outlines, so a broken one means the two steps disagree.
-    landing = os.path.join(root, 'index.html')
-    if os.path.exists(landing):
-        text = SCRIPT.sub('', open(landing, encoding='utf-8').read())
+    # The home pages (index.html, ko.html) link into the editions, to each other and to their
+    # stylesheets.
+    for name in sorted(n for n in os.listdir(root) if n.endswith('.html')):
+        text = SCRIPT.sub('', open(os.path.join(root, name), encoding='utf-8').read())
         for href in re.findall(r'href="([^"]+)"', text):
             if href.startswith(('http://', 'https://', 'mailto:', '..')):
                 continue
-            if href.endswith(('.css', '.pdf', '.json', '.woff2')):
-                continue
             checked += 1
             target, _, anchor = href.partition('#')
-            if not target:
-                if anchor not in linkable(text):
-                    broken.append('index.html -> %s (no such id)' % href)
-                continue
-            lang, _, page = target.partition('/')
-            path = os.path.join(root, lang, page)
-            if not page or not os.path.exists(path):
-                broken.append('index.html -> %s (no such page)' % href)
+            path = os.path.join(root, target or name)
+            if not os.path.isfile(path):
+                broken.append('%s -> %s (no such page)' % (name, href))
             elif anchor and anchor not in linkable(open(path, encoding='utf-8').read()):
-                broken.append('index.html -> %s (no such heading)' % href)
+                broken.append('%s -> %s (no such heading)' % (name, href))
     for b in broken:
         print('check-site-links: broken: %s' % b, file=sys.stderr)
     print('check-site-links: %d internal link(s), %d broken' % (checked, len(broken)))

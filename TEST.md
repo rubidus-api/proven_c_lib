@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.123.1)
+# proven Test Matrix (v0.124.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 147 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 148 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 28 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -345,12 +345,12 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
-Last run, 2026-11-29, Windows 11 test VM (v0.123.1): x86-64 413 PASS, 0 FAIL, 10 SKIP, 1 NOCODE; i686 414 PASS, 0 FAIL, 10 SKIP. The NOCODE, `test_unit_memory_views`, is the runner reading no exit code: the test's kept output says it passed, and the same executable then passed 5 runs of 5. The ten skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
+Last run, 2026-11-30, Windows 11 test VM (v0.124.0): x86-64 415 PASS, 0 FAIL, 10 SKIP; i686 415 PASS, 0 FAIL, 10 SKIP. The ten skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
 ## Test catalog
 
 
-The hosted full run builds and executes 218 registered tests plus the 206 runnable manual examples - 424 executables in all. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 231 test files: the 218 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 219 registered tests plus the 206 runnable manual examples - 425 executables in all. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 232 test files: the 219 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -2515,6 +2515,16 @@ RFC-0056's and RFC-0058's `float_math.h` (35 functions), binary64 and binary32, 
 - Special values: 227 rows of binary64 as bits on both paths - `exp` of the zeros, the infinities, a signalling NaN, past the overflow and under half the smallest subnormal; `log` of 1, the zeros, -1, the infinities and the smallest subnormal; `sin`, `cos`, `tan` of the zeros, the infinities and the smallest subnormal; `atan2`'s signed zeros and infinities (+-pi, +-pi/2, pi/4, 3pi/4, -0) and NaNs; `pow`'s Annex F cases (a quiet NaN to the power 0 is 1, a signalling one is the NaN quieted, -1 to the infinities, the zeros to odd and even powers, the infinities, a negative base to a non-integer) and exact results (9^0.5 = 3, 40^3, 2^-1074, 2^-1075 to +0, 3^40 rounded once); for RFC-0058's functions the zeros, infinities and NaNs of each, `exp2` and `exp10` of integers (2^-1075 and 10^23 ties to even, 10^22 exact), `log2` and `log10` of exact powers, `cbrt(-27)`, `hypot(3, 4)`, `hypot` of an infinity and a quiet NaN, `hypot` past the largest double, `asin`, `acos`, `atanh` at +-1 and beyond, `acosh(1)` and below, `erf` past 8 (1) and of the smallest subnormal, `erfc` of -8 (2), of 8, of 27 (a subnormal) and of 27.25 (+0), `tgamma` and `lgamma` at their poles, `tgamma(172)` = +inf, `lgamma(1)` and `lgamma(2)` = +0, the signs of `sinpi`, `cospi` and `tanpi` at the integers, half-integers and quarter points, `rsqrt(-0)` = -inf, `pown` and `compoundn` at `n = 0` (NaNs too), at -1, at INT64_MIN, `rootn` of perfect powers; binary32's forms of twenty-four of them, `erfc(10)` the smallest subnormal and `erfc(10.0625)` +0 among them.
 - MPFR's results: about 5,700 inputs - every 60th of CORE-MATH's lists of hard-to-round cases for the first seven functions (binary64, binary32 `atan2` and `pow`), about 40 of each list for the other twenty-five that have one (binary64, binary32 `hypot`), and 40 random inputs per function and format; every positive integer for `tgamma` (to 172, binary32 36), and the floats next to `lgamma`'s zeros; `atan2` where `y/x` is below 2^-100 and on a midpoint, on a value or next to one - through the public functions and through the integer path.
 - The two paths agree: 300 random inputs of each function and format near 1, the same bits.
+
+### `tests/test_unit_small_tables` - the size switches change no result
+
+The test compiles its own copy of `src/proven/float_decimal.c` with `PROVEN_FLOAT_DECIMAL_SMALL=1` and of `src/proven/hash.c` with `PROVEN_CRC32_SMALL=1`, under other names (`tests/test_unit_small_tables_copy.h`), and compares it with the library in the same program.
+
+- Shortest digits: every power of two of both formats and its neighbours, every subnormal power of two, sixteen values whose shortest form is exactly on a rounding boundary, 20,000 random values of each format: the same digits and exponent.
+- Parsing: the edges of overflow and underflow, ties, 4,000 integers on or next to a tie, 20,000 random decimals of up to 45 digits, 10,000 shortest forms read back: the same bits and the same error. The copy's counters show it took the exact path.
+- CRC-32 and CRC-64: one table against the sliced tables, every length to 600 and offset to 7, and the published check values.
+
+Failure tip: a difference in digits or bits is in `proven_float_shortest_digits_core` or `proven_float_convert_decimal_impl`; in a CRC, in `crc32_soft` or `crc64_soft`.
 
 ### `tests/test_unit_float_rfc_0001_cases` - RFC-0001 parse audit
 

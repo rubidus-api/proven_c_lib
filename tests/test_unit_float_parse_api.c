@@ -21,7 +21,7 @@ static void expect_parse_ok_bits(const char *label, const char *text, proven_siz
     PROVEN_TEST_ASSERT(double_bits(res.val) == double_bits(expected), label, "Inspect decimal-to-binary64 rounding if the parsed value drifts.");
 }
 
-static void observe_decimal_path(const char *label, const char *text, proven_float_decimal_stats_t *stats) {
+[[maybe_unused]] static void observe_decimal_path(const char *label, const char *text, proven_float_decimal_stats_t *stats) {
     proven_u8str_view_t input = proven_u8str_view_from_cstr(text);
     proven_float_parse_result_t parsed = proven_float_parse_ascii_token(input.ptr, input.size);
     double value = 0.0;
@@ -252,6 +252,8 @@ int main(void) {
         PROVEN_TEST_ASSERT(bad == 0, "200,000 doubles in hex, six ways each, read to the double their digits round to", "");
     }
 
+    /* With PROVEN_FLOAT_DECIMAL_SMALL there is no Eisel-Lemire path to observe. */
+#if !PROVEN_FLOAT_DECIMAL_SMALL
     PROVEN_TEST_SECTION(
         "backend path metrics",
         "Confirm representative inputs can be observed hitting the small Clinger path, the Eisel-Lemire layer, and the exact bigint fallback.",
@@ -399,6 +401,7 @@ int main(void) {
             PROVEN_TEST_ASSERT(second.exact_fallback_hits == 1u, "metrics second sink fallback total", "Inspect caller-owned fallback accounting if the second sink does not record its own observation.");
         }
     }
+#endif
 
     PROVEN_TEST_PASS("Float parse API checks passed.");
     return 0;

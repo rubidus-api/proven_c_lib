@@ -1,4 +1,4 @@
-# Chapter 8: Formatting and Scanning (v0.123.1)
+# Chapter 8: Formatting and Scanning (v0.124.0)
 
 이 장은 `fmt.h`와 `scan.h`에 대한 상세 레퍼런스다.
 Chapter 3은 더 짧은 개요와 일상적인 예제를 제공한다.
@@ -347,7 +347,8 @@ proven_u8str_append_fmt_grow(alloc, &s, "{}", PROVEN_ARG(buf)); /* wrong if buf 
   (`scripts/generate_float_decimal_tables.py`).
 - 정확 폴백 big-integer 용량은 임베디드 타겟을 위해
   `PROVEN_FLOAT_BIGINT_LIMBS`(`include/proven/float_config.h` 참조)로 조정할 수 있다.
-  fast path는 big integer를 절대 건드리지 않는다.
+  fast path는 big integer를 절대 건드리지 않는다. `PROVEN_FLOAT_DECIMAL_SMALL=1`은 fast path와 그
+  표를 빼며 결과는 같다(프리스탠딩 장 8a).
 - 검증: 포매터와 파서는 40.8억 개의 모든 유한 `binary32` 값과 25.6억 개의
   무작위 `binary64` 값에 대해 호스트 C 라이브러리와 남김없이 대조 검사되었으며,
   불일치가 하나도 없었다. 알고리즘, 방법론, glibc와의 벤치마크는

@@ -1,4 +1,4 @@
-# Chapter 8: Formatting and Scanning (v0.123.1)
+# Chapter 8: Formatting and Scanning (v0.124.0)
 
 **Part IV - Text in and out. Prerequisite: [Chapter 3](manual-03-strings-text.md) section 3-section 4.**
 **After this chapter** you can format any value, teach the formatter a type of your own, parse
@@ -362,7 +362,8 @@ without the format grammar.
   (`scripts/generate_float_decimal_tables.py`).
 - The exact-fallback big-integer capacity is tunable with
   `PROVEN_FLOAT_BIGINT_LIMBS` (see `include/proven/float_config.h`) for embedded
-  targets; the fast paths never touch the big integer.
+  targets; the fast paths never touch the big integer. `PROVEN_FLOAT_DECIMAL_SMALL=1` leaves the
+  fast paths and their tables out, with the same results (the freestanding chapter, 8a).
 - Validation: the formatter and parser are checked exhaustively over all
   4.28 billion finite `binary32` values and over 2.56 billion random `binary64`
   values against the host C library, with zero mismatches. See
