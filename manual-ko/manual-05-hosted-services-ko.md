@@ -178,9 +178,6 @@ if (proven_is_ok(proven_fs_stat(scratch, PROVEN_LIT("/etc/hosts"), &st))) {
 | `proven_fs_chmod(scratch, path, perms)` | 권한 설정. 이름이 없으면 `PROVEN_ERR_NOT_FOUND`. | `proven_err_t`. |
 | `proven_fs_lock(file, type, wait)` | 파일 잠금 획득/해제. `wait`가 false일 때 남이 쥔 잠금은 `PROVEN_ERR_BUSY`. | `proven_err_t`. |
 | `proven_fs_stat(scratch, path, out_stat)` | 메타데이터 채우기. | `proven_err_t`. |
-
-`proven_fs_stat()`은 `perms`에 아홉 개의 권한 비트만 보고하므로, stat의 `perms`를 그대로 `proven_fs_chmod()`에 다시 넘길 수 있다. 예전에는 원시 POSIX `st_mode`를 담았는데, `chmod`가 거부하는 파일 타입 비트가 포함되어 있어서—이 필드의 자명한 용도인 그 왕복(round-trip)이 실제 파일마다 `PROVEN_ERR_INVALID_ARG`로 실패했다. 파일 타입은 `type`에서 읽어라.
-
 | `proven_fs_symlink(scratch, target, linkpath)` | 심볼릭 링크 생성. | `proven_err_t`. |
 | `proven_fs_link(scratch, oldpath, newpath)` | 하드 링크 생성. `newpath`가 이미 쓰이고 있으면 `PROVEN_ERR_EXISTS`, 파일 시스템을 건너면 `PROVEN_ERR_UNSUPPORTED`. | `proven_err_t`. |
 | `proven_fs_is_absolute(path)` | 절대 경로 분류. | bool. |
@@ -198,6 +195,8 @@ if (proven_is_ok(proven_fs_stat(scratch, PROVEN_LIT("/etc/hosts"), &st))) {
 | `proven_fs_pwrite(file, src, offset)` | 오프셋에서 쓰기; 위치를 이동하지 않는다. | `proven_result_size_t`. |
 | `proven_fs_sync(file)` | 이 파일의 데이터를 디스크로 강제(fsync). | `proven_err_t`. |
 | `proven_fs_sync_dir(scratch, path)` | 디렉터리의 메타데이터를 디스크로 강제. | `proven_err_t`. |
+
+`proven_fs_stat()`은 `perms`에 아홉 개의 권한 비트만 보고하므로, stat의 `perms`를 그대로 `proven_fs_chmod()`에 다시 넘길 수 있다. 예전에는 원시 POSIX `st_mode`를 담았는데, `chmod`가 거부하는 파일 타입 비트가 포함되어 있어서—이 필드의 자명한 용도인 그 왕복(round-trip)이 실제 파일마다 `PROVEN_ERR_INVALID_ARG`로 실패했다. 파일 타입은 `type`에서 읽어라.
 
 ### 위치, 그리고 atomic과 durable의 차이
 
@@ -617,6 +616,29 @@ proven_time_sleep(15);
    and the scheduler decides when you actually run again. */
 ```
 
+### 날짜를 시각으로, 그리고 RFC 3339
+
+`proven_time_from_datetime()`은 반대 방향이며, `mktime`이 조용히 넘길 것을 거부한다. 2월 30일은 3월
+1일이나 2일이 아니라 오류다. 프로그램 사이에서 시각은 텍스트로 오가고, 그 형식이 RFC 3339다. 파서는
+그 형식만 받으므로 읽은 것은 곧 적힌 것이다. 시각에 나노초를 더하면 타입의 끝(2262년)을 넘을 수 있고,
+`proven_time_add`가 그것을 알려 준다.
+
+```c
+proven_datetime_t day = { .year = 2026, .month = 11, .day = 30, .hour = 9, .min = 15 };
+proven_time_t t = 0, later = 0, gap = 0;
+proven_byte_t text[PROVEN_TIME_RFC3339_SIZE];
+proven_size_t len = 0;
+int offset = 0;
+if (proven_time_from_datetime(&day, &t) == PROVEN_OK &&
+    proven_time_add(t, (proven_time_t)90 * 1000000000, &later) == PROVEN_OK &&
+    proven_time_rfc3339_format(later, 540, 0, text, sizeof text, &len) == PROVEN_OK) {
+    /* text는 2026-11-30T18:16:30+09:00 */
+    proven_time_t back = 0;
+    if (proven_time_rfc3339_parse((proven_u8str_view_t){ .ptr = text, .size = len }, &back, &offset) == PROVEN_OK)
+        (void)proven_time_diff(back, t, &gap);      /* 90초. offset은 540 */
+}
+```
+
 ### 완성 예제: 경과 시간, 날짜, 그리고 포맷된 타임스탬프
 
 테스트 스위트가 컴파일하고 실행한다. 이 예제가 무엇을 단언하지 *않는지*에 주목하라 — sleep의
@@ -745,6 +767,10 @@ typedef struct {
 | `proven_time_u16_fmt(alloc, str, dt, locale, fmt)` | U16이 비활성화되지 않은 한 포맷된 날짜시간을 U16 문자열에 덧붙임. | `proven_err_t`. |
 | `proven_time_now()` | 현재 타임스탬프(나노초). | `proven_time_t`. |
 | `proven_time_breakdown(time_ns)` | epoch 나노초를 분해된 UTC 시간으로 변환. | `proven_datetime_t`. |
+| `proven_time_from_datetime(&utc, &t)` | UTC 날짜를 나노초로. `weekday`는 읽지 않는다. 23:59:60은 다음 초다. | 범위를 벗어난 필드는 `INVALID_ARG`, 1677~2262 밖은 `OVERFLOW`. `*t`는 그대로다. |
+| `proven_time_add(t, ns, &out)`, `proven_time_diff(a, b, &out)` | `t + ns`, `a - b`. | `OVERFLOW`, `*out`은 그대로다. |
+| `proven_time_rfc3339_format(t, offset_min, digits, out, cap, &len)` | `2026-11-30T09:15:00.250Z`와 NUL. `PROVEN_TIME_RFC3339_SIZE`면 언제나 충분하다. 소수부는 잘라 낸다. | `cap`이 모자라면 `OUT_OF_BOUNDS`이고 아무것도 쓰지 않는다. |
+| `proven_time_rfc3339_parse(text, &t, &offset_min)` | 뷰 전체. `T` 자리의 공백이나 없는 오프셋은 거부한다. | `INVALID_FORMAT`. 형식은 맞지만 범위 밖이면 `OVERFLOW`. |
 | `proven_time_monotonic_now()` | 단조 시계: 프로세스별 기점부터의 나노초. 두 값을 빼서 경과 시간을 얻는다. 날짜가 아니다. | `proven_time_t`. |
 | `proven_time_now_datetime()` | 현재 로컬 분해 시간. | `proven_datetime_t`. |
 | `proven_time_sleep(ms)` | 밀리초 동안 sleep. | void. |

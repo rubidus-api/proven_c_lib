@@ -1,4 +1,4 @@
-# Proven Freestanding 모드 (v0.124.0)
+# Proven Freestanding 모드 (v0.125.0)
 
 **6부 — 더 나아가기. 선행 조건: 2–5부, 그리고
 [6장](manual-06-execution-and-platform-ko.md).**
@@ -213,6 +213,7 @@ platform/proven_sys_mem.c
 | `ws.h` | 사용 가능 | WebSocket 코덱: 핸드셰이크 값과 확인, 프레임 헤더, 마스킹, close 페이로드, 메시지 디코더. 라이브러리의 SHA-1과 Base64를 쓰고, 키와 마스크의 무작위 바이트는 인자로 받는다. wasm32 모듈을 돌리는 브라우저는 자기 WebSocket을 갖고 있다. 거기서 이 코덱의 쓰임은 브라우저가 아닌 호스트이거나 핸드셰이크 계산뿐이다. |
 | `encode.h` | 사용 가능 | Hex와 Base64 — 순수 계산, OS 없음. |
 | `utf.h` | 사용 가능 | 엄격한 UTF-8 <-> UTF-16 변환 — 순수 계산, OS 없음. `proven_utf8_append_to_u16str`는 `PROVEN_NO_U16STR`와 함께 제외되고, 나머지는 `proven_u16` 배열 위에서 동작한다. |
+| `unicode.h` | 사용 가능 | 대소문자와 문자 분류. `const` 표 위의 순수 계산이다. 부르는 부분만 링크된다: 분류 약 16 KB, 단순 변환 7, 텍스트 13(-Os, x86-64). |
 | `fmt.h` | 부동소수점 없이 사용 가능 | 현재 프로파일은 `PROVEN_FMT_NO_FLOAT`를 정의한다. |
 | `scan.h` | 사용 가능 | 메모리 뷰용 스캐너. |
 | `float_parse.h` | 사용 가능 | `proven_strtod`, `proven_parse_double_ascii`, `proven_parse_f64_ascii`가 모두 여기서 컴파일된다. 십진수→binary64 엔진은 정수 연산만 쓰므로 libc가 필요 없다. 유일한 차이는 freestanding 빌드가 오버플로/언더플로에서 `errno`를 설정하지 않는다는 점이며, 대신 반환된 `proven_err_t`가 그 정보를 담는다 — `errno` 자체가 없는 타깃에서 확인해야 할 값이다. 이는 이 프로파일이 실제로 컴파일에서 제외하는 `fmt.h`의 부동소수점 **출력**과는 별개다. |

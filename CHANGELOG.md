@@ -18,6 +18,57 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.125.0] - 2026-11-30
+
+### Added
+
+- `proven_zstd_decode_all_max`: `proven_zstd_decode_all` with the window limit given, for frames
+  whose window is above 8 MiB (levels 20 to 22). `proven_zstd_decode_all` is unchanged.
+- `proven_float_lgamma_sign` and `proven_float32_lgamma_sign`: `lgamma` with the sign of Gamma, as a
+  value (C's `signgam`).
+- Calendar time in `time.h`: `proven_time_from_datetime` (a UTC date to a time, C's `timegm` with a field
+  out of range refused), `proven_time_add` and `proven_time_diff` (overflow is an error),
+  `proven_time_rfc3339_format` and `proven_time_rfc3339_parse`. Pure integer code, freestanding.
+- `PROVEN_HTTP_STREAM_CHECKS=1`, a build switch (`proven/config.h`) for debugging handlers of the
+  event-driven server: a stream used after `on_done`, and a lent body changed before it, are
+  `proven_panic`. Off, nothing of it is compiled.
+- `unicode.h`: case and character classes beyond ASCII, from the Unicode Character Database 18.0.0. Simple
+  mappings (`proven_cp_to_lower`, `_upper`, `_title`, `_fold`), classes (`proven_cp_is_alphabetic`,
+  `_uppercase`, `_lowercase`, `_whitespace`, `_decimal`, `_id_start`, `_id_continue`), and text by the full
+  mappings (`proven_u8str_append_lower`, `_upper`, `_fold`, `proven_u8str_view_eq_fold`), with the Turkic and
+  Lithuanian rules as a value. No locale, no normalization. About 36 KB when all of it is linked (-Os).
+- Manual chapter 17, "Common mistakes in a handler", with a program that does each thing right.
+
+### Changed
+
+- X25519 and Ed25519 are faster on 64-bit targets: the field's sums are left uncarried where the
+  next multiplication has room for them, and an X25519 public key is made with Ed25519's comb
+  instead of the ladder. On the build machine, gcc / clang: a shared secret 69 to 56 / 50 us, a public
+  key 69 to 33 / 25 us (OpenSSL 4.1: 35 and 42). Still constant-time (checked under Valgrind), the
+  same results.
+- AES-GCM is faster on x86 processors with AVX (the same instructions in their three-operand form,
+  chosen at run time): 16 KiB records on the build machine, gcc 1.09-1.18 to 0.83 cycles a byte,
+  clang 0.97-1.08 to 0.86 (OpenSSL 4.1: 0.75). `proven_sys_aes.c` is about 4 KB larger. Without AVX
+  the results and the instructions are as before.
+- RSA and finite-field Diffie-Hellman are faster on x86-64 processors with BMI2 and ADX, by a row of
+  MULX, ADCX and ADOX chosen at run time (`proven_sys_mp.c`, constant-time): signing with RSA-2048 on
+  the build machine, gcc 1,400 to about 1,160 us, clang 1,330 to about 1,020; RSA-3072, 4,240 to
+  about 3,300 and 4,100 to 2,900 (OpenSSL 4.1: 585 and 1,760).
+- `float_math.h`'s integer path is faster: shorter limb walks, division by a small number through its
+  inverse, 64-bit products on x86-64 and AArch64, and Newton's iteration without a repeated last
+  step. On the build machine, -O2: `rsqrt` 3.2 to 2.0 us, `cbrt` 2.9 to 1.9, `asin` 7.5 to 5.3, `atan2`
+  4.7 to 3.5, `erfc` 18.2 to 13.5, `compoundn` 13.7 to 9.2; `exp`, `log` and `sin` within 10 %. The results are
+  the same: 73 million inputs against MPFR, both multiplication widths, none wrong.
+- `proven_float32_compoundn` has an FPU path, CORE-MATH's `compoundf` (`n` up to 2^24): 9 us to 26 ns.
+
+### Fixed
+
+- The event-driven client over HTTP/2 writes at most about 1 MiB for a connection in one round of the
+  loop. An upload to a server with a large window could keep the loop for as long as the window
+  lasted: up to 171 MiB and 62 ms in one round, measured on loopback with a 1 GiB window; about 1 MiB
+  now, on every backend, the throughput within noise.
+- `zstd_encode.c` no longer warns of an unused variable under `PROVEN_ZSTD_NO_BUILTINS`.
+
 ## [0.124.0] - 2026-11-29
 
 ### Added

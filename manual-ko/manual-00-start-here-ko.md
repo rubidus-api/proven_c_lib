@@ -974,6 +974,7 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | `u8str.h` | Owned U8 문자열과 빌려 쓰는(borrowed) U8 view | 챕터 3 |
 | `u16str.h` | Owned U16 문자열과 borrowed U16 view | 챕터 3 |
 | `utf.h` | 엄격한 UTF-8 <-> UTF-16 변환: 재기, 변환, 조각 단위 변환, 늘리기 | 챕터 3 |
+| `unicode.h` | 유니코드 문자 데이터베이스에 따른, ASCII 밖의 대소문자와 문자 분류 | 챕터 3 |
 | `fmt.h` | 구조적 formatter와 format 인자 | 챕터 3 |
 | `scan.h` | 구조적 scanner와 타입 있는 scan 목적지 | 챕터 3 |
 | `float_parse.h` | 로케일 없는 십진수·16진수 → `double`/`float` 파서 (`proven_strtod`, `proven_parse_double_ascii`) | 챕터 8 |
@@ -1044,6 +1045,7 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | `sscanf` | `proven_scan_*`, `proven_scan_fmt` | 어느 필드가 실패했고 커서가 어디서 멈췄는지 알려 줍니다. [챕터 8](manual-08-fmt-scan-ko.md) |
 | `memchr`, `strspn`, `strcspn`, `strpbrk` | `proven_mem_find_byte`, `proven_mem_span`, `_span_not`, `_find_any` (`bytes.h`) | 뷰 위에서, 끝을 넘지 않습니다. 바이트 집합은 문자열이 아니라 값입니다. [챕터 3](manual-03-strings-text-ko.md) |
 | `isalpha`, `isdigit`, `toupper` ... | `proven_ascii_is_alpha`, `_is_digit`, `proven_ascii_upper` ... (`bytes.h`) | 로케일이 없고, 0x80부터의 바이트는 어느 분류에도 들지 않습니다. [챕터 3](manual-03-strings-text-ko.md) |
+| `towupper`, `iswalpha`, `wcscasecmp` ... | `proven_cp_to_upper`, `proven_cp_is_alphabetic`, `proven_u8str_view_eq_fold` ... (`unicode.h`) | 프로세스의 로케일이 아니라 유니코드 문자 데이터베이스를 따른다. [3장](manual-03-strings-text-ko.md) |
 | `strtol`, `strtoull` | `proven_u8str_view_parse_i64`, `_u64` | 2-36 아무 진법, 공백을 건너뛰지 않고, 넘치면 오류입니다. [챕터 3](manual-03-strings-text-ko.md) |
 | `strerror` | `proven_err_name`, `proven_err_message` | `proven_err_t`용, 정적 글. [챕터 1](manual-01-foundation-ko.md) |
 | `stdc_count_ones`, `stdc_bit_ceil` ..., `htonl` | `proven_bit_count_ones_u32`, `proven_bit_ceil_u32` ..., `proven_store_u32_be` (`bit.h`) | 0을 포함해 모든 입력에 정의됩니다. [챕터 4](manual-04-containers-algorithms-ko.md) |
@@ -1060,6 +1062,7 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | `bsearch` | `proven_array_binary_search` | 같은 모양, 같은 비교자 계약. [챕터 4](manual-04-containers-algorithms-ko.md) |
 | `rand` | `proven_xoshiro256ss_*` 또는 `proven_random_bytes` | 재현 가능하고 빠르거나, 예측 불가능하고 안전하거나 — 여러분이 의도적으로 고릅니다. [챕터 5](manual-05-hosted-services-ko.md) |
 | `time` / `clock` | `proven_time_now`, `proven_time_monotonic_now`, `proven_time_breakdown` | 나노초 단위이고, 벽시계와 단조 시계가 서로 다른 두 호출입니다. [챕터 5](manual-05-hosted-services-ko.md) |
+| `mktime` / `timegm` / `strptime` | `proven_time_from_datetime`, `proven_time_rfc3339_parse` | 범위를 벗어난 필드는 넘기지 않고 거부한다. UTC나 적힌 오프셋을 쓰며 프로세스의 시간대를 쓰지 않는다. |
 | `socket` / `connect` / `send` / `recv` / `poll` | `proven_net_connect`, `_read`, `_write_all`, `proven_net_poll` | 기다리는 모든 호출이 기한을 받고, 거절·리셋·입력의 끝이 서로 다른 답입니다. [챕터 9](manual-09-networking-ko.md) |
 | `assert` | `proven_panic` + panic 훅 | freestanding 빌드에서도 동작하고, 교체할 수 있습니다. [챕터 1](manual-01-foundation-ko.md) |
 

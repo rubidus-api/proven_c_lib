@@ -72,8 +72,13 @@
 /** @brief The gamma function; a pole (+-inf) at +-0, a NaN at the negative integers and -inf. */
 [[nodiscard]] double proven_float_tgamma(double x);
 /** @brief log|Gamma(x)|. The sign of Gamma(x) is not returned and no global is set (C's
- *         `signgam`): it is tgamma's sign where tgamma is in range. +inf at the poles. */
+ *         `signgam`): proven_float_lgamma_sign gives both. +inf at the poles. */
 [[nodiscard]] double proven_float_lgamma(double x);
+/** @brief What proven_float_lgamma_sign gives: log|Gamma(x)|, and Gamma(x)'s sign, 1 or -1. */
+typedef struct { double value; int sign; } proven_float_lgamma_t;
+/** @brief proven_float_lgamma with the sign of Gamma(x) (C's `signgam`, as a value). At the poles:
+ *         1 at +0, -1 at -0, 1 at the negative integers. 1 for infinities and NaNs. */
+[[nodiscard]] proven_float_lgamma_t proven_float_lgamma_sign(double x);
 /** @brief sin(pi x), exact for every finite `x` (no reduction error); +-0 at the integers. */
 [[nodiscard]] double proven_float_sinpi(double x);
 /** @brief cos(pi x); +0 at the half-integers. */
@@ -119,6 +124,9 @@
 [[nodiscard]] float proven_float32_erfc(float x);
 [[nodiscard]] float proven_float32_tgamma(float x);
 [[nodiscard]] float proven_float32_lgamma(float x);
+/** @brief As proven_float_lgamma_t, for binary32. */
+typedef struct { float value; int sign; } proven_float32_lgamma_t;
+[[nodiscard]] proven_float32_lgamma_t proven_float32_lgamma_sign(float x);
 [[nodiscard]] float proven_float32_sinpi(float x);
 [[nodiscard]] float proven_float32_cospi(float x);
 [[nodiscard]] float proven_float32_tanpi(float x);

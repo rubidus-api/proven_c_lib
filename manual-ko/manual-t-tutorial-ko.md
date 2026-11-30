@@ -665,4 +665,5 @@ destroy 할 것이 생기는 것은 문자열을 건네주는 읽기뿐입니다
 | 소유하는 문자열, 자르기, 인코딩 | [3장](manual-03-strings-text-ko.md) |
 | 배열·맵·리스트·해시 | [4장](manual-04-containers-algorithms-ko.md) |
 | 파일·스트림·시간·난수 | [5장](manual-05-hosted-services-ko.md) |
+| 서버, 그리고 처리기가 흔히 하는 실수 넷 | [15장](manual-15-event-loop-ko.md), 그다음 [17장 6절](manual-17-http2-ko.md#처리기에서-흔한-실수) |
 | 모르는 낱말 | [용어집](manual-00-start-here-ko.md#13-부록-b-용어집) |

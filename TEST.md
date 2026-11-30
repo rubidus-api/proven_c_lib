@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.124.0)
+# proven Test Matrix (v0.125.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 148 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 151 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 28 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -345,12 +345,12 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
-Last run, 2026-11-30, Windows 11 test VM (v0.124.0): x86-64 415 PASS, 0 FAIL, 10 SKIP; i686 415 PASS, 0 FAIL, 10 SKIP. The ten skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
+Last run, 2026-11-30, Windows 11 test VM (v0.125.0): x86-64 422 PASS, 0 FAIL, 10 SKIP; i686 422 PASS, 0 FAIL, 10 SKIP. The ten skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
 ## Test catalog
 
 
-The hosted full run builds and executes 219 registered tests plus the 206 runnable manual examples - 425 executables in all. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 232 test files: the 219 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 222 registered tests plus the 210 runnable manual examples - 432 executables in all. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 235 test files: the 222 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -815,6 +815,7 @@ Sub-checks:
 - Literal sections and matches of every shape (v0.117.2), both builds: forty inputs of 256 to 40,000 bytes from alphabets of 2 to 256 symbols, made at levels 1 and 19 by this library's encoder - four Huffman streams from a few bytes long (the fast loop of `huf_four` must not start) to full ones - and runs of every period from 1 to 40 at lengths around 8, 16 and 32: each decoded into a buffer of exactly its size and in steps, to its input.
 
 - Dictionaries (v0.104.0): four frames libzstd 1.5.7 made with a dictionary it trained on the records of `tests/test_unit_zstd_dict_vectors.h` (one record at level 3, twenty at 19, one with the dictionary's last 2,048 bytes as a raw one, one whose frame names no dictionary): each decoded in one call and a byte at a time, twice through one decoder; a frame that names a dictionary is `PROVEN_ERR_UNSUPPORTED` without one and with another set; fewer than 8 bytes is `PROVEN_ERR_INVALID_ARG`; a formatted dictionary cut anywhere in its tables or offsets, or with a repeat offset of 0 or past its content, `PROVEN_ERR_INVALID_FORMAT`; one of the content's size is taken.
+- `decode_all_max`: a frame with a 16 MiB window is refused by the default limit and a byte under it, read at it; the output bound and the argument errors as `decode_all`; the encoder's own streamed frame of `window_log` 24.
 
 Failure tip: inspect `codec/src/zstd.c`. A vector's index and letter are printed; `tests/test_unit_zstd_vectors.h` is written by a private generator that checks libzstd's verdict on every line before writing it. Not covered here: frames from other encoders than libzstd; the 130 larger streams and the 70,000 damaged ones of the private runs; speed.
 
@@ -904,6 +905,7 @@ Sub-checks:
 - P-256's own field against the general code (v0.90.0): public keys, shared secrets, deterministic signatures and verifications for 40 scalars (1, 2, n - 1, n - 2, nearly all ones, random) the same bytes and verdicts from both; a point off the curve refused by both. Its reduction alone (v0.101.0, the field on named words): values t = U 2^256 - m p made so that the reduction meets U just below p, at p, and above it with words that make the final subtraction borrow across p's second word - odds of 2^-32 from random values - each agreeing with the general code's t / 2^256 mod p (441 made values; none where the build has no field of P-256's own). Breaks caught: twelve, one at each carry and borrow of the product, the square, the reduction and its final subtraction; two of them only by the made values. Its addition and subtraction alone (2026-11-10, the field's sum and difference on named words): every pair of twelve values below p - 0, 1, 2, p - 1, p - 2, 2^256 - p - 1, 2^256 - p, (p - 1) / 2 and words of all ones or zeros - and each value with p minus itself, so that sums of exactly p, just above it, at 2^256 - 1 and past 2^256 are met, each sum and difference the general code's (155 pairs). Breaks caught: nine, at each carry and borrow of both and at the sum's choice between r and r - p; the choice without its no-borrow case (a sum of p left unreduced) only by these pairs. The product's and the reduction's form for GCC (2026-11-10, carries as comparisons of 64-bit words; Clang keeps the 128-bit form): nine breaks caught, one at each carry of the product and of a reduction step, under GCC 14.
 - X25519 and Ed25519: the examples of RFC 7748 section 6.1 and RFC 8032 section 7.1 first, then twenty more of each; a point of small order is refused by the key exchange; a changed R, S, public key or message, and the signature with the group order added to S, are refused. The iterated exchange of RFC 7748 section 5.2 after one round and after a thousand; a coordinate of p or more and one with the 256th bit set give what the number they are modulo p gives; forty-eight pairs of keys from a fixed stream, the extreme scalars among them, agree on their secret, and each key's signature verifies under it alone. The base point's table, entry by entry, against the general multiplication; k B by the table's signed comb against the general walk for 40 scalars - 0, 1, 16, L - 1, L - 2, the edges of each tooth and random ones; and verification's variable-time s B + k Q against the constant-time code for 40 pairs - Q = B and Q = -B with s = k (the latter's sum the identity), either or both scalars zero, k = L - 1, random points with long runs in k. With 64-bit limbs the field is five limbs of 51 bits; built with `-DPROVEN_CRYPTO_MP_LIMB_BITS=32` it is ten of 26 and 25, and the same checks pass.
 - RSA verification: PKCS #1 v1.5 and PSS over three hashes and moduli of 2048, 2049, 2056 and 3072 bits, with public exponents 65537 and 3 and salts of the hash length, 0 and 20; a 1024-bit key, a changed digest or signature, another hash, another salt length, a PSS signature offered as PKCS #1 and the reverse, a short signature, and a signature equal to the modulus are refused.
+- Multi-precision rows: the Montgomery product and square on the processor's rows (MULX, ADX) and on the portable loops, 918 cases over moduli of 120 to 520 bytes, random and all ones, with the output over an input.
 
 Failure tip: inspect the `src/proven/crypto_*.c` file the failing section names, and `crypto/platform/proven_sys_aes.c` for the hardware path. The expected values are in `tests/test_unit_crypto_vectors.h`, written by a private generator from Python `cryptography`; where a standard prints the value, the generator reproduced it first. Not covered here: constant-time behaviour (a private Valgrind check), and the larger adversarial vector sets (a private Project Wycheproof run). That the variable-time functions are reached from verification alone is not a test here but a build step: `scripts/check-vartime.py`, run by `./nob build`.
 
@@ -1387,6 +1389,18 @@ Not covered here: a received field that may not be a trailer over HTTP/2 and HTT
 
 Failure tip: inspect `ev_end` in `net/src/http_event.c`, `s_push` and `proven_http_event_h2_end_` in `http_event_h2.c` (and the HTTP/3 one), `cl_end` in `http_event_client.c`, `r_push` and `proven_http_event_client_h2_end_` in `http_event_client_h2.c` (and the HTTP/3 one), and the `trailers_` helpers in `http_coding.c`.
 
+### `tests/test_unit_stream_checks` - stream checks
+
+RFC-0060's checked build, `./nob build -cflags -DPROVEN_HTTP_STREAM_CHECKS=1`. Without the switch there is nothing to check and the test passes saying so.
+
+Sub-checks:
+
+- After `on_done`: each of the 18 public stream functions on a finished HTTP/2 stream, and on an HTTP/1.1 one whose connection is gone, panics once and answers INVALID_STATE, NULL, 0 or nothing. An HTTP/1.1 stream whose connection is open is refused without a panic.
+- A lent body: left alone, no panic; one byte changed before `on_done`, one.
+- What is kept: after 300 requests 300 more hold no more memory, and the server's end gives all of it back.
+
+Failure tip: inspect `EV_GONE` and `proven_http_stream_gone_` (`net/src/http_event.c`), and `H2_LENT_CHECK` (`net/src/http_event_h2.c`).
+
 ### `tests/test_unit_http_event_client_h2` - the event-driven HTTP client, speaking HTTP/2
 
 Intent: verify that the event-driven client with `http2` or `http2_cleartext` on puts its requests to an origin on one HTTP/2 connection that it keeps, through the callbacks and request calls an HTTP/1.1 program uses; that every request still ends exactly once; and that an origin which speaks only HTTP/1.1 is served as that without the caller's objects changing. Client and server (the event-driven server with HTTP/2 on) share one loop, driven by hand.
@@ -1411,6 +1425,7 @@ Sub-checks:
 - `retry_delay_ms` over HTTP/2: three requests behind a goodbye go to a new connection when the 300 ms have passed, in order; a refused stream comes back on the same connection after the wait, its place taken meanwhile by one that waited; two refused 150 ms apart each have their own wait; aborted while it waits; the client destroyed while it waits is `PROVEN_ERR_AGAIN`. `max_connections` 1 over HTTP/2: the next entry. Across the protocols, a client that may have one connection: an HTTP/1.1 request to another origin waits while an HTTP/2 connection is in use, and has its place as soon as that has nothing on it.
 - Waiting for the client-wide limit (v0.43.0): with one connection allowed and in use, a request to a second origin is taken and waits on no connection; a second waits behind it and a third is `PROVEN_ERR_BUSY` (`max_waiting_requests` 2); one aborted while it waits ends once; when the first connection has nothing on it, it is closed and the request that waited is put to its origin; with no place in `connect_timeout_ms` a waiting request ends with `PROVEN_ERR_TIMEOUT` and the request in flight is undisturbed; a body written in pieces for a request that waits - a write takes nothing, an end with nothing written makes it bodiless, an end short of a promised length is `PROVEN_ERR_INVALID_FORMAT`; the client destroyed while two wait ends each once with `PROVEN_ERR_RESET`. A request whose wait before another try ends with no place free waits for one and is then put to its origin on a new connection; so does a request a goodbye left out while its connection finishes another. And across protocols: an HTTP/2 request waits for the place an HTTP/1.1 connection has, and gets it when that exchange is over.
 - `retry_delay_max_ms`: 150, 300 and then the bound of 500 however many tries there were; a bound below the first wait is `PROVEN_ERR_INVALID_ARG`; a request refused twice waits its doubled wait, and one refused for the first time meanwhile is put again alone when its own shorter wait is over - the list is kept in the order they are due; with no bound the wait is the same before every try.
+- A visit: an upload of 128 MiB to a server on another thread with a 256 MiB window; no round of the loop takes more than 3 MiB of it (the bound is 1), and all of it arrives. Planted breaks: no bound, and no call back after it.
 
 Failure tip: inspect `net/src/http_event_client_h2.c` - `proven_http_event_client_h2_start_` for the connection a request joins, `r_submit` and `c_submit_waiting` for what is sent and when, `c_response` and `c_body` for what arrives, `c_fall_back` for an HTTP/1.1 origin, `c_pump` for the round. A forwarded request's `face` is in `net/src/http_event_client.c`.
 
@@ -2007,6 +2022,20 @@ Sub-checks:
 
 Failure tip: inspect `proven_sys_time_monotonic_ns` in `platform/proven_sys_time.c`. A decrease means a settable clock is being read; a wrong magnitude means the unit, or the Windows frequency scaling, is wrong.
 
+### `tests/test_unit_time_calendar` - calendar time
+
+RFC-0059's part of `time.h`.
+
+Sub-checks:
+
+- A date to a time: `proven_time_from_datetime(proven_time_breakdown(t))` is `t` for the 213,503 days `proven_time_t` holds and every second around 1970; both ends to the millisecond; the years an `int` holds are OVERFLOW.
+- Fields: twelve out of range, each month's last day and the day after in eight years; 23:59:60 is the next second and 60 anywhere else is refused.
+- Sums and differences: nine values each way with both ends, the result or OVERFLOW with nothing written.
+- RFC 3339, writing: twelve texts, the offsets to 23:59, both ends with every offset, the exact buffer size.
+- RFC 3339, reading: section 5.8's examples, thirty texts that are not RFC 3339, times past `proven_time_t`, every prefix, every one-byte change refused or read as what it says, 200,000 random times there and back.
+
+Failure tip: inspect `src/proven/time.c`: `time_days`, `time_join`, `proven_time_rfc3339_format` and `_parse`.
+
 ### `tests/test_unit_net_addr` - net: addresses as text
 
 Intent: verify address literals parse to the bytes they name and print in one canonical form, with no socket opened and nothing asked of the system.
@@ -2351,6 +2380,19 @@ Sub-checks:
 - Integers: u64, i64, u32 and i32 at their limits and one past; no sign on unsigned, no whitespace, the whole view with `used` NULL and a prefix with it; hex with and without 0x, "0xg" read as 0; bases other than 10 and 16 refused; `*out` untouched on error.
 - `copy_to`: a fit, a cut at a unit (a surrogate pair cut too) with OUT_OF_BOUNDS and the 0 written, `cap` 0, an empty view; `proven_u16str_as_view` of an owned string and of NULL.
 
+### `tests/test_unit_unicode` - Unicode case and classes
+
+RFC-0061's `unicode.h`. A private check compares every code point and 184,005 texts with a second reading of the Unicode Character Database.
+
+Sub-checks:
+
+- Every code point: digests of the seven classes and of the lower, upper, title and fold mappings, 0 to 0x10FFFF; surrogates and values past the end are in no class and themselves; a few by name.
+- Text: mappings to several code points, past the BMP; the final sigma (after a letter and before none, past an apostrophe, beside a letter that is case-ignorable too); Turkic and Lithuanian rules with their contexts; folding.
+- Comparing: one to three code points folded, nothing normalized, a malformed byte equal to itself only, NULL.
+- Memory: malformed text leaves the string as it was; its own text, NULL and unknown rules are refused; a borrowed buffer to its last byte; no memory; text cut at every byte under three rules; every code point at most three times its length; 300,000 sigmas and combining dots.
+
+Failure tip: inspect `src/proven/unicode_class.c`, `unicode_case.c`, `unicode_text.c`; the tables are `scripts/generate_unicode_tables.py`'s.
+
 ### `tests/test_unit_utf` - UTF-8 and UTF-16 transcoding
 
 Intent: verify `utf.h` converts every scalar value exactly in both directions, refuses malformed input without writing, and tells input cut mid-character apart from malformed input.
@@ -2515,6 +2557,7 @@ RFC-0056's and RFC-0058's `float_math.h` (35 functions), binary64 and binary32, 
 - Special values: 227 rows of binary64 as bits on both paths - `exp` of the zeros, the infinities, a signalling NaN, past the overflow and under half the smallest subnormal; `log` of 1, the zeros, -1, the infinities and the smallest subnormal; `sin`, `cos`, `tan` of the zeros, the infinities and the smallest subnormal; `atan2`'s signed zeros and infinities (+-pi, +-pi/2, pi/4, 3pi/4, -0) and NaNs; `pow`'s Annex F cases (a quiet NaN to the power 0 is 1, a signalling one is the NaN quieted, -1 to the infinities, the zeros to odd and even powers, the infinities, a negative base to a non-integer) and exact results (9^0.5 = 3, 40^3, 2^-1074, 2^-1075 to +0, 3^40 rounded once); for RFC-0058's functions the zeros, infinities and NaNs of each, `exp2` and `exp10` of integers (2^-1075 and 10^23 ties to even, 10^22 exact), `log2` and `log10` of exact powers, `cbrt(-27)`, `hypot(3, 4)`, `hypot` of an infinity and a quiet NaN, `hypot` past the largest double, `asin`, `acos`, `atanh` at +-1 and beyond, `acosh(1)` and below, `erf` past 8 (1) and of the smallest subnormal, `erfc` of -8 (2), of 8, of 27 (a subnormal) and of 27.25 (+0), `tgamma` and `lgamma` at their poles, `tgamma(172)` = +inf, `lgamma(1)` and `lgamma(2)` = +0, the signs of `sinpi`, `cospi` and `tanpi` at the integers, half-integers and quarter points, `rsqrt(-0)` = -inf, `pown` and `compoundn` at `n = 0` (NaNs too), at -1, at INT64_MIN, `rootn` of perfect powers; binary32's forms of twenty-four of them, `erfc(10)` the smallest subnormal and `erfc(10.0625)` +0 among them.
 - MPFR's results: about 5,700 inputs - every 60th of CORE-MATH's lists of hard-to-round cases for the first seven functions (binary64, binary32 `atan2` and `pow`), about 40 of each list for the other twenty-five that have one (binary64, binary32 `hypot`), and 40 random inputs per function and format; every positive integer for `tgamma` (to 172, binary32 36), and the floats next to `lgamma`'s zeros; `atan2` where `y/x` is below 2^-100 and on a midpoint, on a value or next to one - through the public functions and through the integer path.
 - The two paths agree: 300 random inputs of each function and format near 1, the same bits.
+- `lgamma_sign`: 36 named values of both formats (the intervals between poles, the poles, the last non-integers, infinities, NaNs) and 4,000 against `tgamma`'s sign bit; the value is `lgamma`'s.
 
 ### `tests/test_unit_small_tables` - the size switches change no result
 

@@ -100,6 +100,8 @@ struct c2conn {
     proven_u16 port;
     proven_u8 state, host_len;
     bool https, dead, pumping, reading, over, peer_eof, more_out;
+    proven_size_t visit_sent;          /* written in the loop's round `visit_round` (c_pump's C2_VISIT_BYTES) */
+    proven_u32 visit_round;
     bool attached;                     /* given to the loop: freed only after its `closed` */
     bool sock_closed;                  /* proven_loop_close was called */
     bool sock_gone;                    /* and `closed` has come */
@@ -745,19 +747,30 @@ static void c_event(c2conn_t *c, const proven_h2_event_t *ev) {
 // The round
 // -----------------------------------------------------------------------------
 
+/* The most one connection writes in one round of the loop, before it lets the others - and the timers
+ * and the posted work - have their turn; as the server's H2_VISIT_BYTES (http_event_h2.c). Where the
+ * server took all it was given and its window was large, an upload kept the loop for as long as the
+ * window lasted: measured, up to 171 MiB and 62 ms in one round. The round and not the call is
+ * counted: with a completion port a round calls in many times (36 MiB a round on Windows before). */
+#define C2_VISIT_BYTES ((proven_size_t)1 << 20)
+
 static void c_pump(c2conn_t *c) {
     /* While a read is being worked through nothing is written: the requests that its answers
      * set off leave in one write. c_sock_received pumps when the read is done. */
     if (c->pumping || c->dead || c->reading || c->state != C2_UP) return;
     c->pumping = true;
     c_enter(c);
+    bool yielded = false;
+    if (c->visit_round != proven_loop_round_(c->client->loop)) { c->visit_round = proven_loop_round_(c->client->loop); c->visit_sent = 0; }
     for (;;) {
         bool progress = false;
         while (!c->dead) {
+            if (c->visit_sent >= C2_VISIT_BYTES) { yielded = proven_h2_conn_pending_output(c->engine).size > 0; break; }
             proven_mem_view_t out = proven_h2_conn_pending_output(c->engine);
             proven_size_t n = c_offer(c, out);             /* with nothing to offer: withdraws "call me back" */
             if (c->dead || n == 0) break;
             proven_h2_conn_output_sent(c->engine, n);
+            c->visit_sent += n;
             progress = true;
         }
         if (c->dead) break;
@@ -803,9 +816,11 @@ static void c_pump(c2conn_t *c) {
                 r = after == first ? (void *)0 : after;
             }
         }
-        if (c->dead || !progress) break;
+        if (c->dead || !progress || yielded) break;
     }
     if (!c->dead) {
+        /* Output left for the next turn: the loop calls back once the others have had theirs. */
+        if (yielded) c_call_back(c);
         if (c->peer_eof && c->count == 0) c->over = true;
         if (c->over && c->count == 0 && c_queued(c) == 0) c_kill(c, PROVEN_OK);
         else { c_arm(c); c_watch(c); }

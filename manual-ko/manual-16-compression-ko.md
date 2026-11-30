@@ -811,6 +811,7 @@ void proven_zstd_decoder_reset(proven_zstd_decoder_t *z);
 proven_err_t proven_zstd_decode(proven_zstd_decoder_t *z, proven_mem_view_t in, proven_size_t *consumed,
                                 proven_mem_mut_t out, proven_size_t *produced, bool *done);
 proven_err_t proven_zstd_decode_all(proven_allocator_t alloc, proven_mem_view_t in, proven_mem_mut_t out, proven_size_t *written);
+proven_err_t proven_zstd_decode_all_max(proven_allocator_t alloc, proven_u64 window_max, proven_mem_view_t in, proven_mem_mut_t out, proven_size_t *written);
 ```
 
 Zstandard(RFC 8878)는 DEFLATE보다 새 형식이다: `.zst` 파일, HTTP의 `Content-Encoding: zstd`(RFC 9659),
@@ -931,6 +932,7 @@ int main(void) {
 | `proven_zstd_decoder_reset(z)` | 진행 중인 스트림을 잊는다. 버퍼는 남긴다. | 없음. |
 | `proven_zstd_decoder_destroy(z)` | 해제한다. NULL도 된다. | 없음. |
 | `proven_zstd_decode_all(alloc, in, out, &written)` | `in`의 모든 프레임을 `out`으로, 기본 상한으로. `out`의 크기가 출력의 한도다. 크기를 밝히고 들어가는 프레임은 `out`에 바로 풀며 자기 창을 따로 잡지 않는다(v0.86.0부터). 그때 `out`의 `*written` 뒤 바이트가 쓰일 수 있다. | 들어가지 않으면 `OUT_OF_BOUNDS`. `in`이 비었거나 프레임 중간에서 끝나도 `INVALID_FORMAT`. |
+| `proven_zstd_decode_all_max(alloc, window_max, in, out, &written)` | 창의 상한을 디코더처럼 정해서 같은 일을 한다. 레벨 20~22의 프레임이나 창이 8 MiB보다 큰 프레임에 쓴다. | `proven_zstd_decode_all`과 같다. 디코더가 거부할 상한이면 `INVALID_ARG`. |
 
 ### 주의할 점과, 잘못되는 경우
 
@@ -1076,7 +1078,7 @@ v0.118.0의 행은 이 레벨들의 크기를 -0.5에서 +0.2 % 바꾼다):
 20 MiB 앞에서 되풀이되는 무작위 조각 40 MiB: 레벨 19는 그대로 두고, 20~22는 절반으로 줄인다. 메모리는 아래 표에
 있다: 표가 160~640 MiB, 스트림이면 입력 버퍼 48~192 MiB. 20~22에서 자기 창으로 만든 프레임은 `window_max`를
 32~128 MiB로 만든 디코더가 있어야 읽는다(7절): 기본 디코더와 `proven_zstd_decode_all`은 8 MiB보다 큰 창을 밝힌
-프레임을 거부한다.
+프레임을 거부한다. `proven_zstd_decode_all_max`는 상한을 받는다.
 
 **장거리 일치**(`long_distance`, v0.103.0부터)는 libzstd의 `--long`과 같은 방식이다: 마지막 64바이트의 굴림
 해시가 대략 128개 위치 가운데 하나를 고르고, 그 위치들을 창 전체에 걸쳐 버킷에 담아 두며(창 128바이트마다 8바이트:

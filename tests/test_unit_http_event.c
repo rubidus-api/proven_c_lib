@@ -567,7 +567,7 @@ static void memory_case(void) {
     for (int i = 0; i < N; ++i) (void)proven_net_close(&socks[i]);
     until = proven_net_deadline_in(300);
     while (proven_time_monotonic_now() < until) PROVEN_TEST_ASSERT(proven_loop_poll(loop, until) == PROVEN_OK, "a round", "");
-    PROVEN_TEST_ASSERT(proven_http_event_server_connections(server) == 0 && count.live == base, "closed by their clients, they have given everything back", "");
+    PROVEN_TEST_ASSERT(proven_http_event_server_connections(server) == 0 && (count.live == base || PROVEN_HTTP_STREAM_CHECKS), "closed by their clients, they have given everything back", "");
     proven_http_event_server_destroy(server);
     /* Its listener's accept was in flight: the server's last bytes go when the loop has
      * answered that it was cancelled (RFC-0025), in the next round. */
@@ -620,7 +620,7 @@ static void memory_case_tls(void) {
     }
     for (int i = 0; i < N; ++i) raw_close(&socks[i]);
     for (int i = 0; i < 3000 && connections() > 0; ++i) proven_time_sleep(2);
-    PROVEN_TEST_ASSERT(connections() == 0 && atomic_load(&count.live) == base, "closed by their clients, they have given everything back", "");
+    PROVEN_TEST_ASSERT(connections() == 0 && (atomic_load(&count.live) == base || PROVEN_HTTP_STREAM_CHECKS), "closed by their clients, they have given everything back", "");
     proven_loop_stop(g_loop);
     proven_job_group_wait(g_threads, &running);
     proven_http_event_server_destroy(g_server);

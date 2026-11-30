@@ -648,6 +648,36 @@ int main(void) {
     }
     proven_zstd_decode_force_plain_(false);
 
+    PROVEN_TEST_SECTION("decode_all_max", "a frame that states a 16 MiB window, above the default limit and at the caller's", "Check proven_zstd_decode_all_max.");
+    {
+        /* Magic, no size stated, window 2^24, one raw last block of 3 bytes. */
+        static const proven_byte_t big[] = { 0x28, 0xB5, 0x2F, 0xFD, 0x00, 14 << 3, 0x19, 0x00, 0x00, 'a', 'b', 'c' };
+        const proven_mem_view_t in = { big, sizeof big };
+        const proven_mem_mut_t out = { g_out, 3 };
+        const proven_u64 at = (proven_u64)1 << 24;
+        proven_size_t w = 9;
+        PROVEN_TEST_ASSERT(proven_zstd_decode_all(g_heap, in, out, &w) == PROVEN_ERR_OUT_OF_BOUNDS && w == 0, "the default limit refuses it", "");
+        PROVEN_TEST_ASSERT(proven_zstd_decode_all_max(g_heap, 0, in, out, &w) == PROVEN_ERR_OUT_OF_BOUNDS, "0 is the default limit", "");
+        PROVEN_TEST_ASSERT(proven_zstd_decode_all_max(g_heap, at - 1, in, out, &w) == PROVEN_ERR_OUT_OF_BOUNDS, "a byte under its window refuses it", "");
+        PROVEN_TEST_ASSERT(proven_zstd_decode_all_max(g_heap, at, in, out, &w) == PROVEN_OK && w == 3 && memcmp(g_out, "abc", 3) == 0, "a limit equal to its window reads it", "");
+        PROVEN_TEST_ASSERT(proven_zstd_decode_all_max(g_heap, at, in, (proven_mem_mut_t){ g_out, 2 }, &w) == PROVEN_ERR_OUT_OF_BOUNDS && w == 0, "the output's size is still the limit on output", "");
+        PROVEN_TEST_ASSERT(proven_zstd_decode_all_max(g_heap, 100, in, out, &w) == PROVEN_ERR_INVALID_ARG && proven_zstd_decode_all_max(g_heap, at, in, out, NULL) == PROVEN_ERR_INVALID_ARG,
+                           "a limit under 1 KiB, or nowhere for the length: PROVEN_ERR_INVALID_ARG", "");
+        /* This library's own frame, streamed so that it states its window. */
+        proven_zstd_encoder_options_t eo = { .alloc = g_heap, .level = 3, .window_log = 24 };
+        proven_zstd_encoder_t *enc = NULL;
+        proven_size_t used = 0, made = 0, total = 0;
+        bool ok = proven_zstd_encoder_create(&eo, &enc) == PROVEN_OK, done = false;
+        for (proven_size_t k = 0; k < 4000; ++k) g_plain[k] = (proven_byte_t)(k * k >> 5);
+        for (proven_size_t pos = 0; ok && !done; pos += used, total += made)
+            ok = proven_zstd_encode(enc, (proven_mem_view_t){ g_plain + pos, 4000 - pos }, &used, (proven_mem_mut_t){ g_in + total, sizeof g_in - total }, &made,
+                                    pos < 4000 ? PROVEN_ZSTD_FLUSH_NONE : PROVEN_ZSTD_FLUSH_FINISH, &done) == PROVEN_OK;
+        if (enc) proven_zstd_encoder_destroy(enc);
+        PROVEN_TEST_ASSERT(ok && proven_zstd_decode_all(g_heap, (proven_mem_view_t){ g_in, total }, (proven_mem_mut_t){ g_out, 4000 }, &made) == PROVEN_ERR_OUT_OF_BOUNDS &&
+                           proven_zstd_decode_all_max(g_heap, at, (proven_mem_view_t){ g_in, total }, (proven_mem_mut_t){ g_out, 4000 }, &made) == PROVEN_OK &&
+                           made == 4000 && memcmp(g_out, g_plain, 4000) == 0, "the encoder's streamed frame of window_log 24: refused by the one, read by the other", "");
+    }
+
     PROVEN_TEST_PASS("Zstandard: reads what libzstd writes, refuses what libzstd refuses, and stays inside its bounds.");
     return 0;
 }

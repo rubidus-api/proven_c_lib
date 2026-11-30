@@ -66,6 +66,9 @@ alias 1913개: 소문자 `xcv_` 이름 1498개와 대문자 `XCV_` 이름 415개
 | `XCV_BIT_TRAILING_ZEROS` | `PROVEN_BIT_TRAILING_ZEROS` |
 | `XCV_BIT_WIDTH` | `PROVEN_BIT_WIDTH` |
 | `XCV_BROTLI_WINDOW_DEFAULT` | `PROVEN_BROTLI_WINDOW_DEFAULT` |
+| `XCV_CASE_LITHUANIAN` | `PROVEN_CASE_LITHUANIAN` |
+| `XCV_CASE_ROOT` | `PROVEN_CASE_ROOT` |
+| `XCV_CASE_TURKIC` | `PROVEN_CASE_TURKIC` |
 | `XCV_CERT_EKU_` | `PROVEN_CERT_EKU_` |
 | `XCV_CERT_EKU_ANY` | `PROVEN_CERT_EKU_ANY` |
 | `XCV_CERT_EKU_CLIENT_AUTH` | `PROVEN_CERT_EKU_CLIENT_AUTH` |
@@ -392,6 +395,7 @@ alias 1913개: 소문자 `xcv_` 이름 1498개와 대문자 `XCV_` 이름 415개
 | `XCV_SIGN_RSA_PKCS1` | `PROVEN_SIGN_RSA_PKCS1` |
 | `XCV_SIGN_RSA_PKCS1_RAW` | `PROVEN_SIGN_RSA_PKCS1_RAW` |
 | `XCV_SIGN_RSA_PSS` | `PROVEN_SIGN_RSA_PSS` |
+| `XCV_TIME_RFC3339_SIZE` | `PROVEN_TIME_RFC3339_SIZE` |
 | `XCV_TLS_CLIENT_AUTH_NONE` | `PROVEN_TLS_CLIENT_AUTH_NONE` |
 | `XCV_TLS_CLIENT_AUTH_REQUEST` | `PROVEN_TLS_CLIENT_AUTH_REQUEST` |
 | `XCV_TLS_CLIENT_AUTH_REQUIRE` | `PROVEN_TLS_CLIENT_AUTH_REQUIRE` |
@@ -407,6 +411,9 @@ alias 1913개: 소문자 `xcv_` 이름 1498개와 대문자 `XCV_` 이름 415개
 | `XCV_TLS_VERSION_1_2` | `PROVEN_TLS_VERSION_1_2` |
 | `XCV_TLS_VERSION_1_3` | `PROVEN_TLS_VERSION_1_3` |
 | `XCV_U16_LIT` | `PROVEN_U16_LIT` |
+| `XCV_UNICODE_VERSION_MAJOR` | `PROVEN_UNICODE_VERSION_MAJOR` |
+| `XCV_UNICODE_VERSION_MINOR` | `PROVEN_UNICODE_VERSION_MINOR` |
+| `XCV_UNICODE_VERSION_UPDATE` | `PROVEN_UNICODE_VERSION_UPDATE` |
 | `XCV_VERSION_ENCODE` | `PROVEN_VERSION_ENCODE(major, minor, patch)` |
 | `XCV_VERSION_MAJOR` | `PROVEN_VERSION_MAJOR` |
 | `XCV_VERSION_MINOR` | `PROVEN_VERSION_MINOR` |
@@ -615,6 +622,7 @@ alias 1913개: 소문자 `xcv_` 이름 1498개와 대문자 `XCV_` 이름 415개
 | `xcv_byteset_of` | `proven_byteset_of` |
 | `xcv_byteset_t` | `proven_byteset_t` |
 | `xcv_c_lib` | `proven_c_lib` |
+| `xcv_case_t` | `proven_case_t` |
 | `xcv_cert_alt_name_next` | `proven_cert_alt_name_next` |
 | `xcv_cert_fault_t` | `proven_cert_fault_t` |
 | `xcv_cert_key_kind_t` | `proven_cert_key_kind_t` |
@@ -704,6 +712,17 @@ alias 1913개: 소문자 `xcv_` 이름 1498개와 대문자 `XCV_` 이름 415개
 | `xcv_complex_tanh` | `proven_complex_tanh` |
 | `xcv_complex_to_c` | `proven_complex_to_c` |
 | `xcv_coro_t` | `proven_coro_t` |
+| `xcv_cp_fold` | `proven_cp_fold` |
+| `xcv_cp_is_alphabetic` | `proven_cp_is_alphabetic` |
+| `xcv_cp_is_decimal` | `proven_cp_is_decimal` |
+| `xcv_cp_is_id_continue` | `proven_cp_is_id_continue` |
+| `xcv_cp_is_id_start` | `proven_cp_is_id_start` |
+| `xcv_cp_is_lowercase` | `proven_cp_is_lowercase` |
+| `xcv_cp_is_uppercase` | `proven_cp_is_uppercase` |
+| `xcv_cp_is_whitespace` | `proven_cp_is_whitespace` |
+| `xcv_cp_to_lower` | `proven_cp_to_lower` |
+| `xcv_cp_to_title` | `proven_cp_to_title` |
+| `xcv_cp_to_upper` | `proven_cp_to_upper` |
 | `xcv_crc32` | `proven_crc32` |
 | `xcv_crc32_update` | `proven_crc32_update` |
 | `xcv_crc64` | `proven_crc64` |
@@ -813,6 +832,7 @@ alias 1913개: 소문자 `xcv_` 이름 1498개와 대문자 `XCV_` 이름 415개
 | `xcv_float32_ldexp` | `proven_float32_ldexp` |
 | `xcv_float32_le` | `proven_float32_le` |
 | `xcv_float32_lgamma` | `proven_float32_lgamma` |
+| `xcv_float32_lgamma_sign` | `proven_float32_lgamma_sign` |
 | `xcv_float32_log` | `proven_float32_log` |
 | `xcv_float32_log10` | `proven_float32_log10` |
 | `xcv_float32_log1p` | `proven_float32_log1p` |
@@ -915,6 +935,7 @@ alias 1913개: 소문자 `xcv_` 이름 1498개와 대문자 `XCV_` 이름 415개
 | `xcv_float_ldexp` | `proven_float_ldexp` |
 | `xcv_float_le` | `proven_float_le` |
 | `xcv_float_lgamma` | `proven_float_lgamma` |
+| `xcv_float_lgamma_sign` | `proven_float_lgamma_sign` |
 | `xcv_float_log` | `proven_float_log` |
 | `xcv_float_log10` | `proven_float_log10` |
 | `xcv_float_log1p` | `proven_float_log1p` |
@@ -1641,12 +1662,17 @@ alias 1913개: 소문자 `xcv_` 이름 1498개와 대문자 `XCV_` 이름 415개
 | `xcv_sysio_u16_lines_open` | `proven_sysio_u16_lines_open` |
 | `xcv_sysio_u16_lines_t` | `proven_sysio_u16_lines_t` |
 | `xcv_text_encoding_t` | `proven_text_encoding_t` |
+| `xcv_time_add` | `proven_time_add` |
 | `xcv_time_breakdown` | `proven_time_breakdown` |
+| `xcv_time_diff` | `proven_time_diff` |
+| `xcv_time_from_datetime` | `proven_time_from_datetime` |
 | `xcv_time_locale_en` | `proven_time_locale_en` |
 | `xcv_time_locale_t` | `proven_time_locale_t` |
 | `xcv_time_monotonic_now` | `proven_time_monotonic_now` |
 | `xcv_time_now` | `proven_time_now` |
 | `xcv_time_now_datetime` | `proven_time_now_datetime` |
+| `xcv_time_rfc3339_format` | `proven_time_rfc3339_format` |
+| `xcv_time_rfc3339_parse` | `proven_time_rfc3339_parse` |
 | `xcv_time_sleep` | `proven_time_sleep` |
 | `xcv_time_t` | `proven_time_t` |
 | `xcv_time_u16_fmt` | `proven_time_u16_fmt` |
@@ -1756,8 +1782,11 @@ alias 1913개: 소문자 `xcv_` 이름 1498개와 대문자 `XCV_` 이름 415개
 | `xcv_u8str_append_fmt_grow` | `proven_u8str_append_fmt_grow` |
 | `xcv_u8str_append_fmt_trunc` | `proven_u8str_append_fmt_trunc` |
 | `xcv_u8str_append_fmt_with_scratch` | `proven_u8str_append_fmt_with_scratch` |
+| `xcv_u8str_append_fold` | `proven_u8str_append_fold` |
 | `xcv_u8str_append_grow` | `proven_u8str_append_grow` |
+| `xcv_u8str_append_lower` | `proven_u8str_append_lower` |
 | `xcv_u8str_append_partial` | `proven_u8str_append_partial` |
+| `xcv_u8str_append_upper` | `proven_u8str_append_upper` |
 | `xcv_u8str_as_cstr` | `proven_u8str_as_cstr` |
 | `xcv_u8str_as_view` | `proven_u8str_as_view` |
 | `xcv_u8str_borrow` | `proven_u8str_borrow` |
@@ -1784,6 +1813,7 @@ alias 1913개: 소문자 `xcv_` 이름 1498개와 대문자 `XCV_` 이름 415개
 | `xcv_u8str_view_ends_with_ascii_ci` | `proven_u8str_view_ends_with_ascii_ci` |
 | `xcv_u8str_view_eq` | `proven_u8str_view_eq` |
 | `xcv_u8str_view_eq_ascii_ci` | `proven_u8str_view_eq_ascii_ci` |
+| `xcv_u8str_view_eq_fold` | `proven_u8str_view_eq_fold` |
 | `xcv_u8str_view_find` | `proven_u8str_view_find` |
 | `xcv_u8str_view_find_last` | `proven_u8str_view_find_last` |
 | `xcv_u8str_view_from_bytes` | `proven_u8str_view_from_bytes` |
@@ -1929,6 +1959,7 @@ alias 1913개: 소문자 `xcv_` 이름 1498개와 대문자 `XCV_` 이름 415개
 | `xcv_xoshiro256ss_seed` | `proven_xoshiro256ss_seed` |
 | `xcv_zstd_decode` | `proven_zstd_decode` |
 | `xcv_zstd_decode_all` | `proven_zstd_decode_all` |
+| `xcv_zstd_decode_all_max` | `proven_zstd_decode_all_max` |
 | `xcv_zstd_decoder_create` | `proven_zstd_decoder_create` |
 | `xcv_zstd_decoder_destroy` | `proven_zstd_decoder_destroy` |
 | `xcv_zstd_decoder_reset` | `proven_zstd_decoder_reset` |

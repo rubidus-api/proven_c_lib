@@ -167,6 +167,7 @@ static inline float proven_cm_fminf(float x, float y) {
 
 /* The integer path, for the branches CORE-MATH marks as unreachable. */
 double proven_cm_pow_fallback_(double x, double y);
+double proven_cm_compoundf_fallback_(float x, float y);      /* y an integer of at most 2^24 */
 double proven_cm_atan2_fallback_(double y, double x);
 
 #endif /* PROVEN_CM_SHIM_H */

@@ -27,6 +27,12 @@
 typedef proven_u32 u32;
 typedef proven_u64 u64;
 
+/* The 128-bit product, where it is the machine's own (wasm32's would be a runtime helper). */
+#if defined(__SIZEOF_INT128__) && (defined(__x86_64__) || defined(__aarch64__))
+#define FM_WIDE 1
+__extension__ typedef unsigned __int128 fm_wide_t;
+#endif
+
 #define FM_G 4                         /* the error allowed by the rounding test, in units of the last place */
 
 // -----------------------------------------------------------------------------
@@ -46,7 +52,15 @@ static u32 fm_udiv(u32 n, u32 d) {
 static u32 fm_udiv(u32 n, u32 d) { return n / d; }
 #endif
 
+#if defined(__x86_64__) || defined(__i386__) || defined(__aarch64__) || (defined(__arm__) && defined(__ARM_FEATURE_CLZ)) || defined(__wasm__)
+#define FM_HAS_CLZ 1                   /* an instruction, never a helper */
+#endif
+
+/* x is not 0. */
 static int fm_clz32(u32 x) {
+#if defined(FM_HAS_CLZ)
+    return __builtin_clz(x);
+#endif
     int n = 0;
     if (!(x >> 16)) { n += 16; x <<= 16; }
     if (!(x >> 24)) { n += 8; x <<= 8; }
@@ -89,28 +103,30 @@ static void mp_zero(mp_t *r) { r->n = 0; r->neg = false; r->e = 0; }
 /* dst[0..W) = the bits of src[0..sn) shifted left by `shift` (right when negative), truncated
  * below bit 0; nothing reaches above W limbs where it is used. */
 static void fm_place(u32 *dst, int W, const u32 *src, int sn, proven_i64 shift) {
-    for (int i = 0; i < W; i++) dst[i] = 0;
-    if (shift >= 0) {
-        const proven_i64 li = shift >> 5;
-        const int bi = (int)(shift & 31);
-        for (int i = 0; i < sn; i++) {
-            const proven_i64 k = li + i;
-            if (k >= W) break;
-            dst[k] |= src[i] << bi;
-            if (bi && k + 1 < W) dst[k + 1] |= src[i] >> (32 - bi);
-        }
-    } else {
-        const proven_i64 drop = -shift;
-        const proven_i64 lo = drop >> 5;
-        const int bi = (int)(drop & 31);
-        for (int i = 0; i < W; i++) {
-            const proven_i64 k = lo + i;
-            if (k >= sn) break;
-            u32 v = src[k] >> bi;
-            if (bi && k + 1 < sn) v |= src[k + 1] << (32 - bi);
-            dst[i] = v;
-        }
+    /* One walk over dst, in three runs: zeros, the limbs src reaches, zeros. */
+    const proven_i64 li = shift >= 0 ? shift >> 5 : -(-(shift + 1) >> 5) - 1;      /* floor(shift / 32) */
+    const int bi = (int)(shift - li * 32);                                         /* 0 to 31 */
+    if (li >= W || li + sn < 0) {
+        for (int i = 0; i < W; i++) dst[i] = 0;
+        return;
     }
+    const int o = (int)li, lo = o > 0 ? o : 0;
+    int i = 0;
+    for (; i < lo; i++) dst[i] = 0;
+    if (bi == 0) {
+        const int end = o + sn < W ? o + sn : W;
+        for (; i < end; i++) dst[i] = src[i - o];
+    } else {
+        const int rb = 32 - bi, end = o + sn < W ? o + sn : W;
+        u32 below = i - o > 0 ? src[i - o - 1] : 0;
+        for (; i < end; i++) {
+            const u32 v = src[i - o];
+            dst[i] = (v << bi) | (below >> rb);
+            below = v;
+        }
+        if (i < W && i - o == sn) dst[i++] = below >> rb;
+    }
+    for (; i < W; i++) dst[i] = 0;
 }
 
 /* r = the top n limbs of the magnitude b[0..len) * 2^e, truncated, with the sign given. */
@@ -120,9 +136,12 @@ static void mp_set_buf(mp_t *r, const u32 *b, int len, proven_i64 e, bool neg, i
     if (top < 0) { mp_zero(r); return; }
     const proven_i64 tb = ((proven_i64)32) * top + 31 - fm_clz32(b[top]);
     const proven_i64 lsb = tb - (((proven_i64)32) * n - 1);
-    u32 tmp[MP_CAP];
-    fm_place(tmp, n, b, top + 1, -lsb);
-    for (int i = 0; i < n; i++) r->d[i] = tmp[i];
+    if (b != r->d) fm_place(r->d, n, b, top + 1, -lsb);
+    else {
+        u32 tmp[MP_CAP];
+        fm_place(tmp, n, b, top + 1, -lsb);
+        for (int i = 0; i < n; i++) r->d[i] = tmp[i];
+    }
     r->n = n;
     r->e = e + lsb;
     r->neg = neg;
@@ -205,13 +224,26 @@ static void mp_add(mp_t *r, const mp_t *a, const mp_t *b, int n) { mp_addsub(r, 
 
 static void mp_sub(mp_t *r, const mp_t *a, const mp_t *b, int n) { mp_addsub(r, a, b, true, n); }
 
-static void mp_mul(mp_t *r, const mp_t *a, const mp_t *b, int n) {
-    if (!a->n || !b->n) { mp_zero(r); return; }
-    /* Only the top n + 1 limbs of each take part: what is below is far under the result's last place. */
-    const int na = a->n > n + 1 ? n + 1 : a->n, nb = b->n > n + 1 ? n + 1 : b->n;
-    const u32 *da = a->d + (a->n - na), *db = b->d + (b->n - nb);
-    const proven_i64 e = a->e + ((proven_i64)32) * (a->n - na) + b->e + ((proven_i64)32) * (b->n - nb);
-    u32 P[2 * MP_CAP + 2];
+/* P[0..na + nb) = da * db, exactly. */
+static void fm_product(u32 *P, const u32 *da, int na, const u32 *db, int nb) {
+#if defined(FM_WIDE)
+    /* Two limbs at a time: the same product. An odd count has a zero above it. */
+    const int wa = (na + 1) >> 1, wb = (nb + 1) >> 1;
+    u64 A[(MP_CAP + 4) / 2], B[(MP_CAP + 4) / 2], T[MP_CAP + 4];
+    for (int i = 0; i < wa; i++) A[i] = da[2 * i] | (u64)(2 * i + 1 < na ? da[2 * i + 1] : 0) << 32;
+    for (int i = 0; i < wb; i++) B[i] = db[2 * i] | (u64)(2 * i + 1 < nb ? db[2 * i + 1] : 0) << 32;
+    for (int j = 0; j < wb; j++) T[j] = 0;
+    for (int i = 0; i < wa; i++) {
+        u64 c = 0;
+        for (int j = 0; j < wb; j++) {
+            const fm_wide_t v = (fm_wide_t)A[i] * B[j] + T[i + j] + c;
+            T[i + j] = (u64)v;
+            c = (u64)(v >> 64);
+        }
+        T[i + wb] = c;
+    }
+    for (int i = 0; i < na + nb; i++) P[i] = (u32)(T[i >> 1] >> (i & 1 ? 32 : 0));
+#else
     for (int i = 0; i < na + nb; i++) P[i] = 0;
     for (int i = 0; i < na; i++) {
         u64 c = 0;
@@ -222,6 +254,17 @@ static void mp_mul(mp_t *r, const mp_t *a, const mp_t *b, int n) {
         }
         P[i + nb] = (u32)c;
     }
+#endif
+}
+
+static void mp_mul(mp_t *r, const mp_t *a, const mp_t *b, int n) {
+    if (!a->n || !b->n) { mp_zero(r); return; }
+    /* Only the top n + 1 limbs of each take part: what is below is far under the result's last place. */
+    const int na = a->n > n + 1 ? n + 1 : a->n, nb = b->n > n + 1 ? n + 1 : b->n;
+    const u32 *da = a->d + (a->n - na), *db = b->d + (b->n - nb);
+    const proven_i64 e = a->e + ((proven_i64)32) * (a->n - na) + b->e + ((proven_i64)32) * (b->n - nb);
+    u32 P[2 * MP_CAP + 2];
+    fm_product(P, da, na, db, nb);
     mp_set_buf(r, P, na + nb, e, a->neg != b->neg, n);
 }
 
@@ -242,14 +285,21 @@ static void mp_div_small(mp_t *r, const mp_t *a, u32 k, int n) {
     for (int i = 0; i < L; i++) N[i] = 0;
     for (int i = 0; i < take; i++) N[L - take + i] = a->d[a->n - take + i];
     const proven_i64 e = a->e + ((proven_i64)32) * (a->n - take) - ((proven_i64)32) * (L - take);
+    /* Each digit by the inverse v = floor((2^32 - 1) / k): for x < 2^32, x v / 2^32 is above
+     * x / k - 2, so the quotient is that floor plus 0, 1 or 2. */
+    const u64 v = fm_udiv(0xffffffffu, k);
     u32 rem = 0;
     for (int i = L - 1; i >= 0; i--) {
         const u32 hi = (rem << 16) | (N[i] >> 16);
-        const u32 qh = fm_udiv(hi, k);
+        u32 qh = (u32)((hi * v) >> 32);
         rem = hi - qh * k;
+        if (rem >= k) { rem -= k; qh++; }
+        if (rem >= k) { rem -= k; qh++; }
         const u32 lo = (rem << 16) | (N[i] & 0xffffu);
-        const u32 ql = fm_udiv(lo, k);
+        u32 ql = (u32)((lo * v) >> 32);
         rem = lo - ql * k;
+        if (rem >= k) { rem -= k; ql++; }
+        if (rem >= k) { rem -= k; ql++; }
         N[i] = (qh << 16) | ql;
     }
     mp_set_buf(r, N, L, e, a->neg, n);
@@ -257,21 +307,25 @@ static void mp_div_small(mp_t *r, const mp_t *a, u32 k, int n) {
 
 static void mp_one(mp_t *r, int n) { mp_set_u64(r, false, 1, 0, n); }
 
-/* 1 / b by Newton's iteration x += x (1 - b x), from a 31-bit estimate, doubling the
- * precision each step, with one more step at the last. */
+/* 1 / b by Newton's iteration x += x (1 - b x), from a 31-bit estimate, doubling the bits each
+ * step: to 32(n + 1) - 8, 2^-24 of a unit at n limbs, with the steps' own error, a few units at
+ * n + 2 limbs. */
 static void mp_recip(mp_t *r, const mp_t *b, int n) {
     const u32 t = b->d[b->n - 1];
     const u64 num = 0x7fffffffffffffffu;
+#if defined(FM_WIDE)
+    const u64 q = num / t;                                  /* a 64-bit target's own instruction */
+#else
     u64 q = 0, rem = 0;
     for (int i = 63; i >= 0; i--) {
         rem = (rem << 1) | ((num >> i) & 1u);
         if (rem >= t) { rem -= t; q |= (u64)1 << i; }
     }
+#endif
     mp_t x, t1, t2, one;
     mp_set_u64(&x, b->neg, q, -63 - ((proven_i64)32) * (b->n - 1) - b->e, 2);
     int acc = 30, p = 2;
     const int target = n + 1;
-    bool last = false;
     for (;;) {
         p = (2 * acc) / 32 + 2;
         if (p > target) p = target;
@@ -282,10 +336,7 @@ static void mp_recip(mp_t *r, const mp_t *b, int n) {
         mp_add(&x, &x, &t1, p + 1);
         acc = 2 * acc;
         if (acc > 32 * p - 8) acc = 32 * p - 8;
-        if (p == target) {
-            if (last) break;
-            last = acc >= 32 * target - 8;
-        }
+        if (acc >= 32 * target - 8) break;
     }
     mp_copy(r, &x, n);
 }
@@ -736,12 +787,8 @@ typedef struct { bool neg; u32 d[FM_TAB_LIMBS]; } fx_t;
 static proven_i64 fx_frac(int W) { return ((proven_i64)32) * W - 8; }
 
 static void fx_mul(fx_t *r, const fx_t *a, const fx_t *b, int W) {
-    u32 P[2 * FM_TAB_LIMBS] = { 0 };
-    for (int i = 0; i < W; i++) {
-        u64 c = 0;
-        for (int j = 0; j < W; j++) { c += (u64)a->d[i] * b->d[j] + P[i + j]; P[i + j] = (u32)c; c >>= 32; }
-        P[i + W] = (u32)c;
-    }
+    u32 P[2 * FM_TAB_LIMBS];
+    fm_product(P, a->d, W, b->d, W);
     fm_place(r->d, W, P, 2 * W, -fx_frac(W));
     r->neg = a->neg != b->neg;
 }
@@ -1242,7 +1289,7 @@ static u64 fm_pow(u64 xb, u64 yb, bool s) {
 /*
  * a^(1/k) for a > 0 and k = 2 or 3, at n limbs. y = a^(-1/k) by Newton's iteration
  * y += y (1 - a y^k) / k, which needs no division, from a start of 20 bits or more (the integer
- * root of a's top bits), doubling the bits each step, less one, the last step made twice; then
+ * root of a's top bits), doubling the bits each step, less two, to 32(n + 1) - 8; then
  * a^(1/k) = a y^(k - 1). Each step corrects the errors of the one before, so what is left is a
  * few units of the last step's arithmetic, at n + 1 limbs.
  */
@@ -1263,7 +1310,6 @@ static void mp_root(mp_t *r, const mp_t *a, int k, int n) {
     mp_recip(&y, &g, 2);
     int acc = 18;
     const int target = n + 1;
-    bool last = false;
     for (;;) {
         int p = (2 * acc) / 32 + 2;
         if (p > target) p = target;
@@ -1278,10 +1324,7 @@ static void mp_root(mp_t *r, const mp_t *a, int k, int n) {
         mp_add(&y, &y, &t, p + 1);
         acc = 2 * acc - 2;
         if (acc > 32 * p - 8) acc = 32 * p - 8;
-        if (p == target) {
-            if (last) break;
-            last = acc >= 32 * target - 8;
-        }
+        if (acc >= 32 * target - 8) break;
     }
     mp_mul(&t, a, &y, target);
     if (k == 3) mp_mul(&t, &t, &y, target);
@@ -2398,8 +2441,10 @@ double proven_cm_tanpi_(double x);
 float proven_cm_tanpif_(float x);
 double proven_cm_rsqrt_(double x);
 float proven_cm_rsqrtf_(float x);
+float proven_cm_compoundf_(float x, float y);
 
 double proven_cm_pow_fallback_(double x, double y) { return proven_float_from_bits(fm_pow(proven_float_to_bits(x), proven_float_to_bits(y), false)); }
+double proven_cm_compoundf_fallback_(float x, float y) { return (double)F32D(fm_x(PROVEN_FLOAT_FN_COMPOUNDN_, F32B(x), (u64)(proven_i64)y, true)); }
 double proven_cm_atan2_fallback_(double y, double x) { return proven_float_from_bits(fm_atan2(proven_float_to_bits(y), proven_float_to_bits(x), false)); }
 
 #if defined(__x86_64__) && !(defined(__FMA__) && defined(__AVX2__))
@@ -2470,7 +2515,20 @@ double proven_float_atanh(double x) { FM_CM1(atanh, x); return F64D(fm_x(PROVEN_
 double proven_float_erf(double x) { FM_CM1(erf, x); return F64D(fm_x(PROVEN_FLOAT_FN_ERF_, F64B(x), 0, false)); }
 double proven_float_erfc(double x) { FM_CM1(erfc, x); return F64D(fm_x(PROVEN_FLOAT_FN_ERFC_, F64B(x), 0, false)); }
 double proven_float_tgamma(double x) { FM_CM1(tgamma, x); return F64D(fm_x(PROVEN_FLOAT_FN_TGAMMA_, F64B(x), 0, false)); }
+/* Gamma's sign from x's bits, with `mb` mantissa bits and an exponent biased by `bias`: negative
+ * for -0, and for x < 0 not an integer whose |x| has an even whole part. */
+static int fm_gamma_sign(u64 b, int mb, int bias) {
+    const u64 top = (u64)1 << mb;
+    const int e = (int)(b >> mb & (2u * (unsigned)bias + 1u)) - bias;
+    const u64 m = (b & (top - 1)) | top;
+    if (!(b >> (mb == 52 ? 63 : 31) & 1)) return 1;
+    if (e < 0) return -1;                                   /* -0 and (-1, 0) */
+    if (e >= mb || (m & ((top >> e) - 1)) == 0) return 1;     /* an integer, an infinity or a NaN */
+    return m >> (mb - e) & 1 ? 1 : -1;
+}
+
 double proven_float_lgamma(double x) { FM_CM1(lgamma, x); return F64D(fm_x(PROVEN_FLOAT_FN_LGAMMA_, F64B(x), 0, false)); }
+proven_float_lgamma_t proven_float_lgamma_sign(double x) { return (proven_float_lgamma_t){ proven_float_lgamma(x), fm_gamma_sign(F64B(x), 52, 1023) }; }
 double proven_float_sinpi(double x) { FM_CM1(sinpi, x); return F64D(fm_x(PROVEN_FLOAT_FN_SINPI_, F64B(x), 0, false)); }
 double proven_float_cospi(double x) { FM_CM1(cospi, x); return F64D(fm_x(PROVEN_FLOAT_FN_COSPI_, F64B(x), 0, false)); }
 double proven_float_tanpi(double x) { FM_CM1(tanpi, x); return F64D(fm_x(PROVEN_FLOAT_FN_TANPI_, F64B(x), 0, false)); }
@@ -2505,6 +2563,7 @@ float proven_float32_erf(float x) { FM_CM1F(erf, x); return F32D(fm_x(PROVEN_FLO
 float proven_float32_erfc(float x) { FM_CM1F(erfc, x); return F32D(fm_x(PROVEN_FLOAT_FN_ERFC_, F32B(x), 0, true)); }
 float proven_float32_tgamma(float x) { FM_CM1F(tgamma, x); return F32D(fm_x(PROVEN_FLOAT_FN_TGAMMA_, F32B(x), 0, true)); }
 float proven_float32_lgamma(float x) { FM_CM1F(lgamma, x); return F32D(fm_x(PROVEN_FLOAT_FN_LGAMMA_, F32B(x), 0, true)); }
+proven_float32_lgamma_t proven_float32_lgamma_sign(float x) { return (proven_float32_lgamma_t){ proven_float32_lgamma(x), fm_gamma_sign(F32B(x), 23, 127) }; }
 float proven_float32_sinpi(float x) { FM_CM1F(sinpi, x); return F32D(fm_x(PROVEN_FLOAT_FN_SINPI_, F32B(x), 0, true)); }
 float proven_float32_cospi(float x) { FM_CM1F(cospi, x); return F32D(fm_x(PROVEN_FLOAT_FN_COSPI_, F32B(x), 0, true)); }
 float proven_float32_tanpi(float x) { FM_CM1F(tanpi, x); return F32D(fm_x(PROVEN_FLOAT_FN_TANPI_, F32B(x), 0, true)); }
@@ -2516,7 +2575,12 @@ float proven_float32_pown(float x, proven_i64 n) {
     return F32D(fm_x(PROVEN_FLOAT_FN_POWN_, F32B(x), (u64)n, true));
 }
 float proven_float32_rootn(float x, proven_i64 n) { return F32D(fm_x(PROVEN_FLOAT_FN_ROOTN_, F32B(x), (u64)n, true)); }
-float proven_float32_compoundn(float x, proven_i64 n) { return F32D(fm_x(PROVEN_FLOAT_FN_COMPOUNDN_, F32B(x), (u64)n, true)); }
+float proven_float32_compoundn(float x, proven_i64 n) {
+#if PROVEN_CM
+    if (fm_cm_ready() && fm_uabs(n) <= ((u64)1 << 24)) return F32D(fm_fix(F32B(proven_cm_compoundf_(x, (float)n)), F32B(x), 0, 1, true));
+#endif
+    return F32D(fm_x(PROVEN_FLOAT_FN_COMPOUNDN_, F32B(x), (u64)n, true));
+}
 
 bool proven_float_math_is_fpu_(void) { return fm_cm_ready(); }
 

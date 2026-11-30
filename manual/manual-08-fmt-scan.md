@@ -1,4 +1,4 @@
-# Chapter 8: Formatting and Scanning (v0.124.0)
+# Chapter 8: Formatting and Scanning (v0.125.0)
 
 **Part IV - Text in and out. Prerequisite: [Chapter 3](manual-03-strings-text.md) section 3-section 4.**
 **After this chapter** you can format any value, teach the formatter a type of your own, parse
@@ -1027,8 +1027,9 @@ float cf = proven_float32_erfc(10.0f);                /* 1e-45f: the smallest su
 
 `proven_float_tgamma` and `proven_float_lgamma`, and the same with `proven_float32_`, are
 correctly rounded on the same two paths. `lgamma(x)` is `log|Gamma(x)|`. C's `lgamma` also
-stores the sign of `Gamma(x)` in the global `signgam`; proven keeps no state, so it does not.
-Where `tgamma(x)` is in range, its sign is that sign. `tgamma` of a positive integer `n` is
+stores the sign of `Gamma(x)` in the global `signgam`; proven keeps no state:
+`proven_float_lgamma_sign` (binary32: `proven_float32_lgamma_sign`) returns the value and the sign,
+1 or -1, together. At `-0` the sign is -1, at the other poles 1. `tgamma` of a positive integer `n` is
 `(n - 1)!` rounded once, exact while it fits. `tgamma` overflows past 171.62 (binary32: 35.04).
 Below about -178 (binary32: -38) its result is a signed zero. Next to a negative integer it stays
 nonzero further down, to about -183 (binary32: -41).
@@ -1063,7 +1064,9 @@ double i = proven_float_lgamma(1e300);                /* 6.897755278982137e+302 
 float af = proven_float32_tgamma(4.5f);               /* 11.631728f */
 float bf = proven_float32_tgamma(-1.5f);              /* 2.3632717f */
 float cf = proven_float32_lgamma(10.0f);              /* 12.801827f: log 9! */
-(void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)af; (void)bf; (void)cf;
+proven_float_lgamma_t k = proven_float_lgamma_sign(-0.5);      /* 1.2655121234846454 and -1: Gamma(-0.5) = -3.54... */
+proven_float32_lgamma_t kf = proven_float32_lgamma_sign(-1.5f); /* 0.8600470f and 1 */
+(void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)af; (void)bf; (void)cf; (void)k; (void)kf;
 ```
 
 ### `sinpi`, `cospi`, `tanpi`, `rsqrt` and integer powers (C23, RFC-0058)
@@ -1085,8 +1088,10 @@ The paths:
   exactly and then use the series of `sin` and `cos`, or the square root.
 - **`pown`** is `pow` with an exact `y` while `n` fits the format (2^53, binary32 2^24), on
   both paths. Past that it is `exp(n log|x|)`, which stays in range only very near 1.
-- **`rootn` and `compoundn`** have no FPU path: CORE-MATH has neither. They take the integer
-  path everywhere, a few microseconds a call.
+- **`compoundn`** in binary32 uses CORE-MATH's `compoundf` while `n` fits the format (2^24). In
+  binary64, and for a larger `n`, it takes the integer path.
+- **`rootn`** has no FPU path: CORE-MATH has none. It takes the integer path everywhere, a few
+  microseconds a call.
 
 Exact cases are found with integers first: a perfect power under `rootn`, and an exact or
 halfway power under `pown` and `compoundn`.

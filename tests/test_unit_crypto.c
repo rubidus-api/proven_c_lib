@@ -178,6 +178,43 @@ int main(void) {
     }
 
     // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("multi-precision rows",
+        "The Montgomery product and square on the processor's rows (MULX, ADX) and on the portable loops: the same limbs, for random and all-ones values and moduli, and every length of row.",
+        "Check crypto/platform/proven_sys_mp.c, and mp_rows and mp_rows_reduce in crypto/src/crypto_mp.c.");
+    {
+        const bool rows = proven_crypto_mp_force_portable(false);
+        proven_size_t differ = 0, cases = 0;
+        proven_u64 x = 0x9e3779b97f4a7c15ull;
+        for (proven_size_t bytes = 120; bytes <= 520; bytes += 8) {
+            for (int kind = 0; kind < 6; ++kind) {
+                static proven_byte_t be[520], av[520], bv[520];
+                for (proven_size_t i = 0; i < bytes; ++i) {
+                    x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                    be[i] = kind & 1 ? 0xff : (proven_byte_t)(x >> 24);
+                    av[i] = kind >= 2 ? (i == 0 ? (proven_byte_t)(be[0] - 1) : 0xff) : (proven_byte_t)(x >> 32);
+                    bv[i] = kind >= 4 ? (i == 0 ? (proven_byte_t)(be[0] - 1) : 0xff) : (proven_byte_t)(x >> 40);
+                }
+                be[0] |= 0x80; be[bytes - 1] |= 1;
+                static proven_crypto_mp_mod_t m;
+                static proven_crypto_limb_t a[PROVEN_CRYPTO_MP_MAX], b[PROVEN_CRYPTO_MP_MAX], p1[PROVEN_CRYPTO_MP_MAX], p2[PROVEN_CRYPTO_MP_MAX];
+                if (!proven_crypto_mp_mod_init(&m, be, bytes)) { differ++; continue; }
+                av[0] = (proven_byte_t)(kind >= 2 ? be[0] - 1 : av[0] % be[0]); bv[0] = (proven_byte_t)(kind >= 4 ? be[0] - 1 : bv[0] % be[0]);
+                if (!proven_crypto_mp_load_be(a, m.limbs, av, bytes) || !proven_crypto_mp_load_be(b, m.limbs, bv, bytes)) { differ++; continue; }
+                const proven_size_t n = m.limbs * sizeof a[0];
+                for (int op = 0; op < 3; ++op) {
+                    (void)proven_crypto_mp_force_portable(true);
+                    if (op == 0) proven_crypto_mp_montmul(&m, p1, a, b); else if (op == 1) proven_crypto_mp_montsqr(&m, p1, a); else { memcpy(p1, b, n); proven_crypto_mp_montmul(&m, p1, p1, p1); }
+                    (void)proven_crypto_mp_force_portable(false);
+                    if (op == 0) proven_crypto_mp_montmul(&m, p2, a, b); else if (op == 1) proven_crypto_mp_montsqr(&m, p2, a); else { memcpy(p2, b, n); proven_crypto_mp_montmul(&m, p2, p2, p2); }
+                    cases++;
+                    if (memcmp(p1, p2, n) != 0) differ++;
+                }
+            }
+        }
+        PROVEN_TEST_ASSERT(differ == 0 && cases == 51 * 6 * 3, rows ? "the processor's rows and the portable loops agree on 918 products" : "no rows on this processor or build: the portable loops alone", "");
+    }
+
+    // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("AES-GCM, both implementations",
         "FIPS 197's blocks and GCM at many lengths, on the bitsliced code and on the processor's instructions, which must agree.",
         "Check crypto/src/crypto_aes.c (portable) and crypto/platform/proven_sys_aes.c (hardware).");

@@ -194,6 +194,40 @@ int main(void) {
 #endif
     }
 
+    PROVEN_TEST_SECTION("lgamma_sign", "lgamma's value with Gamma's sign: the intervals between the poles, the poles, the last non-integers, infinities and NaNs; tgamma's sign elsewhere.", "Check fm_gamma_sign in math/src/float_math.c.");
+    {
+        static const struct { uint64_t x; int sign; } S64[] = {
+            { 0x3fe0000000000000u, 1 }, { 0, 1 }, { 0x8000000000000000u, -1 }, { 1, 1 }, { 0x8000000000000001u, -1 },
+            { 0xbfe0000000000000u, -1 }, { 0xbfefffffffffffffu, -1 }, { 0xbff0000000000000u, 1 }, { 0xbff0000000000001u, 1 }, { 0xbff8000000000000u, 1 },
+            { 0xc000000000000000u, 1 }, { 0xc004000000000000u, -1 }, { 0xc00c000000000000u, 1 },
+            { 0xc32fffffffffffffu, 1 }, { 0xc32ffffffffffffdu, -1 },   /* -(2^52 - 1/2), -(2^52 - 3/2) */
+            { 0xc330000000000000u, 1 }, { 0xc330000000000001u, 1 }, { 0xffefffffffffffffu, 1 }, { 0xfff0000000000000u, 1 },
+            { 0x7ff0000000000000u, 1 }, { 0x7ff8000000000000u, 1 }, { 0xfff8000000000000u, 1 } };
+        static const struct { uint32_t x; int sign; } S32[] = {
+            { 0x3f000000u, 1 }, { 0x80000000u, -1 }, { 0, 1 }, { 0xbf000000u, -1 }, { 0xbf800000u, 1 }, { 0xbfc00000u, 1 }, { 0xc0200000u, -1 },
+            { 0xcaffffffu, 1 }, { 0xcafffffdu, -1 }, { 0xcb000000u, 1 }, { 0xff7fffffu, 1 }, { 0xff800000u, 1 }, { 0x7f800000u, 1 }, { 0xffc00000u, 1 } };
+        int bad = 0;
+        for (size_t i = 0; i < sizeof S64 / sizeof S64[0]; i++) {
+            double x; memcpy(&x, &S64[i].x, 8);
+            const proven_float_lgamma_t r = proven_float_lgamma_sign(x);
+            const double v = proven_float_lgamma(x);
+            if (r.sign != S64[i].sign || memcmp(&r.value, &v, 8) != 0) { printf("lgamma_sign %llx: sign %d\n", (unsigned long long)S64[i].x, r.sign); bad++; }
+        }
+        for (size_t i = 0; i < sizeof S32 / sizeof S32[0]; i++) {
+            float x; memcpy(&x, &S32[i].x, 4);
+            const proven_float32_lgamma_t r = proven_float32_lgamma_sign(x);
+            const float v = proven_float32_lgamma(x);
+            if (r.sign != S32[i].sign || memcmp(&r.value, &v, 4) != 0) { printf("lgamma_sign f %lx: sign %d\n", (unsigned long)S32[i].x, r.sign); bad++; }
+        }
+        /* Against tgamma, whose zero and infinity keep the sign, between the poles. */
+        for (int i = 0; i < 4000; i++) {
+            const double x = -(i / 8) - (1 + i % 8 % 7) / 8.0, t = proven_float_tgamma(x);
+            uint64_t b; memcpy(&b, &t, 8);
+            if (proven_float_lgamma_sign(x).sign != (b >> 63 ? -1 : 1)) bad++;
+        }
+        PROVEN_TEST_ASSERT(bad == 0, "36 named values, and 4,000 between the poles against tgamma's sign bit", "The rows printed above.");
+    }
+
     PROVEN_TEST_SECTION("special values", "Annex F's cases as bits: zeros, infinities, NaNs (the first operand, quieted; a NaN made is 0x7FF8000000000000), the exact powers, over- and underflow.", "Check the special branches of the function in the failing row.");
     {
         int bad = 0;

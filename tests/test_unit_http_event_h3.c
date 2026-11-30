@@ -850,8 +850,11 @@ static void case_port(void) {
     const int before0 = atomic_load(&g_port_served[0]), before1 = atomic_load(&g_port_served[1]);
     bool tcp_ok = true;
     char alt[64];
-    for (int i = 0; i < 12; ++i) tcp_ok = tcp_alt_svc(bound.port, false, "/who", alt) && tcp_ok;
-    PROVEN_TEST_ASSERT(tcp_ok && atomic_load(&g_port_served[0]) > before0 && atomic_load(&g_port_served[1]) > before1, "twelve HTTPS requests over TCP, served by both loops", "");
+    /* Twelve, and on until both loops have had one: the system's choice, and twelve fall to one loop once in 2,048 runs. */
+    int made = 0;
+    while (tcp_ok && made < 200 && (made < 12 || atomic_load(&g_port_served[0]) == before0 || atomic_load(&g_port_served[1]) == before1)) { tcp_ok = tcp_alt_svc(bound.port, false, "/who", alt); ++made; }
+    PROVEN_TEST_ASSERT(tcp_ok, "each HTTPS request over TCP answered", "");
+    PROVEN_TEST_ASSERT(atomic_load(&g_port_served[0]) > before0 && atomic_load(&g_port_served[1]) > before1, "and both loops served some", "");
 
     /* One loop gone while the other runs: the group is one socket, and a datagram whose ID names
      * the gone loop now reaches loop 0 - which answers no stateless reset for it, but does for an

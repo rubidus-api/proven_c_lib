@@ -75,6 +75,9 @@ PROVEN_BUILD_SOURCE("net/src/http_event_client_h3.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("crypto/src/cert_system.c", PROVEN_SOURCE_HOSTED_ONLY)   /* reads the system trust store */
 PROVEN_BUILD_SOURCE("src/proven/encode.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("src/proven/utf.c", PROVEN_SOURCE_FREESTANDING)
+PROVEN_BUILD_SOURCE("src/proven/unicode_class.c", PROVEN_SOURCE_FREESTANDING)
+PROVEN_BUILD_SOURCE("src/proven/unicode_case.c", PROVEN_SOURCE_FREESTANDING)
+PROVEN_BUILD_SOURCE("src/proven/unicode_text.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("src/proven/url.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("net/src/http.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("net/src/http_auth.c", PROVEN_SOURCE_FREESTANDING)
@@ -169,6 +172,7 @@ PROVEN_BUILD_SOURCE("math/src/cm/tanpi.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("math/src/cm/tanpif.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("math/src/cm/rsqrt.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("math/src/cm/rsqrtf.c", PROVEN_SOURCE_FREESTANDING)
+PROVEN_BUILD_SOURCE("math/src/cm/compoundf.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("math/src/cm/cm_rt_wasm.c", PROVEN_SOURCE_FREESTANDING)   /* the 128-bit helpers on wasm (weak) */
 PROVEN_BUILD_SOURCE("src/proven/panic.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("platform/proven_sys_mem.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the freestanding build uses the inline fallbacks */
@@ -179,6 +183,7 @@ PROVEN_BUILD_SOURCE("platform/proven_sys_env.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_trust.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_aes.c", PROVEN_SOURCE_HOSTED_ONLY)   /* hardware AES; the freestanding build is portable only */
 PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_chacha.c", PROVEN_SOURCE_HOSTED_ONLY)   /* ChaCha20 on vector lanes; the freestanding build is portable only */
+PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_mp.c", PROVEN_SOURCE_HOSTED_ONLY)   /* a multi-precision row with MULX and ADX; the freestanding build is portable only */
 PROVEN_BUILD_SOURCE("codec/platform/proven_sys_cpu.c", PROVEN_SOURCE_HOSTED_ONLY)   /* processor features asked at run time; the freestanding build asks none */
 PROVEN_BUILD_SOURCE("platform/proven_sys_random.c", PROVEN_SOURCE_HOSTED_ONLY)   /* no OS CSPRNG on bare metal */
 PROVEN_BUILD_SOURCE("platform/proven_sys_thread.c", PROVEN_SOURCE_HOSTED_ONLY)

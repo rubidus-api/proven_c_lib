@@ -35,6 +35,7 @@
 #include "proven/url.h"
 #include "proven/encode.h"
 #include "proven/utf.h"
+#include "proven/unicode.h"
 #include "proven/random.h"
 #include "proven/fs.h"
 #include "proven/time.h"

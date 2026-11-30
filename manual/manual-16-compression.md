@@ -855,6 +855,7 @@ void proven_zstd_decoder_reset(proven_zstd_decoder_t *z);
 proven_err_t proven_zstd_decode(proven_zstd_decoder_t *z, proven_mem_view_t in, proven_size_t *consumed,
                                 proven_mem_mut_t out, proven_size_t *produced, bool *done);
 proven_err_t proven_zstd_decode_all(proven_allocator_t alloc, proven_mem_view_t in, proven_mem_mut_t out, proven_size_t *written);
+proven_err_t proven_zstd_decode_all_max(proven_allocator_t alloc, proven_u64 window_max, proven_mem_view_t in, proven_mem_mut_t out, proven_size_t *written);
 ```
 
 Zstandard (RFC 8878) is a newer format than DEFLATE: `.zst` files, HTTP's
@@ -982,6 +983,7 @@ int main(void) {
 | `proven_zstd_decoder_reset(z)` | Forget the stream in progress; keep the buffers. | none. |
 | `proven_zstd_decoder_destroy(z)` | Free it. NULL is allowed. | none. |
 | `proven_zstd_decode_all(alloc, in, out, &written)` | Every frame of `in` into `out`, with the default limit. `out`'s size is the limit on output. A frame that states its size and fits is decoded straight into `out`, holding no window of its own (since v0.86.0); bytes of `out` past `*written` may then be written. | `OUT_OF_BOUNDS` when it does not fit; `INVALID_FORMAT` also when `in` is empty or ends inside a frame. |
+| `proven_zstd_decode_all_max(alloc, window_max, in, out, &written)` | The same with the window limit given, as for a decoder: for frames of levels 20 to 22, or any window above 8 MiB. | As `proven_zstd_decode_all`; `INVALID_ARG` for a limit a decoder would refuse. |
 
 ### Cautions, and what goes wrong
 
@@ -1150,7 +1152,7 @@ direction only):
 Their memory is in the table below: 160 to 640 MiB of tables, and for a stream an input buffer of
 48 to 192 MiB. A frame made at 20 to 22 with their own window needs a decoder made with a
 `window_max` of 32 to 128 MiB (section 7): the default decoder and `proven_zstd_decode_all` refuse it
-when it states more than 8 MiB.
+when it states more than 8 MiB; `proven_zstd_decode_all_max` takes the limit.
 
 **Long-distance matching** (`long_distance`, since v0.103.0), as libzstd's `--long`: a rolling hash of
 the last 64 bytes picks about one position in 128; those positions are kept in buckets for the whole

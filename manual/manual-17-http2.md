@@ -1301,6 +1301,186 @@ int main(void) {
   request's once its body has ended, and `proven_http_stream_end_trailers` ends a response of
   no stated length with them - here a HEADERS frame that ends the stream.
 
+### Common mistakes in a handler
+
+Four mistakes compile, and usually work in a first test. The fragments are the mistakes; the
+program after them does each thing right.
+
+**1. The stream used after `on_done`.** A timer, a worker or another connection kept the
+pointer; the client left; the stream is freed memory. Clear every copy in `on_done`, and cancel
+the timers that hold one.
+
+```text
+static void on_timer(void *ctx) {                    /* WRONG: on_done may have come since the timer was set */
+    ex_record_t *rec = ctx;
+    (void)proven_http_stream_respond(rec->stream, 200, NULL, 0, rec->answer);
+}
+```
+
+**2. The stream, or what `on_done` frees, used after a call that returned an error.** `respond`,
+`write`, `end` and `flush` may find the connection gone, and `on_done` then runs **inside** the
+call. After an error from one, return: touch neither the stream nor the record. A response that
+finishes may end the same way on success, so the last such call is the last use.
+
+```text
+proven_result_size_t w = proven_http_stream_write(rec->stream, piece);
+if (w.err != PROVEN_OK) {                            /* WRONG: on_done has freed `rec` */
+    rec->failed = true;
+    proven_http_stream_abort(rec->stream);
+}
+```
+
+**3. A lent body changed or freed before `on_done`.** `proven_http_stream_respond_borrowed`
+returns before the bytes have gone. Until `on_done` they are the server's to read, also where a
+connection copies them today (TLS, HTTP/1.1, HTTP/3).
+
+```text
+(void)proven_http_stream_respond_borrowed(stream, 200, NULL, 0, body);
+heap.free_fn(heap.ctx, (void *)body.ptr);            /* WRONG: free it in on_done */
+```
+
+**4. A handler that waits.** Every connection of the loop waits with it: a read of a slow disk, a
+query, a lock, a sleep. Hand the work to a thread and come back with `proven_loop_post`.
+
+```text
+static void on_request(void *ctx, proven_http_stream_t *stream, const proven_http_request_t *head) {
+    proven_mem_view_t answer = query_the_database(head);   /* WRONG: 50 ms for every client */
+    (void)proven_http_stream_respond(stream, 200, NULL, 0, answer);
+}
+```
+
+**A build that finds the first three.** Compile the library with `-DPROVEN_HTTP_STREAM_CHECKS=1`: a
+call on a finished stream, and a lent body that changed before `on_done`, are `proven_panic`, at the
+call. The server keeps the last 256 finished streams to know them by, and reads each lent body
+twice, so it is not for production. Over HTTP/1.1 the stream is the connection, and a stale pointer
+used once the connection's next request has begun is that request's: this build does not see it.
+
+The program needs a record that two sides may hold: the server until `on_done`, and the worker
+until its result is back. Neither may free it while the other has it.
+
+<!-- example: manual/examples/en/ex_17_mistakes.c -->
+```c
+#include <string.h>
+
+/*
+ * A handler without the four common mistakes: work that takes time is done by a worker, the
+ * record of a request outlives both the stream and the worker, a lent body is freed in
+ * `on_done` and nowhere else, and nothing is used after a stream call has returned an error.
+ *
+ * Two requests on one loop: the client waits for the first and gives up on the second while
+ * its worker is still busy.
+ */
+
+typedef struct { proven_loop_t *loop; proven_job_sys_t *workers; int records, done; } ex_app_t;
+
+/* One request. Two sides may hold it: the server, until on_done, and a worker, until its
+ * result is back on the loop's thread. Whoever lets go last frees it. */
+typedef struct { ex_app_t *app; proven_http_stream_t *stream; bool working; proven_byte_t *body; proven_size_t size; } ex_record_t;
+
+static void let_go(ex_record_t *rec) {
+    if (rec->stream || rec->working) return;
+    proven_allocator_t heap = proven_heap_allocator();
+    if (rec->body) heap.free_fn(heap.ctx, rec->body);
+    rec->app->records--;
+    heap.free_fn(heap.ctx, rec);
+}
+
+static void on_result(void *ctx) {                 /* on the loop's thread again */
+    ex_record_t *rec = ctx;
+    rec->working = false;
+    if (!rec->stream || !rec->body) {              /* mistake 1: on_done came while the worker was busy */
+        if (rec->stream) (void)proven_http_stream_respond(rec->stream, 503, NULL, 0, (proven_mem_view_t){ 0 });
+        else let_go(rec);
+        return;
+    }
+    /* Mistakes 2 and 3: the body is the server's to read until on_done, which may come inside
+     * this very call. So the body is not freed here, and `rec` is not touched after the call. */
+    (void)proven_http_stream_respond_borrowed(rec->stream, 200, NULL, 0, (proven_mem_view_t){ rec->body, rec->size });
+}
+
+static void slow_work(void *ctx) {                 /* on a worker's thread: it sees `rec->body`, never the stream */
+    ex_record_t *rec = ctx;
+    proven_time_sleep(50);                         /* a file, a database */
+    proven_allocator_t heap = proven_heap_allocator();
+    proven_result_mem_mut_t m = heap.alloc_fn(heap.ctx, 100000, 1);
+    if (m.err == PROVEN_OK) {
+        rec->body = m.value.ptr;
+        rec->size = 100000;
+        memset(rec->body, 'x', rec->size);
+    }
+    (void)proven_loop_post(rec->app->loop, on_result, rec);
+}
+
+static void on_request(void *ctx, proven_http_stream_t *stream, const proven_http_request_t *head) {
+    (void)head;
+    ex_app_t *app = ctx;
+    proven_allocator_t heap = proven_heap_allocator();
+    proven_result_mem_mut_t m = heap.alloc_fn(heap.ctx, sizeof(ex_record_t), alignof(ex_record_t));
+    if (m.err != PROVEN_OK) { (void)proven_http_stream_respond(stream, 503, NULL, 0, (proven_mem_view_t){ 0 }); return; }
+    ex_record_t *rec = (ex_record_t *)(void *)m.value.ptr;
+    *rec = (ex_record_t){ .app = app, .stream = stream };
+    app->records++;
+    proven_http_stream_set_user(stream, rec);
+    rec->working = true;                           /* mistake 4: the handler does not wait, a worker does */
+    if (!proven_job_submit(app->workers, slow_work, rec)) {
+        rec->working = false;
+        (void)proven_http_stream_respond(stream, 503, NULL, 0, (proven_mem_view_t){ 0 });
+    }
+}
+
+static void on_done(void *ctx, proven_http_stream_t *stream, proven_err_t why) {
+    (void)why;
+    ex_app_t *app = ctx;
+    ex_record_t *rec = proven_http_stream_user(stream);
+    app->done++;
+    if (!rec) return;
+    rec->stream = NULL;                            /* from here on there is no stream */
+    let_go(rec);                                   /* and here, at the earliest, the lent body is freed */
+}
+
+typedef struct { proven_size_t got; bool done; proven_err_t why; } ex_seen_t;
+static void cl_body(void *ctx, proven_http_event_request_t *r, proven_mem_view_t piece, bool last) { (void)r; (void)last; ((ex_seen_t *)ctx)->got += piece.size; }
+static void cl_done(void *ctx, proven_http_event_request_t *r, proven_err_t why) { (void)r; ((ex_seen_t *)ctx)->done = true; ((ex_seen_t *)ctx)->why = why; }
+
+int main(void) {
+    proven_allocator_t heap = proven_heap_allocator();
+    ex_app_t app = { 0 };
+    EXAMPLE_REQUIRE(proven_loop_create(heap, &app.loop) == PROVEN_OK && proven_job_system_init(heap, 1, 8, &app.workers) == PROVEN_OK, "a loop and a worker");
+    proven_http_event_server_config_t server_config = { .on = { .on_request = on_request, .on_done = on_done }, .ctx = &app, .http2 = true };
+    proven_http_event_server_t *server = NULL;
+    proven_net_addr_t at;
+    EXAMPLE_REQUIRE(proven_http_event_server_create(app.loop, &server_config, &server) == PROVEN_OK &&
+                    proven_http_event_server_listen(server, proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), &at) == PROVEN_OK, "a server");
+    proven_http_event_client_config_t client_config = { .alloc = heap, .http2_cleartext = true };
+    proven_http_event_client_t *client = NULL;
+    EXAMPLE_REQUIRE(proven_http_event_client_create(app.loop, &client_config, &client) == PROVEN_OK, "a client");
+
+    ex_seen_t first = { 0 }, second = { 0 };
+    proven_http_event_request_t *given_up = NULL;
+    proven_http_event_request_options_t request = { .url = PROVEN_LIT("http://localhost/"), .address = &at, .on = { .on_body = cl_body, .on_done = cl_done }, .ctx = &first };
+    EXAMPLE_REQUIRE(proven_http_event_client_start(client, &request, NULL) == PROVEN_OK, "the first request");
+    request.ctx = &second;
+    EXAMPLE_REQUIRE(proven_http_event_client_start(client, &request, &given_up) == PROVEN_OK, "the second");
+
+    const proven_net_deadline_t until = proven_net_deadline_in(10000);
+    bool aborted = false;
+    while ((app.done < 2 || app.records > 0 || !first.done) && proven_time_monotonic_now() < until) {
+        EXAMPLE_REQUIRE(proven_loop_poll(app.loop, proven_net_deadline_in(10)) == PROVEN_OK, "a round of the loop");
+        if (app.records == 2 && !aborted) { aborted = true; proven_http_event_request_abort(given_up); }   /* both are with the worker now */
+    }
+    EXAMPLE_REQUIRE(first.done && first.why == PROVEN_OK && first.got == 100000, "the first has its answer, from a body that was lent");
+    EXAMPLE_REQUIRE(aborted && second.done && second.got == 0, "the second was given up while its worker was busy");
+    EXAMPLE_REQUIRE(app.done == 2 && app.records == 0, "and both records are freed, each once, by whoever let go last");
+
+    proven_http_event_client_destroy(client);
+    proven_http_event_server_destroy(server);
+    proven_job_system_close(app.workers);
+    proven_job_system_destroy(app.workers);
+    proven_loop_destroy(app.loop);
+    return EXAMPLE_OK();
+}
+```
+
 ## 7. HTTP/2 in the event-driven client
 
 ```c

@@ -179,9 +179,6 @@ if (proven_is_ok(proven_fs_stat(scratch, PROVEN_LIT("/etc/hosts"), &st))) {
 | `proven_fs_chmod(scratch, path, perms)` | Set permissions. `PROVEN_ERR_NOT_FOUND` when the name is not there. | `proven_err_t`. |
 | `proven_fs_lock(file, type, wait)` | Acquire/release file lock. With `wait` false, a lock someone else holds is `PROVEN_ERR_BUSY`. | `proven_err_t`. |
 | `proven_fs_stat(scratch, path, out_stat)` | Fill metadata. | `proven_err_t`. |
-
-`proven_fs_stat()` reports only the nine permission bits in `perms`, so a stat's `perms` can be handed straight back to `proven_fs_chmod()`. It used to carry the raw POSIX `st_mode`, whose file-type bits `chmod` rejects - which made that round-trip, the obvious use of the field, fail with `PROVEN_ERR_INVALID_ARG` for every real file. Read the file type from `type`.
-
 | `proven_fs_symlink(scratch, target, linkpath)` | Create symbolic link. | `proven_err_t`. |
 | `proven_fs_link(scratch, oldpath, newpath)` | Create hard link. `PROVEN_ERR_EXISTS` when `newpath` is taken; `PROVEN_ERR_UNSUPPORTED` across file systems. | `proven_err_t`. |
 | `proven_fs_is_absolute(path)` | Classify absolute path. | bool. |
@@ -199,6 +196,8 @@ if (proven_is_ok(proven_fs_stat(scratch, PROVEN_LIT("/etc/hosts"), &st))) {
 | `proven_fs_pwrite(file, src, offset)` | Write at an offset; does not move the position. | `proven_result_size_t`. |
 | `proven_fs_sync(file)` | Force this file's data to the disk (fsync). | `proven_err_t`. |
 | `proven_fs_sync_dir(scratch, path)` | Force a directory's metadata to the disk. | `proven_err_t`. |
+
+`proven_fs_stat()` reports only the nine permission bits in `perms`, so a stat's `perms` can be handed straight back to `proven_fs_chmod()`. It used to carry the raw POSIX `st_mode`, whose file-type bits `chmod` rejects - which made that round-trip, the obvious use of the field, fail with `PROVEN_ERR_INVALID_ARG` for every real file. Read the file type from `type`.
 
 ### Position, and the difference between atomic and durable
 
@@ -636,6 +635,29 @@ proven_time_sleep(15);
    and the scheduler decides when you actually run again. */
 ```
 
+### A date to a time, and RFC 3339
+
+`proven_time_from_datetime()` goes the other way, and refuses what `mktime` would quietly carry: 30
+February is an error, not 1 or 2 March. Between programs a time travels as text, and the form is
+RFC 3339; the parser takes that form and no other, so what it read is what was written. A time plus
+a number of nanoseconds may pass the end of the type (in 2262): `proven_time_add` says so.
+
+```c
+proven_datetime_t day = { .year = 2026, .month = 11, .day = 30, .hour = 9, .min = 15 };
+proven_time_t t = 0, later = 0, gap = 0;
+proven_byte_t text[PROVEN_TIME_RFC3339_SIZE];
+proven_size_t len = 0;
+int offset = 0;
+if (proven_time_from_datetime(&day, &t) == PROVEN_OK &&
+    proven_time_add(t, (proven_time_t)90 * 1000000000, &later) == PROVEN_OK &&
+    proven_time_rfc3339_format(later, 540, 0, text, sizeof text, &len) == PROVEN_OK) {
+    /* text is 2026-11-30T18:16:30+09:00 */
+    proven_time_t back = 0;
+    if (proven_time_rfc3339_parse((proven_u8str_view_t){ .ptr = text, .size = len }, &back, &offset) == PROVEN_OK)
+        (void)proven_time_diff(back, t, &gap);      /* 90 seconds; offset is 540 */
+}
+```
+
 ### Worked example: a duration, a date, and a formatted timestamp
 
 Compiled and run by the test suite. Note what it does *not* assert - an upper bound on the sleep --
@@ -768,6 +790,10 @@ typedef struct {
 | `proven_time_u16_fmt(alloc, str, dt, locale, fmt)` | Append formatted datetime to U16 string unless U16 is disabled. | `proven_err_t`. |
 | `proven_time_now()` | Current timestamp in nanoseconds. | `proven_time_t`. |
 | `proven_time_breakdown(time_ns)` | Convert epoch nanoseconds to broken-down UTC time. | `proven_datetime_t`. |
+| `proven_time_from_datetime(&utc, &t)` | A UTC date to nanoseconds; `weekday` is not read. 23:59:60 is the next second. | `INVALID_ARG` for a field out of range, `OVERFLOW` past 1677 to 2262; `*t` unchanged. |
+| `proven_time_add(t, ns, &out)`, `proven_time_diff(a, b, &out)` | `t + ns`, `a - b`. | `OVERFLOW`, `*out` unchanged. |
+| `proven_time_rfc3339_format(t, offset_min, digits, out, cap, &len)` | `2026-11-30T09:15:00.250Z` and a NUL; `PROVEN_TIME_RFC3339_SIZE` is always enough. The fraction is cut. | `OUT_OF_BOUNDS` when `cap` is too small, nothing written. |
+| `proven_time_rfc3339_parse(text, &t, &offset_min)` | The whole view. A space for `T` or a missing offset is refused. | `INVALID_FORMAT`; `OVERFLOW` for a well-formed time out of range. |
 | `proven_time_monotonic_now()` | The monotonic clock: nanoseconds from a per-process origin. Subtract two readings for a duration; never a date. | `proven_time_t`. |
 | `proven_time_now_datetime()` | Current local broken-down time. | `proven_datetime_t`. |
 | `proven_time_sleep(ms)` | Sleep for milliseconds. | void. |

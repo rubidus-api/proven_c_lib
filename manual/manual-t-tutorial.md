@@ -679,4 +679,5 @@ before they return. Only the read, which hands you a string, gives you something
 | owned strings, splitting, encodings | [Chapter 3](manual-03-strings-text.md) |
 | arrays, maps, lists, hashing | [Chapter 4](manual-04-containers-algorithms.md) |
 | files, streams, time, randomness | [Chapter 5](manual-05-hosted-services.md) |
+| a server, and the four mistakes handlers make | [Chapter 15](manual-15-event-loop.md), then [Chapter 17, section 6](manual-17-http2.md#common-mistakes-in-a-handler) |
 | a word you do not recognise | [the glossary](manual-00-start-here.md#13-appendix-b-glossary) |

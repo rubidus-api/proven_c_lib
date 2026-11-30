@@ -9,6 +9,7 @@
 
 #include "proven/h2.h"
 #include "proven/time.h"
+#include "proven/panic.h"
 
 /*
  * HTTP/2 in the event-driven server.
@@ -59,7 +60,23 @@ typedef struct h2_lent {
     struct h2s *waiter;
     proven_err_t why;
     struct h2_lent *next_wait;         /* the connection's list of on_done that wait */
+#if PROVEN_HTTP_STREAM_CHECKS
+    proven_mem_view_t body;            /* a borrowed one, and its sum when it was lent */
+    proven_u64 sum;
+#endif
 } h2_lent_t;
+
+#if PROVEN_HTTP_STREAM_CHECKS
+/* FNV-1a, 64 bits: any one byte changed changes it. */
+static proven_u64 h2_lent_sum(proven_mem_view_t m) {
+    proven_u64 h = 0xcbf29ce484222325u;
+    for (proven_size_t i = 0; i < m.size; ++i) h = (h ^ m.ptr[i]) * 0x100000001b3u;
+    return h;
+}
+#define H2_LENT_CHECK(b) do { if (h2_lent_sum((b)->body) != (b)->sum) proven_panic("a body lent to proven_http_stream_respond_borrowed changed before on_done"); } while (0)
+#else
+#define H2_LENT_CHECK(b) ((void)0)
+#endif
 
 typedef struct h2s {
     proven_ev_head_t h;                       /* first: what http_event.c reads */
@@ -235,8 +252,12 @@ static void s_enter(proven_h2s_t *s) { s->h.depth++; }
 
 static void s_leave(proven_h2s_t *s) {
     if (--s->h.depth > 0 || !s->dead) return;
+#if PROVEN_HTTP_STREAM_CHECKS
+    proven_http_stream_gone_(s->h.server, s);
+#else
     proven_allocator_t a = s->h.server->alloc;
     a.free_fn(a.ctx, s);
+#endif
 }
 
 /* The exchange is over: tell the handler, once, and let go of everything but the struct,
@@ -272,6 +293,7 @@ static void s_finish(proven_h2s_t *s, proven_err_t why) {
             s_enter(s);
             wait = true;
         } else {
+            H2_LENT_CHECK(b);
             b->held = false;
             h2_lent_maybe_free(b);
         }
@@ -618,6 +640,7 @@ static bool d_fire(h2d_t *d, bool all) {
         *pp = b->next_wait;
         proven_h2s_t *s = b->waiter;
         proven_http_event_server_t *sv = s->h.server;
+        H2_LENT_CHECK(b);
         b->waiter = (void *)0;
         b->held = false;
         const proven_err_t why = b->why;
@@ -1253,6 +1276,10 @@ static proven_err_t h2_respond(proven_http_stream_t *stream, proven_u16 status, 
                 s->out_off = s->out_cap = 0;
                 s->lent = b;
                 s->borrow = b;
+#if PROVEN_HTTP_STREAM_CHECKS
+                b->body = body;
+                b->sum = h2_lent_sum(body);
+#endif
             }
         }
         if (!b && !s->bodiless && body.size > 0) {

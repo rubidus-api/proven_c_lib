@@ -30,4 +30,15 @@
 #define PROVEN_CRC64_SMALL PROVEN_CRC32_SMALL
 #endif
 
+/*
+ * PROVEN_HTTP_STREAM_CHECKS finds handlers' mistakes in the event-driven HTTP server, for a debug
+ * build (RFC-0060). 1: a proven_http_stream_t used after its on_done, and a body given to
+ * proven_http_stream_respond_borrowed that changed before on_done, are proven_panic. The server
+ * keeps the last 256 finished streams to know them by, and reads a lent body twice. 0 (the
+ * default): none of it is compiled. The library's own setting: define it when compiling the library.
+ */
+#ifndef PROVEN_HTTP_STREAM_CHECKS
+#define PROVEN_HTTP_STREAM_CHECKS 0
+#endif
+
 #endif /* PROVEN_CONFIG_H */

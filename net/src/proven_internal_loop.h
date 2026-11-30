@@ -40,6 +40,9 @@ typedef struct proven_loop_after {
     bool waiting;
 } proven_loop_after_t;
 void proven_loop_after_(proven_loop_t *loop, proven_loop_after_t *after, proven_loop_fn fn, void *ctx);
+/* Which call of proven_loop_poll this is, counted from 1 and wrapping: what a driver gives a
+ * connection once a round, however often the round calls it (the completion port's does many times). */
+proven_u32 proven_loop_round_(const proven_loop_t *loop);
 void proven_loop_after_cancel_(proven_loop_t *loop, proven_loop_after_t *after);
 
 /*

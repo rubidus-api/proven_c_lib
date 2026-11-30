@@ -1002,6 +1002,7 @@ Two things this table tells you that the file names do not:
 | `u8str.h` | Owned U8 string and borrowed U8 views | Chapter 3 |
 | `u16str.h` | Owned U16 string and borrowed U16 views | Chapter 3 |
 | `utf.h` | Strict UTF-8 <-> UTF-16 transcoding: measure, convert, convert in pieces, grow | Chapter 3 |
+| `unicode.h` | Case and character classes beyond ASCII, from the Unicode Character Database | Chapter 3 |
 | `fmt.h` | Structural formatter and format arguments | Chapter 3 |
 | `scan.h` | Structural scanner and typed scan destinations | Chapter 3 |
 | `float_parse.h` | Locale-free decimal and hexadecimal -> `double`/`float` parser (`proven_strtod`, `proven_parse_double_ascii`) | Chapter 8 |
@@ -1072,6 +1073,7 @@ the trade.
 | `sscanf` | `proven_scan_*`, `proven_scan_fmt` | Reports which field failed and where the cursor stopped. [Ch 8](manual-08-fmt-scan.md) |
 | `memchr`, `strspn`, `strcspn`, `strpbrk` | `proven_mem_find_byte`, `proven_mem_span`, `_span_not`, `_find_any` (`bytes.h`) | Over a view, never past its end; a set of bytes is a value, not a string. [Ch 3](manual-03-strings-text.md) |
 | `isalpha`, `isdigit`, `toupper` ... | `proven_ascii_is_alpha`, `_is_digit`, `proven_ascii_upper` ... (`bytes.h`) | No locale; a byte from 0x80 is in no class. [Ch 3](manual-03-strings-text.md) |
+| `towupper`, `iswalpha`, `wcscasecmp` ... | `proven_cp_to_upper`, `proven_cp_is_alphabetic`, `proven_u8str_view_eq_fold` ... (`unicode.h`) | The Unicode Character Database, not the process's locale. [Ch 3](manual-03-strings-text.md) |
 | `strtol`, `strtoull` | `proven_u8str_view_parse_i64`, `_u64` | Any base 2-36, no whitespace skipped, overflow an error. [Ch 3](manual-03-strings-text.md) |
 | `strerror` | `proven_err_name`, `proven_err_message` | For `proven_err_t`; static text. [Ch 1](manual-01-foundation.md) |
 | `stdc_count_ones`, `stdc_bit_ceil` ..., `htonl` | `proven_bit_count_ones_u32`, `proven_bit_ceil_u32` ..., `proven_store_u32_be` (`bit.h`) | Defined for every input, 0 included. [Ch 4](manual-04-containers-algorithms.md) |
@@ -1088,6 +1090,7 @@ the trade.
 | `bsearch` | `proven_array_binary_search` | Same shape, same comparator contract. [Ch 4](manual-04-containers-algorithms.md) |
 | `rand` | `proven_xoshiro256ss_*` or `proven_random_bytes` | Reproducible and fast, or unpredictable and secure - you pick, deliberately. [Ch 5](manual-05-hosted-services.md) |
 | `time` / `clock` | `proven_time_now`, `proven_time_monotonic_now`, `proven_time_breakdown` | Nanoseconds, with the wall clock and the monotonic clock as two separate calls. [Ch 5](manual-05-hosted-services.md) |
+| `mktime` / `timegm` / `strptime` | `proven_time_from_datetime`, `proven_time_rfc3339_parse` | A field out of range is refused, not carried; UTC or the offset written, never the process's time zone. |
 | `socket` / `connect` / `send` / `recv` / `poll` | `proven_net_connect`, `_read`, `_write_all`, `proven_net_poll` | Every wait takes a deadline, and refused, reset and end-of-input are different answers. [Ch 9](manual-09-networking.md) |
 | `assert` | `proven_panic` + a panic hook | Works in freestanding builds and is overridable. [Ch 1](manual-01-foundation.md) |
 

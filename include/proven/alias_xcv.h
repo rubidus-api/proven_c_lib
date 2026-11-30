@@ -32,6 +32,9 @@
 #define XCV_ARRAY_POP PROVEN_ARRAY_POP
 #define XCV_ARRAY_PUSH PROVEN_ARRAY_PUSH
 #define XCV_BROTLI_WINDOW_DEFAULT PROVEN_BROTLI_WINDOW_DEFAULT
+#define XCV_CASE_LITHUANIAN PROVEN_CASE_LITHUANIAN
+#define XCV_CASE_ROOT PROVEN_CASE_ROOT
+#define XCV_CASE_TURKIC PROVEN_CASE_TURKIC
 #define XCV_CERT_EKU_ PROVEN_CERT_EKU_
 #define XCV_CERT_EKU_ANY PROVEN_CERT_EKU_ANY
 #define XCV_CERT_EKU_CLIENT_AUTH PROVEN_CERT_EKU_CLIENT_AUTH
@@ -346,6 +349,7 @@
 #define XCV_SIGN_RSA_PKCS1 PROVEN_SIGN_RSA_PKCS1
 #define XCV_SIGN_RSA_PKCS1_RAW PROVEN_SIGN_RSA_PKCS1_RAW
 #define XCV_SIGN_RSA_PSS PROVEN_SIGN_RSA_PSS
+#define XCV_TIME_RFC3339_SIZE PROVEN_TIME_RFC3339_SIZE
 #define XCV_TLS_CLIENT_AUTH_NONE PROVEN_TLS_CLIENT_AUTH_NONE
 #define XCV_TLS_CLIENT_AUTH_REQUEST PROVEN_TLS_CLIENT_AUTH_REQUEST
 #define XCV_TLS_CLIENT_AUTH_REQUIRE PROVEN_TLS_CLIENT_AUTH_REQUIRE
@@ -361,6 +365,9 @@
 #define XCV_TLS_VERSION_1_2 PROVEN_TLS_VERSION_1_2
 #define XCV_TLS_VERSION_1_3 PROVEN_TLS_VERSION_1_3
 #define XCV_U16_LIT PROVEN_U16_LIT
+#define XCV_UNICODE_VERSION_MAJOR PROVEN_UNICODE_VERSION_MAJOR
+#define XCV_UNICODE_VERSION_MINOR PROVEN_UNICODE_VERSION_MINOR
+#define XCV_UNICODE_VERSION_UPDATE PROVEN_UNICODE_VERSION_UPDATE
 #define XCV_VERSION_ENCODE(major, minor, patch) PROVEN_VERSION_ENCODE(major, minor, patch)
 #define XCV_VERSION_MAJOR PROVEN_VERSION_MAJOR
 #define XCV_VERSION_MINOR PROVEN_VERSION_MINOR
@@ -500,6 +507,7 @@
 #define xcv_buf_t proven_buf_t
 #define xcv_byte_t proven_byte_t
 #define xcv_c_lib proven_c_lib
+#define xcv_case_t proven_case_t
 #define xcv_cert_alt_name_next proven_cert_alt_name_next
 #define xcv_cert_fault_t proven_cert_fault_t
 #define xcv_cert_key_kind_t proven_cert_key_kind_t
@@ -1342,12 +1350,17 @@
 #define xcv_sysio_u16_lines_open proven_sysio_u16_lines_open
 #define xcv_sysio_u16_lines_t proven_sysio_u16_lines_t
 #define xcv_text_encoding_t proven_text_encoding_t
+#define xcv_time_add proven_time_add
 #define xcv_time_breakdown proven_time_breakdown
+#define xcv_time_diff proven_time_diff
+#define xcv_time_from_datetime proven_time_from_datetime
 #define xcv_time_locale_en proven_time_locale_en
 #define xcv_time_locale_t proven_time_locale_t
 #define xcv_time_monotonic_now proven_time_monotonic_now
 #define xcv_time_now proven_time_now
 #define xcv_time_now_datetime proven_time_now_datetime
+#define xcv_time_rfc3339_format proven_time_rfc3339_format
+#define xcv_time_rfc3339_parse proven_time_rfc3339_parse
 #define xcv_time_sleep proven_time_sleep
 #define xcv_time_t proven_time_t
 #define xcv_time_u16_fmt proven_time_u16_fmt
@@ -1457,8 +1470,11 @@
 #define xcv_u8str_append_fmt_grow proven_u8str_append_fmt_grow
 #define xcv_u8str_append_fmt_trunc proven_u8str_append_fmt_trunc
 #define xcv_u8str_append_fmt_with_scratch proven_u8str_append_fmt_with_scratch
+#define xcv_u8str_append_fold proven_u8str_append_fold
 #define xcv_u8str_append_grow proven_u8str_append_grow
+#define xcv_u8str_append_lower proven_u8str_append_lower
 #define xcv_u8str_append_partial proven_u8str_append_partial
+#define xcv_u8str_append_upper proven_u8str_append_upper
 #define xcv_u8str_as_cstr proven_u8str_as_cstr
 #define xcv_u8str_as_view proven_u8str_as_view
 #define xcv_u8str_borrow proven_u8str_borrow
@@ -1485,6 +1501,7 @@
 #define xcv_u8str_view_ends_with_ascii_ci proven_u8str_view_ends_with_ascii_ci
 #define xcv_u8str_view_eq proven_u8str_view_eq
 #define xcv_u8str_view_eq_ascii_ci proven_u8str_view_eq_ascii_ci
+#define xcv_u8str_view_eq_fold proven_u8str_view_eq_fold
 #define xcv_u8str_view_find proven_u8str_view_find
 #define xcv_u8str_view_find_last proven_u8str_view_find_last
 #define xcv_u8str_view_from_bytes proven_u8str_view_from_bytes
@@ -1626,6 +1643,7 @@
 #define xcv_xoshiro256ss_seed proven_xoshiro256ss_seed
 #define xcv_zstd_decode proven_zstd_decode
 #define xcv_zstd_decode_all proven_zstd_decode_all
+#define xcv_zstd_decode_all_max proven_zstd_decode_all_max
 #define xcv_zstd_decoder_create proven_zstd_decoder_create
 #define xcv_zstd_decoder_destroy proven_zstd_decoder_destroy
 #define xcv_zstd_decoder_reset proven_zstd_decoder_reset
@@ -1833,6 +1851,7 @@
 #define xcv_float32_expm1 proven_float32_expm1
 #define xcv_float32_hypot proven_float32_hypot
 #define xcv_float32_lgamma proven_float32_lgamma
+#define xcv_float32_lgamma_sign proven_float32_lgamma_sign
 #define xcv_float32_log10 proven_float32_log10
 #define xcv_float32_log1p proven_float32_log1p
 #define xcv_float32_log2 proven_float32_log2
@@ -1861,6 +1880,7 @@
 #define xcv_float_expm1 proven_float_expm1
 #define xcv_float_hypot proven_float_hypot
 #define xcv_float_lgamma proven_float_lgamma
+#define xcv_float_lgamma_sign proven_float_lgamma_sign
 #define xcv_float_log10 proven_float_log10
 #define xcv_float_log1p proven_float_log1p
 #define xcv_float_log2 proven_float_log2
@@ -1932,5 +1952,16 @@
 #define xcv_complex_tan proven_complex_tan
 #define xcv_complex_tanh proven_complex_tanh
 #define xcv_complex_to_c proven_complex_to_c
+#define xcv_cp_fold proven_cp_fold
+#define xcv_cp_is_alphabetic proven_cp_is_alphabetic
+#define xcv_cp_is_decimal proven_cp_is_decimal
+#define xcv_cp_is_id_continue proven_cp_is_id_continue
+#define xcv_cp_is_id_start proven_cp_is_id_start
+#define xcv_cp_is_lowercase proven_cp_is_lowercase
+#define xcv_cp_is_uppercase proven_cp_is_uppercase
+#define xcv_cp_is_whitespace proven_cp_is_whitespace
+#define xcv_cp_to_lower proven_cp_to_lower
+#define xcv_cp_to_title proven_cp_to_title
+#define xcv_cp_to_upper proven_cp_to_upper
 
 #endif // PROVEN_ALIAS_XCV_H

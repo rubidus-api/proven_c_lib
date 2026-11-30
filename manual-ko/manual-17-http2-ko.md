@@ -1246,6 +1246,184 @@ int main(void) {
   요청의 트레일러를 읽고, `proven_http_stream_end_trailers`는 길이를 밝히지 않은 응답을 트레일러로
   끝낸다 - 여기서는 스트림을 끝내는 HEADERS 프레임으로.
 
+### 처리기에서 흔한 실수
+
+다음 네 가지는 컴파일되고, 처음 해 보는 시험에서는 대개 동작한다. 조각들은 실수이고, 그 뒤의
+프로그램은 모두 옳게 한다.
+
+**1. `on_done` 뒤에 스트림을 쓴다.** 타이머나 일꾼, 다른 연결이 포인터를 쥐고 있는데 클라이언트가
+떠났다. 스트림은 해제된 메모리다. `on_done`에서 모든 사본을 지우고, 그것을 쥔 타이머를 취소한다.
+
+```text
+static void on_timer(void *ctx) {                    /* 틀림: 타이머를 건 뒤에 on_done이 왔을 수 있다 */
+    ex_record_t *rec = ctx;
+    (void)proven_http_stream_respond(rec->stream, 200, NULL, 0, rec->answer);
+}
+```
+
+**2. 오류를 돌려준 호출 뒤에 스트림이나 `on_done`이 해제하는 것을 쓴다.** `respond`, `write`, `end`,
+`flush`는 연결이 사라진 것을 알게 될 수 있고, 그러면 `on_done`이 그 호출 **안에서** 불린다. 오류를
+받으면 바로 돌아간다. 스트림도 기록도 건드리지 않는다. 응답을 마치는 호출은 성공해도 같은 식으로
+끝날 수 있으므로, 그런 마지막 호출이 마지막 사용이다.
+
+```text
+proven_result_size_t w = proven_http_stream_write(rec->stream, piece);
+if (w.err != PROVEN_OK) {                            /* 틀림: on_done이 `rec`을 해제했다 */
+    rec->failed = true;
+    proven_http_stream_abort(rec->stream);
+}
+```
+
+**3. 빌려준 본문을 `on_done` 전에 바꾸거나 해제한다.** `proven_http_stream_respond_borrowed`는 바이트가
+나가기 전에 돌아온다. `on_done`까지는 서버가 읽는다. 지금은 복사하는 연결(TLS, HTTP/1.1, HTTP/3)에서도
+마찬가지다.
+
+```text
+(void)proven_http_stream_respond_borrowed(stream, 200, NULL, 0, body);
+heap.free_fn(heap.ctx, (void *)body.ptr);            /* 틀림: on_done에서 해제한다 */
+```
+
+**4. 기다리는 처리기.** 느린 디스크 읽기, 질의, 잠금, 잠들기. 그 루프의 모든 연결이 함께 기다린다.
+일을 스레드에 넘기고 `proven_loop_post`로 돌아온다.
+
+```text
+static void on_request(void *ctx, proven_http_stream_t *stream, const proven_http_request_t *head) {
+    proven_mem_view_t answer = query_the_database(head);   /* 틀림: 모든 클라이언트에게 50 ms */
+    (void)proven_http_stream_respond(stream, 200, NULL, 0, answer);
+}
+```
+
+**앞의 셋을 찾아 주는 빌드.** 라이브러리를 `-DPROVEN_HTTP_STREAM_CHECKS=1`로 컴파일하면, 끝난 스트림에
+대한 호출과 `on_done` 전에 바뀐 빌려준 본문이 바로 그 자리에서 `proven_panic`이 된다. 서버가 끝난 스트림을
+마지막 256개까지 쥐고 있고 빌려준 본문을 두 번 읽으므로 운영용은 아니다. HTTP/1.1에서는 스트림이 곧
+연결이라서, 같은 연결의 다음 요청이 시작된 뒤에 쓴 낡은 포인터는 그 요청의 것이 된다. 이 빌드도 그것은
+보지 못한다.
+
+프로그램에는 두 쪽이 쥘 수 있는 기록이 필요하다: `on_done`까지는 서버가, 결과가 돌아올 때까지는
+일꾼이 쥔다. 한쪽이 쥐고 있는 동안 다른 쪽은 해제할 수 없다.
+
+<!-- example: manual/examples/ko/ex_17_mistakes.c -->
+```c
+#include <string.h>
+
+/*
+ * 흔한 실수 네 가지가 없는 처리기: 오래 걸리는 일은 일꾼이 하고, 요청의 기록은 스트림과 일꾼
+ * 둘 다보다 오래 살고, 빌려준 본문은 `on_done` 뒤에만 해제하며, 스트림 호출이 오류를 돌려준
+ * 뒤에는 아무것도 쓰지 않는다.
+ *
+ * 루프 하나에 요청 둘: 클라이언트는 첫째를 기다리고, 둘째는 일꾼이 아직 바쁠 때 포기한다.
+ */
+
+typedef struct { proven_loop_t *loop; proven_job_sys_t *workers; int records, done; } ex_app_t;
+
+/* 요청 하나. 두 쪽이 쥘 수 있다: on_done까지는 서버가, 결과가 루프의 스레드로 돌아올 때까지는
+ * 일꾼이. 마지막에 놓는 쪽이 해제한다. */
+typedef struct { ex_app_t *app; proven_http_stream_t *stream; bool working; proven_byte_t *body; proven_size_t size; } ex_record_t;
+
+static void let_go(ex_record_t *rec) {
+    if (rec->stream || rec->working) return;
+    proven_allocator_t heap = proven_heap_allocator();
+    if (rec->body) heap.free_fn(heap.ctx, rec->body);
+    rec->app->records--;
+    heap.free_fn(heap.ctx, rec);
+}
+
+static void on_result(void *ctx) {                 /* 다시 루프의 스레드에서 */
+    ex_record_t *rec = ctx;
+    rec->working = false;
+    if (!rec->stream || !rec->body) {              /* 실수 1: 일꾼이 바쁜 동안 on_done이 왔다 */
+        if (rec->stream) (void)proven_http_stream_respond(rec->stream, 503, NULL, 0, (proven_mem_view_t){ 0 });
+        else let_go(rec);
+        return;
+    }
+    /* 실수 2와 3: 본문은 on_done까지 서버가 읽으며, on_done은 바로 이 호출 안에서 올 수도 있다.
+     * 그래서 여기서 본문을 해제하지 않고, 호출 뒤에는 `rec`을 건드리지 않는다. */
+    (void)proven_http_stream_respond_borrowed(rec->stream, 200, NULL, 0, (proven_mem_view_t){ rec->body, rec->size });
+}
+
+static void slow_work(void *ctx) {                 /* 일꾼의 스레드에서: `rec->body`만 보고 스트림은 보지 않는다 */
+    ex_record_t *rec = ctx;
+    proven_time_sleep(50);                         /* 파일, 데이터베이스 */
+    proven_allocator_t heap = proven_heap_allocator();
+    proven_result_mem_mut_t m = heap.alloc_fn(heap.ctx, 100000, 1);
+    if (m.err == PROVEN_OK) {
+        rec->body = m.value.ptr;
+        rec->size = 100000;
+        memset(rec->body, 'x', rec->size);
+    }
+    (void)proven_loop_post(rec->app->loop, on_result, rec);
+}
+
+static void on_request(void *ctx, proven_http_stream_t *stream, const proven_http_request_t *head) {
+    (void)head;
+    ex_app_t *app = ctx;
+    proven_allocator_t heap = proven_heap_allocator();
+    proven_result_mem_mut_t m = heap.alloc_fn(heap.ctx, sizeof(ex_record_t), alignof(ex_record_t));
+    if (m.err != PROVEN_OK) { (void)proven_http_stream_respond(stream, 503, NULL, 0, (proven_mem_view_t){ 0 }); return; }
+    ex_record_t *rec = (ex_record_t *)(void *)m.value.ptr;
+    *rec = (ex_record_t){ .app = app, .stream = stream };
+    app->records++;
+    proven_http_stream_set_user(stream, rec);
+    rec->working = true;                           /* 실수 4: 기다리는 것은 처리기가 아니라 일꾼이다 */
+    if (!proven_job_submit(app->workers, slow_work, rec)) {
+        rec->working = false;
+        (void)proven_http_stream_respond(stream, 503, NULL, 0, (proven_mem_view_t){ 0 });
+    }
+}
+
+static void on_done(void *ctx, proven_http_stream_t *stream, proven_err_t why) {
+    (void)why;
+    ex_app_t *app = ctx;
+    ex_record_t *rec = proven_http_stream_user(stream);
+    app->done++;
+    if (!rec) return;
+    rec->stream = NULL;                            /* 여기부터 스트림은 없다 */
+    let_go(rec);                                   /* 빌려준 본문은 빨라야 여기서 해제된다 */
+}
+
+typedef struct { proven_size_t got; bool done; proven_err_t why; } ex_seen_t;
+static void cl_body(void *ctx, proven_http_event_request_t *r, proven_mem_view_t piece, bool last) { (void)r; (void)last; ((ex_seen_t *)ctx)->got += piece.size; }
+static void cl_done(void *ctx, proven_http_event_request_t *r, proven_err_t why) { (void)r; ((ex_seen_t *)ctx)->done = true; ((ex_seen_t *)ctx)->why = why; }
+
+int main(void) {
+    proven_allocator_t heap = proven_heap_allocator();
+    ex_app_t app = { 0 };
+    EXAMPLE_REQUIRE(proven_loop_create(heap, &app.loop) == PROVEN_OK && proven_job_system_init(heap, 1, 8, &app.workers) == PROVEN_OK, "a loop and a worker");
+    proven_http_event_server_config_t server_config = { .on = { .on_request = on_request, .on_done = on_done }, .ctx = &app, .http2 = true };
+    proven_http_event_server_t *server = NULL;
+    proven_net_addr_t at;
+    EXAMPLE_REQUIRE(proven_http_event_server_create(app.loop, &server_config, &server) == PROVEN_OK &&
+                    proven_http_event_server_listen(server, proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), &at) == PROVEN_OK, "a server");
+    proven_http_event_client_config_t client_config = { .alloc = heap, .http2_cleartext = true };
+    proven_http_event_client_t *client = NULL;
+    EXAMPLE_REQUIRE(proven_http_event_client_create(app.loop, &client_config, &client) == PROVEN_OK, "a client");
+
+    ex_seen_t first = { 0 }, second = { 0 };
+    proven_http_event_request_t *given_up = NULL;
+    proven_http_event_request_options_t request = { .url = PROVEN_LIT("http://localhost/"), .address = &at, .on = { .on_body = cl_body, .on_done = cl_done }, .ctx = &first };
+    EXAMPLE_REQUIRE(proven_http_event_client_start(client, &request, NULL) == PROVEN_OK, "the first request");
+    request.ctx = &second;
+    EXAMPLE_REQUIRE(proven_http_event_client_start(client, &request, &given_up) == PROVEN_OK, "the second");
+
+    const proven_net_deadline_t until = proven_net_deadline_in(10000);
+    bool aborted = false;
+    while ((app.done < 2 || app.records > 0 || !first.done) && proven_time_monotonic_now() < until) {
+        EXAMPLE_REQUIRE(proven_loop_poll(app.loop, proven_net_deadline_in(10)) == PROVEN_OK, "a round of the loop");
+        if (app.records == 2 && !aborted) { aborted = true; proven_http_event_request_abort(given_up); }   /* 이제 둘 다 일꾼에게 있다 */
+    }
+    EXAMPLE_REQUIRE(first.done && first.why == PROVEN_OK && first.got == 100000, "the first has its answer, from a body that was lent");
+    EXAMPLE_REQUIRE(aborted && second.done && second.got == 0, "the second was given up while its worker was busy");
+    EXAMPLE_REQUIRE(app.done == 2 && app.records == 0, "and both records are freed, each once, by whoever let go last");
+
+    proven_http_event_client_destroy(client);
+    proven_http_event_server_destroy(server);
+    proven_job_system_close(app.workers);
+    proven_job_system_destroy(app.workers);
+    proven_loop_destroy(app.loop);
+    return EXAMPLE_OK();
+}
+```
+
 ## 7. 이벤트 구동 클라이언트의 HTTP/2
 
 ```c

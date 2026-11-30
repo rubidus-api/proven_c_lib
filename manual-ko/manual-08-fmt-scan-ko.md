@@ -1,4 +1,4 @@
-# Chapter 8: Formatting and Scanning (v0.124.0)
+# Chapter 8: Formatting and Scanning (v0.125.0)
 
 이 장은 `fmt.h`와 `scan.h`에 대한 상세 레퍼런스다.
 Chapter 3은 더 짧은 개요와 일상적인 예제를 제공한다.
@@ -987,8 +987,9 @@ float cf = proven_float32_erfc(10.0f);                /* 1e-45f: the smallest su
 
 `proven_float_tgamma`와 `proven_float_lgamma`, 그리고 `proven_float32_`로 시작하는 같은 함수는 같은
 두 경로에서 올바르게 반올림한다. `lgamma(x)`는 `log|Gamma(x)|`다. C의 `lgamma`는 `Gamma(x)`의 부호를
-전역 변수 `signgam`에도 넣는다. proven은 상태를 두지 않으므로 그렇게 하지 않는다. `tgamma(x)`가 범위
-안에 있는 곳에서는 그 부호가 곧 이 부호다. 양의 정수 `n`의 `tgamma`는 `(n - 1)!`을 한 번 반올림한 값이며,
+전역 변수 `signgam`에도 넣는다. proven은 상태를 두지 않으므로,
+`proven_float_lgamma_sign`(binary32는 `proven_float32_lgamma_sign`)이 값과 부호(1 또는 -1)를 함께
+돌려준다. 부호는 `-0`에서 -1, 다른 극에서는 1이다. 양의 정수 `n`의 `tgamma`는 `(n - 1)!`을 한 번 반올림한 값이며,
 들어가는 동안은 정확하다. `tgamma`는 171.62(binary32는 35.04)를 넘으면 오버플로한다. 약 -178(binary32는
 -38)보다 작으면 결과는 부호 있는 0이다. 다만 음의 정수 바로 옆에서는 약 -183(binary32는 -41)까지
 0이 아니다.
@@ -1021,7 +1022,9 @@ double i = proven_float_lgamma(1e300);                /* 6.897755278982137e+302 
 float af = proven_float32_tgamma(4.5f);               /* 11.631728f */
 float bf = proven_float32_tgamma(-1.5f);              /* 2.3632717f */
 float cf = proven_float32_lgamma(10.0f);              /* 12.801827f: log 9! */
-(void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)af; (void)bf; (void)cf;
+proven_float_lgamma_t k = proven_float_lgamma_sign(-0.5);      /* 1.2655121234846454 and -1: Gamma(-0.5) = -3.54... */
+proven_float32_lgamma_t kf = proven_float32_lgamma_sign(-1.5f); /* 0.8600470f and 1 */
+(void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)af; (void)bf; (void)cf; (void)k; (void)kf;
 ```
 
 ### `sinpi`, `cospi`, `tanpi`, `rsqrt`와 정수 거듭제곱 (C23, RFC-0058)
@@ -1043,8 +1046,10 @@ C23이 `<math.h>`에 더한 함수들이다. binary64와 binary32 모두 올바�
   `sin`·`cos` 급수나 제곱근을 쓴다.
 - **`pown`**은 `n`이 형식 안에 들어가는 동안(2^53, binary32는 2^24) 정확한 `y`로 부른 `pow`이고,
   두 경로 모두 그렇다. 그보다 크면 `exp(n log|x|)`이며, 1에 아주 가까울 때만 범위 안에 남는다.
-- **`rootn`과 `compoundn`**은 FPU 경로가 없다. CORE-MATH에 둘 다 없기 때문이다. 어디서나 정수
-  경로를 쓰며 호출 한 번에 몇 마이크로초가 걸린다.
+- **`compoundn`**은 binary32에서 `n`이 형식 안에 들어가는 동안(2^24) CORE-MATH의 `compoundf`를 쓴다.
+  binary64와 그보다 큰 `n`은 정수 경로를 쓴다.
+- **`rootn`**은 FPU 경로가 없다. CORE-MATH에 없기 때문이다. 어디서나 정수 경로를 쓰며 호출 한 번에
+  몇 마이크로초가 걸린다.
 
 정확한 경우는 먼저 정수로 찾는다. `rootn`에서는 완전 거듭제곱을, `pown`과 `compoundn`에서는 정확한
 거듭제곱과 한가운데 거듭제곱을 찾는다.

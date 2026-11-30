@@ -282,6 +282,7 @@ struct proven_loop {
     proven_byte_t *scratch;
     proven_loop_after_t *after_first, *after_last;    /* "after this round", in the order asked */
     proven_size_t after_count;
+    proven_u32 round;                             /* proven_loop_round_ */
     proven_loop_clock_fn clock;                   /* tests only: null is the monotonic clock */
     void *clock_ctx;
     loop_node_t *done_first, *done_last;          /* what waits to be delivered */
@@ -2252,8 +2253,11 @@ static void loop_run_after(proven_loop_t *l) {
     }
 }
 
+proven_u32 proven_loop_round_(const proven_loop_t *l) { return l ? l->round : 0; }
+
 proven_err_t proven_loop_poll(proven_loop_t *l, proven_net_deadline_t until) {
     if (!l) return PROVEN_ERR_INVALID_ARG;
+    l->round++;
     /* What was asked for between rounds runs before the loop sleeps; what that asks for in
      * its turn must not wait behind the sleep either. */
     loop_run_after(l);

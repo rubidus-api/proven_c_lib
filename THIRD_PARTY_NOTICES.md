@@ -68,7 +68,7 @@ POSSIBILITY OF SUCH DAMAGE.
 
 `math/src/cm/` holds the binary64 and binary32 `exp`, `exp2`, `exp10`, `expm1`, `log`, `log2`,
 `log10`, `log1p`, `pow`, `cbrt`, `hypot`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`,
-`sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `tgamma`, `lgamma`, `sinpi`, `cospi`, `tanpi` and `rsqrt` of the CORE-MATH project (https://core-math.gitlabpages.inria.fr/, Inria and CERN;
+`sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `tgamma`, `lgamma`, `sinpi`, `cospi`, `tanpi` and `rsqrt`, and the binary32 `compound`, of the CORE-MATH project (https://core-math.gitlabpages.inria.fr/, Inria and CERN;
 authors Alexei Sibidanov, Paul Zimmermann, Tom Hubrecht and others named in each file), ported
 for proven_math's FPU path (RFC-0056, RFC-0058). Each file keeps its copyright lines and this MIT
 licence; the changes made in porting are listed at the top of each file.
@@ -95,3 +95,50 @@ licence; the changes made in porting are listed at the top of each file.
 hard-to-round cases (the same project and licence); their expected results were computed with
 GNU MPFR. The integer path in `math/src/float_math.c` and its constants
 (`scripts/generate_float_math_consts.py`) are this repository's own.
+
+## Unicode Character Database
+
+`src/proven/unicode_tables.h` is generated (`scripts/generate_unicode_tables.py`) from UnicodeData.txt,
+SpecialCasing.txt, CaseFolding.txt, DerivedCoreProperties.txt and PropList.txt of the Unicode Character
+Database 18.0.0 (https://www.unicode.org/Public/18.0.0/ucd/). The files themselves are not included. The
+code that reads the tables is this repository's own.
+
+> UNICODE LICENSE V3
+>
+> COPYRIGHT AND PERMISSION NOTICE
+>
+> Copyright (c) 1991-2026 Unicode, Inc.
+>
+> NOTICE TO USER: Carefully read the following legal agreement. BY
+> DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+> SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+> TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+> DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+>
+> Permission is hereby granted, free of charge, to any person obtaining a
+> copy of data files and any associated documentation (the "Data Files") or
+> software and any associated documentation (the "Software") to deal in the
+> Data Files or Software without restriction, including without limitation
+> the rights to use, copy, modify, merge, publish, distribute, and/or sell
+> copies of the Data Files or Software, and to permit persons to whom the
+> Data Files or Software are furnished to do so, provided that either (a)
+> this copyright and permission notice appear with all copies of the Data
+> Files or Software, or (b) this copyright and permission notice appear in
+> associated Documentation.
+>
+> THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+> KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+> MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+> THIRD PARTY RIGHTS.
+>
+> IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+> BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+> OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+> WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+> ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+> FILES OR SOFTWARE.
+>
+> Except as contained in this notice, the name of a copyright holder shall
+> not be used in advertising or otherwise to promote the sale, use or other
+> dealings in these Data Files or Software without prior written
+> authorization of the copyright holder.
