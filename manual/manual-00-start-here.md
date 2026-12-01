@@ -344,7 +344,7 @@ and 3, WebSocket, server-sent events (chapters 9 to 12, 14, 15 and 17) - since v
 on both of the others:
 
 ```text
-gcc -std=c2x -Iinclude -Iplatform -Icrypto/include -Icodec/include -Inet/include -Imath/include your_program.c src/proven/*.c platform/*.c crypto/src/*.c crypto/platform/*.c codec/src/*.c codec/platform/*.c net/src/*.c net/platform/*.c math/src/*.c math/src/cm/*.c -o your_program
+gcc -std=c2x -Iinclude -Iplatform -Icrypto/include -Icodec/include -Inet/include -Imath/include -Ilocale/include your_program.c src/proven/*.c platform/*.c crypto/src/*.c crypto/platform/*.c codec/src/*.c codec/platform/*.c net/src/*.c net/platform/*.c math/src/*.c math/src/cm/*.c locale/src/*.c -o your_program
 ```
 
 Header names are the same (`#include "proven/sign.h"`, `#include "proven/http.h"`), and `proven.h`
@@ -830,7 +830,7 @@ reference you read after Chapter 3 has introduced the subject.
 | **II - The vocabulary every program uses** | [1](manual-01-foundation.md) -> [2](manual-02-allocation.md) -> [3](manual-03-strings-text.md) | Chapter 0 | Handle errors as values, own memory deliberately, hold text safely |
 | **III - Data structures** | [4](manual-04-containers-algorithms.md) -> [16](manual-16-compression.md) | Part II | Arrays, maps, lists, rings, sorting, searching, hashing, encoding; compression (gzip, Zstandard, Brotli) |
 | **IV - Text in and out** | [8](manual-08-fmt-scan.md) | Chapter 3 section 3-section 4 | Format and parse anything, and teach the formatter your own types |
-| **V - Talking to the operating system** | [5](manual-05-hosted-services.md) -> [9](manual-09-networking.md) -> [10](manual-10-http.md) -> [11](manual-11-http-client-server.md) -> [12](manual-12-websocket.md) -> [13](manual-13-certificates.md) -> [14](manual-14-tls.md) -> [15](manual-15-event-loop.md) -> [17](manual-17-http2.md) | Part II | Files, directories, streams, standard I/O, time, randomness, mapping; sockets with deadlines; URLs and HTTP messages; an HTTP client and server; WebSocket; certificates and trust; TLS; an event loop and a server on it; HTTP/2 and HTTP/3 |
+| **V - Talking to the operating system** | [5](manual-05-hosted-services.md) -> [9](manual-09-networking.md) -> [10](manual-10-http.md) -> [11](manual-11-http-client-server.md) -> [12](manual-12-websocket.md) -> [13](manual-13-certificates.md) -> [14](manual-14-tls.md) -> [15](manual-15-event-loop.md) -> [17](manual-17-http2.md) -> [18](manual-18-calendars.md) | Part II | Files, directories, streams, standard I/O, time, randomness, mapping; sockets with deadlines; URLs and HTTP messages; an HTTP client and server; WebSocket; certificates and trust; TLS; an event loop and a server on it; HTTP/2 and HTTP/3 |
 | **VI - Going further** | [6](manual-06-execution-and-platform.md) -> [freestanding](manual-freestanding.md) | Parts II-V | Coroutines, jobs, thread-safety, bare metal, cross builds |
 | **Appendices** | [A](manual-07-alias-xcv-index.md), [B](#13-appendix-b-glossary), [C](#14-appendix-c-public-header-map), [D](#15-appendix-d-the-libc-map) | - | Look things up |
 
@@ -855,6 +855,7 @@ reference you read after Chapter 3 has introduced the subject.
 15. [**The event loop and the event-driven server**: a loop with timers and posted work, an HTTP server in which nothing waits, answering later, backpressure, WebSocket without a thread each, a client with many requests in flight, several loops, what an idle connection holds and what was measured](manual-15-event-loop.md) - *Part V; after Chapters 9 and 11; hosted-only*
 16. [**Compression**: DEFLATE, zlib and gzip both ways, Zstandard both ways (nineteen levels, dictionaries), Brotli decompression; the HTTP drivers' content codings](manual-16-compression.md) - *Part III; after Chapters 2 and 4; the codecs are freestanding-available*
 17. [**HTTP/2 and HTTP/3**: HPACK, frames, the connection engine, HTTP/2 and HTTP/3 in the event-driven server and client, what was tested](manual-17-http2.md) - *Part V; after Chapters 10 and 15*
+18. [**Calendars**: a day, and the dates it has in sixteen calendars](manual-18-calendars.md) - *Part V; after Chapter 5*
 
 **Chapters 3 and 8 both cover the formatter and the scanner, and the division is deliberate.**
 Chapter 3 introduces them alongside strings, with the everyday cases and enough to be productive.
@@ -1010,6 +1011,7 @@ Two things this table tells you that the file names do not:
 | `float_ops.h` | binary64 and binary32 operations with the same bits on every target: `add`/`sub`/`mul`/`div`/`fma`, comparisons, `sqrt`, `floor`/`ceil`/`trunc`/`round`/`rint`, `fmod`, `frexp`/`ldexp`, integer and binary32 conversions, classification; the instruction or the integers, no FPU needed | Chapter 8 |
 | `float_math.h` | `exp`, `exp2`, `exp10`, `expm1`, `log`, `log2`, `log10`, `log1p`, `pow`, `cbrt`, `hypot`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `tgamma`, `lgamma`, `sinpi`, `cospi`, `tanpi`, `rsqrt`, `pown`, `rootn`, `compoundn` for binary64 and binary32, correctly rounded: the same bits on every target | Chapter 8 |
 | `complex.h` | complex numbers as a pair of values, binary64 and binary32: arithmetic, `abs`, `arg`, `exp`, `log`, `pow`, `sqrt`, the trigonometric and hyperbolic functions and their inverses, with Annex G's branch cuts and special values; the same bits on every target | Chapter 8 |
+| `calendar.h` | Calendars: a day's date in sixteen of them, and back | Chapter 18 |
 | `float_config.h` | Float-engine tuning (`PROVEN_FLOAT_BIGINT_LIMBS`, precision caps) | Chapters 6 and 8 |
 | `array.h` | Generic growable vector | Chapter 4 |
 | `list.h` | Intrusive doubly-linked list | Chapter 4 |
@@ -1091,10 +1093,10 @@ the trade.
 | `qsort` | `proven_array_sort` | Introsort: *O(n log n)* guaranteed, not quicksort's worst case. [Ch 4](manual-04-containers-algorithms.md) |
 | `bsearch` | `proven_array_binary_search` | Same shape, same comparator contract. [Ch 4](manual-04-containers-algorithms.md) |
 | `rand` | `proven_xoshiro256ss_*` or `proven_random_bytes` | Reproducible and fast, or unpredictable and secure - you pick, deliberately. [Ch 5](manual-05-hosted-services.md) |
-| `tmpfile`, `tmpnam` | `proven_fs_temp_create`, `proven_fs_temp_dir` | The name and the file are made in one step, and it can be kept. [Ch 5](manual-05-hosted-services.md) |
+| `tmpfile`, `tmpnam` | `proven_fs_temp_unnamed`, `proven_fs_temp_create`, `proven_fs_temp_dir` | The name and the file are made in one step, and it can be kept. [Ch 5](manual-05-hosted-services.md) |
 | `signal` (for SIGINT, SIGTERM) | `proven_stop_watch_create` (`stop.h`) | A call on the loop's thread, not a handler; put back when it is destroyed. [Ch 15](manual-15-event-loop.md) |
 | `<threads.h>`: `thrd_create`, `mtx_lock`, `cnd_wait`, `call_once` | `proven_thread_create`, `proven_mutex_lock`, `proven_cond_wait`, `proven_once` (`thread.h`) | The same on every hosted target, no allocation, no detaching. Atomics and `thread_local` stay C's. [Ch 6](manual-06-execution-and-platform.md) |
-| `time` / `clock` | `proven_time_now`, `proven_time_monotonic_now`, `proven_time_breakdown` | Nanoseconds, with the wall clock and the monotonic clock as two separate calls. [Ch 5](manual-05-hosted-services.md) |
+| `time` / `clock` | `proven_time_now`, `proven_time_monotonic_now`, `proven_time_process_cpu`, `proven_time_breakdown` | Nanoseconds, with the wall clock and the monotonic clock as two separate calls. [Ch 5](manual-05-hosted-services.md) |
 | `mktime` / `timegm` / `strptime` | `proven_time_from_datetime`, `proven_time_rfc3339_parse` | A field out of range is refused, not carried; UTC or the offset written, never the process's time zone. |
 | `socket` / `connect` / `send` / `recv` / `poll` | `proven_net_connect`, `_read`, `_write_all`, `proven_net_poll` | Every wait takes a deadline, and refused, reset and end-of-input are different answers. [Ch 9](manual-09-networking.md) |
 | `assert` | `proven_panic` + a panic hook | Works in freestanding builds and is overridable. [Ch 1](manual-01-foundation.md) |
@@ -1111,7 +1113,7 @@ The chapters are ordered so that each one only needs the ones before it.
 | **II** | [1](manual-01-foundation.md) -> [2](manual-02-allocation.md) -> [3](manual-03-strings-text.md) | Errors, memory, and text: what every program uses |
 | **III** | [4](manual-04-containers-algorithms.md) -> [16](manual-16-compression.md) | Arrays, maps, lists, rings, sorting, hashing, encoding; then compression |
 | **IV** | [8](manual-08-fmt-scan.md) | Formatting and scanning in full, once Chapter 3 has introduced them |
-| **V** | [5](manual-05-hosted-services.md) -> [9](manual-09-networking.md) -> [10](manual-10-http.md) -> [11](manual-11-http-client-server.md) -> [12](manual-12-websocket.md) -> [13](manual-13-certificates.md) -> [14](manual-14-tls.md) -> [15](manual-15-event-loop.md) -> [17](manual-17-http2.md) | Files, streams, standard I/O, time, randomness, mapping; then sockets; then URLs and HTTP; then a client and a server; then WebSocket; then certificates; then TLS; then the event loop; then HTTP/2 and HTTP/3 |
+| **V** | [5](manual-05-hosted-services.md) -> [9](manual-09-networking.md) -> [10](manual-10-http.md) -> [11](manual-11-http-client-server.md) -> [12](manual-12-websocket.md) -> [13](manual-13-certificates.md) -> [14](manual-14-tls.md) -> [15](manual-15-event-loop.md) -> [17](manual-17-http2.md) -> [18](manual-18-calendars.md) | Files, streams, standard I/O, time, randomness, mapping; then sockets; then URLs and HTTP; then a client and a server; then WebSocket; then certificates; then TLS; then the event loop; then HTTP/2 and HTTP/3 |
 | **VI** | [6](manual-06-execution-and-platform.md) -> [freestanding](manual-freestanding.md) | Coroutines, jobs, thread-safety, bare metal, cross builds |
 | **Appendices** | [A: alias index](manual-07-alias-xcv-index.md), B and D above | Looking things up |
 

@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.126.0)
+# proven Test Matrix (v0.127.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 154 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 156 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -345,12 +345,12 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
-Last run, 2026-12-01, Windows 11 test VM (v0.126.0): x86-64 432 PASS, 0 FAIL, 11 SKIP; i686 432 PASS, 0 FAIL, 11 SKIP. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
+Last run, 2026-12-01, Windows 11 test VM (v0.127.0): x86-64 436 PASS, 0 FAIL, 11 SKIP; i686 436 PASS, 0 FAIL, 11 SKIP. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
 ## Test catalog
 
 
-The hosted full run builds and executes 227 registered tests plus the 216 runnable manual examples - 443 executables in all. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 240 test files: the 227 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 229 registered tests plus the 218 runnable manual examples - 447 executables in all. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 242 test files: the 229 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -459,6 +459,18 @@ Sub-checks:
 - Confirms C-string termination, equality helpers, and integer overflow guards.
 
 Failure tip: inspect `src/proven/buffer.c` and `src/proven/u8str.c`. Off-by-one capacity mistakes usually show up here first, especially around the extra NUL byte for C-string compatibility.
+
+### `tests/test_unit_calendar` - calendars
+
+RFC-0065's `calendar.h`, sixteen calendars.
+
+Sub-checks:
+
+- Every day of a calendar of a few centuries, and of the others every day from 1900 to 2200 and both ends: each date follows the one before, turns back into its day, and a year's months make up the year. A digest of 1900 to 2200 holds the dates that were compared, outside the suite, with ICU, the Hong Kong Observatory's tables, KASI's months and Ho Ngoc Duc's.
+- Published dates: new years, holidays, eras' ends, leap months, the tabular Hijri leap years, the years in which tables differ.
+- Refusals: dates that do not exist, years without an answer, NULL, a calendar that contradicts itself.
+
+Failure tip: inspect `locale/src/calendar*.c`: the calendar the failing check names.
 
 ### `tests/test_unit_numfmt` - numbers with a place's conventions, as a value
 
@@ -2939,6 +2951,19 @@ Sub-checks:
 
 Failure tip: inspect the last section of `src/proven/fs.c`.
 
+### `tests/test_unit_fs_unnamed` - a file with no name, a file's time, processor time
+
+RFC-0064. On Linux the test supplies `open`, so that a file system without `O_TMPFILE` and names that are taken can be had.
+
+Sub-checks:
+
+- The file: written and read back; no name and no link and owner-only (POSIX), nobody else can open it (Windows); not inherited; gone after the close; the same where `O_TMPFILE` is refused; sixteen taken names; each refusal, and each allocation refused in turn.
+- A program killed with one open leaves nothing.
+- `modified_ns`: given times, before 1970 too, read back whole.
+- Processor time: grows with work, past a second, never goes back, and stands still in a sleep.
+
+Failure tip: inspect `proven_fs_temp_unnamed`, `proven_sys_fs_open_nameless` and `_vanishing`, `proven_sys_fs_stat_checked`, `proven_sys_time_process_ns`.
+
 ### `tests/test_unit_fs_walk` - the recursive walk
 
 Intent: verify `proven_fs_walk` reports every entry once in pre-order with the right depth, reports a symlinked directory without descending into it, REPORTS an unreadable directory as an error rather than skipping it, honours `max_depth` while still reporting the boundary directory, and streams a wide directory rather than buffering it.
@@ -3248,6 +3273,7 @@ Sub-checks:
 - Every crypto source, header and platform file: each quoted `#include` is a base public header, a crypto public, private or platform header, `proven.h` or `proven_crypto.h` - a codec or network header, or one private to the base, is a failure.
 - Every codec file likewise with codec's own and `proven_codec.h`.
 - Every base file (`src/proven`, `include/proven`, `include`, `platform`): no crypto or codec header of any kind; `include/proven.h`'s optional includes of `proven_crypto.h` and `proven_codec.h` are the one exception.
+- Every locale file (`locale/src`, `locale/include/proven`, `locale/include`) includes only its own headers and the base's public ones; no base file includes one but `proven.h`, optionally.
 - Every math file (`math/src`, `math/include/proven`, `math/include`) likewise with math's own and `proven_math.h`; no base file includes one (`proven.h`'s optional include of `proven_math.h` excepted).
 - No file left in `src/proven` named like a crypto, codec or math unit (`crypto`, `aead`, `aes`, `kex`, `dh`, `sign`, `der`, `cert`, `hmac`, `hash_legacy`, `sha2`, `deflate`, `zstd`, `brotli`, `float_ops`, `float_math`).
 - Breaks caught (each run once): `proven/sha2.h` included from `src/proven/map.c`; `proven/zstd.h` included from `crypto/src/hmac.c`.

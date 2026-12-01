@@ -176,6 +176,11 @@ PROVEN_BUILD_SOURCE("math/src/cm/rsqrt.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("math/src/cm/rsqrtf.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("math/src/cm/compoundf.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("math/src/cm/cm_rt_wasm.c", PROVEN_SOURCE_FREESTANDING)   /* the 128-bit helpers on wasm (weak) */
+PROVEN_BUILD_SOURCE("locale/src/calendar.c", PROVEN_SOURCE_FREESTANDING)
+PROVEN_BUILD_SOURCE("locale/src/calendar_solar.c", PROVEN_SOURCE_FREESTANDING)
+PROVEN_BUILD_SOURCE("locale/src/calendar_hebrew.c", PROVEN_SOURCE_FREESTANDING)
+PROVEN_BUILD_SOURCE("locale/src/calendar_hijri.c", PROVEN_SOURCE_FREESTANDING)
+PROVEN_BUILD_SOURCE("locale/src/calendar_lunisolar.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("src/proven/panic.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("platform/proven_sys_mem.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the freestanding build uses the inline fallbacks */
 PROVEN_BUILD_SOURCE("platform/proven_sys_fs.c", PROVEN_SOURCE_HOSTED_ONLY)

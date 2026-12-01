@@ -571,6 +571,7 @@ typedef struct {
     unsigned long long ino;
     unsigned long long uid;   /* owner id: POSIX st_uid; 0 on Windows (no uid/gid) */
     unsigned long long gid;   /* group id: POSIX st_gid; 0 on Windows */
+    proven_u32 modified_ns;   /* nanoseconds past `modified_at`, 0 to 999,999,999, as fine as the file system keeps */
 } proven_fs_stat_t;
 
 /**
@@ -868,6 +869,20 @@ void proven_fs_temp_forget(proven_allocator_t alloc, proven_fs_temp_t *temp);
  *         yours to destroy, and the directory yours to remove (proven_fs_rmdir). */
 [[nodiscard]]
 proven_result_u8str_t proven_fs_temp_dir_create(proven_allocator_t alloc, proven_u8str_view_t dir, proven_u8str_view_t prefix);
+
+/**
+ * @brief A new file in `dir` without a name, open to read and write: it is gone when it is closed with
+ *        proven_fs_close, or when the program ends, however it ends.
+ *
+ * Nobody else can open it. On Linux it never has a name; where the file system cannot do that, and on
+ * the other POSIX systems, it has one until this call removes it, and a program killed in between
+ * leaves it. On Windows it has a name until the close, and is removed by the system. A program started
+ * by this one does not get it.
+ *
+ * @return as proven_fs_temp_create. `scratch` is for the call only.
+ */
+[[nodiscard]]
+proven_result_file_t proven_fs_temp_unnamed(proven_allocator_t scratch, proven_u8str_view_t dir);
 
 /** @brief The usual place for temporary files: TMPDIR if it is set and absolute, else `/tmp`; on
  *         Windows what GetTempPath2 says. Not made, and not checked. */

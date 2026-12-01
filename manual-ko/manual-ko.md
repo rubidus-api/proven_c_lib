@@ -1,4 +1,4 @@
-# Proven C 라이브러리 완전 매뉴얼 (v0.126.0)
+# Proven C 라이브러리 완전 매뉴얼 (v0.127.0)
 
 C 라이브러리를 C23 이후의 현대적인 스타일로 밑바닥부터 다시 쌓으려는 시도인 `proven`의 매뉴얼입니다(0장 6절). 각 장은 `manual-ko/` 아래 파일 하나이며,
 영문판([`manual/`](../manual/manual.md))의 미러입니다. 코드와 API 계약을 빌드가 검증하는
@@ -23,6 +23,7 @@ C 라이브러리를 C23 이후의 현대적인 스타일로 밑바닥부터 다
 - [15장 — 이벤트 루프와 이벤트 구동 서버](manual-15-event-loop-ko.md)
 - [16장 — 압축](manual-16-compression-ko.md)
 - [17장 — HTTP/2와 HTTP/3: 프레임, 헤더 압축, 이벤트 구동 드라이버](manual-17-http2-ko.md)
+- [18 — 달력](manual-18-calendars-ko.md)
 - [6장 — 실행과 플랫폼](manual-06-execution-and-platform-ko.md)
 - [프리스탠딩](manual-freestanding-ko.md)
 - [부록 A — Alias 인덱스](manual-07-alias-xcv-index-ko.md)
@@ -31,7 +32,7 @@ C 라이브러리를 C23 이후의 현대적인 스타일로 밑바닥부터 다
 
 - 지은이: rubidus — [rubidus@gmail.com](mailto:rubidus@gmail.com)
 - 저장소: [github.com/rubidus-api/proven_c_lib](https://github.com/rubidus-api/proven_c_lib)
-- 판: v0.126.0
+- 판: v0.127.0
 - 라이선스: MIT — Copyright (c) 2026 rubidus-api. 라이브러리와 이 매뉴얼은 같은 라이선스를
   따르며, 전문은 저장소 루트의 `LICENSE`에 있습니다.
 - 이 매뉴얼의 모든 코드 예제는 빌드가 컴파일하고, 인용된 예제는 실행까지 합니다.

@@ -20,7 +20,7 @@
 
 #define MAX_NAMES 256
 typedef struct { char name[MAX_NAMES][300]; int n; } names_t;
-static names_t g_base_public, g_crypto_public, g_crypto_own, g_crypto_pal, g_codec_public, g_codec_own, g_codec_pal, g_math_public, g_math_own, g_math_pal;
+static names_t g_base_public, g_crypto_public, g_crypto_own, g_crypto_pal, g_codec_public, g_codec_own, g_codec_pal, g_math_public, g_math_own, g_math_pal, g_locale_public, g_locale_own, g_locale_pal;
 
 static char *slurp(const char *path) {
     FILE *f = fopen(path, "rb");
@@ -91,9 +91,17 @@ static bool math_may_include(const char *name, size_t len, const char *file) {
     return module_may_include(name, len, &g_math_public, &g_math_own, &g_math_pal, "proven_math.h");
 }
 
+static bool locale_may_include(const char *name, size_t len, const char *file) {
+    (void)file;
+    return module_may_include(name, len, &g_locale_public, &g_locale_own, &g_locale_pal, "proven_locale.h");
+}
+
 static bool base_may_include(const char *name, size_t len, const char *file) {
     if (listed(name, len, &g_math_public) || listed(name, len, &g_math_own)) return false;
     if (strstr(name, "math/") && (size_t)(strstr(name, "math/") - name) < len) return false;
+    if (listed(name, len, &g_locale_public) || listed(name, len, &g_locale_own)) return false;
+    if (strstr(name, "locale/") && (size_t)(strstr(name, "locale/") - name) < len) return false;
+    if (is(name, len, "proven_locale.h")) return strcmp(file, "include/proven.h") == 0;
     if (is(name, len, "proven_math.h")) return strcmp(file, "include/proven.h") == 0;
     if (listed(name, len, &g_crypto_public) || listed(name, len, &g_codec_public)) return false;
     if (listed(name, len, &g_crypto_own) || listed(name, len, &g_codec_own)) return false;
@@ -168,6 +176,8 @@ int main(void) {
     names_of("codec/include/proven", "proven/", &g_codec_public);
     names_of("codec/src", "", &g_codec_own);
     names_of("codec/platform", "", &g_codec_pal);
+    names_of("locale/include/proven", "proven/", &g_locale_public);
+    names_of("locale/src", "", &g_locale_own);
     names_of("math/include/proven", "proven/", &g_math_public);
     names_of("math/src", "", &g_math_own);
     names_of("math/src/cm", "cm/", &g_math_own);           /* float_math.c's includes of the FPU path */
@@ -213,6 +223,16 @@ int main(void) {
                     stray_in("math/include/proven", math_may_include, what, &files) + stray_in("math/include", math_may_include, what, &files);
         PROVEN_TEST_ASSERT(files >= 4, "the math files are read", "");
         PROVEN_TEST_ASSERT(stray == 0, "no math file includes a header of another library or one private to the base", "");
+    }
+
+    PROVEN_TEST_SECTION("the locale library's includes", "locale/src, locale/include/proven and locale/include.", "Named above.");
+    {
+        int files = 0;
+        const char *what = "locale code includes what is not its own or the base's public";
+        int stray = stray_in("locale/src", locale_may_include, what, &files) + stray_in("locale/include/proven", locale_may_include, what, &files) +
+                    stray_in("locale/include", locale_may_include, what, &files);
+        PROVEN_TEST_ASSERT(files >= 8, "the locale files are read", "");
+        PROVEN_TEST_ASSERT(stray == 0, "no locale file includes a header of another library or one private to the base", "");
     }
 
     PROVEN_TEST_SECTION("no crypto or codec source left in the base", "A file in src/proven named like one of their units means a move was missed.",

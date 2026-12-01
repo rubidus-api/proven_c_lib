@@ -34,6 +34,16 @@ int main(void) {
     EXAMPLE_REQUIRE(t.err == PROVEN_OK, "a file");
     EXAMPLE_REQUIRE(proven_fs_temp_discard(heap, &t.value) == PROVEN_OK, "and gone");
 
+    /* a file nobody will look for: no name, gone with the close */
+    proven_result_file_t spill = proven_fs_temp_unnamed(heap, d);
+    EXAMPLE_REQUIRE(spill.err == PROVEN_OK, "a file without a name");
+    EXAMPLE_REQUIRE(proven_fs_write(spill.value, proven_mem_view_from_u8(PROVEN_LIT("later"))).value == 5, "written");
+    EXAMPLE_REQUIRE(proven_fs_close(spill.value) == PROVEN_OK, "and gone");
+
+    /* modified_at is whole seconds, modified_ns the rest */
+    proven_fs_stat_t st;
+    EXAMPLE_REQUIRE(proven_fs_stat(heap, proven_u8str_as_view(&target.value), &st) == PROVEN_OK && st.modified_ns < 1000000000u, "its time");
+
     EXAMPLE_REQUIRE(proven_fs_remove(heap, proven_u8str_as_view(&target.value)) == PROVEN_OK && proven_fs_rmdir(heap, d) == PROVEN_OK, "nothing else was left");
     proven_u8str_destroy(heap, &target.value);
     proven_u8str_destroy(heap, &dir.value);

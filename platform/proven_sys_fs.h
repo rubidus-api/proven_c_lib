@@ -65,6 +65,18 @@ typedef enum {
 proven_sys_file_handle_t proven_sys_fs_open_checked(const char *path, int flags,
                                                     proven_sys_fs_open_result_t *out_reason);
 
+/**
+ * @brief A new file without a name in `dir`, owner-only, read and write, not inherited. OPEN_ERROR with
+ *        `*unknown` set: this system or file system does not do it, and nothing was made.
+ */
+[[nodiscard]]
+proven_sys_file_handle_t proven_sys_fs_open_nameless(const char *dir, proven_sys_fs_open_result_t *reason, bool *unknown);
+
+/** @brief A new file at `path`, exclusively, as above, removed by the time it is closed: at once on
+ *         POSIX, by the system at the close on Windows. */
+[[nodiscard]]
+proven_sys_file_handle_t proven_sys_fs_open_vanishing(const char *path, proven_sys_fs_open_result_t *reason);
+
 /** @brief Convenience wrapper over proven_sys_fs_open_checked; it cannot say why. */
 [[nodiscard]]
 proven_sys_file_handle_t proven_sys_fs_open(const char *path, int flags);
@@ -293,7 +305,8 @@ typedef struct {
     bool is_dir;
     bool is_regular;
     unsigned int mode;
-    long long mtime;
+    long long mtime;          /* seconds, rounded down */
+    unsigned int mtime_ns;    /* and the rest */
     unsigned long long dev;
     unsigned long long ino;
     unsigned long long uid;   /* owner id (POSIX st_uid; 0 on Windows) */

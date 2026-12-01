@@ -95,6 +95,15 @@ proven_time_t proven_time_now(void);
 proven_time_t proven_time_monotonic_now(void);
 
 /**
+ * @brief The processor time this process has used, in nanoseconds: all its threads, and what the
+ *        system did for it. -1 when the system does not say, and in a freestanding build.
+ *
+ * It stands still while the process waits. Windows counts it in steps of a timer tick, about 15 ms.
+ */
+[[nodiscard]]
+proven_time_t proven_time_process_cpu(void);
+
+/**
  * @brief Convert nanoseconds since epoch to broken-down UTC time.
  */
 [[nodiscard]]

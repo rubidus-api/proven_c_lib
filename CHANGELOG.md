@@ -18,6 +18,18 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.127.0] - 2026-12-01
+
+### Added
+
+- A sixth library, **proven_locale** (`locale/`), begun with `calendar.h`: calendars as objects that are passed.
+  Sixteen of them - Gregorian, Julian, Thai, Minguo, Japanese, Indian, Persian, Hebrew, Ethiopian, Coptic, three
+  Hijri, Chinese, Korean, Vietnamese - each linked only when named, without state or allocation.
+- `proven_time_process_cpu`: the processor time the process has used, in nanoseconds.
+- `proven_fs_temp_unnamed`: a temporary file without a name, gone when it is closed or the program ends,
+  however it ends; nobody else can open it.
+- `proven_fs_stat_t.modified_ns`, at the struct's end: the nanoseconds past `modified_at`.
+
 ## [0.126.0] - 2026-12-01
 
 ### Added

@@ -96,6 +96,12 @@ hard-to-round cases (the same project and licence); their expected results were 
 GNU MPFR. The integer path in `math/src/float_math.c` and its constants
 (`scripts/generate_float_math_consts.py`) are this repository's own.
 
+## Umm al-Qura month lengths (ICU)
+
+`hi_umalqura` in `locale/src/calendar_hijri_tables.h` is ICU's UMALQURA_MONTHLENGTH
+(icu4c/source/i18n/islamcal.cpp), (c) Unicode, Inc., encoded anew, under the Unicode License V3 given in the
+next section.
+
 ## Unicode Character Database
 
 `src/proven/unicode_tables.h` is generated (`scripts/generate_unicode_tables.py`) from UnicodeData.txt,

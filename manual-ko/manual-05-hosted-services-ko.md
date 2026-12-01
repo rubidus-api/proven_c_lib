@@ -121,6 +121,7 @@ typedef struct {
     unsigned long long ino;      /* inode number (POSIX st_ino; 0 where unavailable) */
     unsigned long long uid;      /* owner id  (POSIX st_uid; 0 on Windows — no uid/gid) */
     unsigned long long gid;      /* group id  (POSIX st_gid; 0 on Windows) */
+    proven_u32 modified_ns;      /* `modified_at`을 지난 나노초: 0에서 999,999,999 */
 } proven_fs_stat_t;
 ```
 
@@ -396,6 +397,11 @@ FILE *f = fopen(tmpnam(name), "w");     /* 틀림: 지금 그 이름에 있는 �
 Windows에는 여기서 말하는 소유자 전용 모드가 없다. 파일은 디렉터리의 접근 권한을 따르고, 사용자의 임시
 디렉터리는 그 사용자의 것이다.
 
+이 프로그램만 쓰고 잊을 파일에는 이름이 필요 없다. `proven_fs_temp_unnamed`는 다른 누구도 열 수 없고,
+닫거나 프로그램이 끝나면(강제로 죽어도) 사라지는 파일을 만든다(디렉터리를 말해 주는 C의 `tmpfile`).
+리눅스에서는 파일 시스템이 할 수 있으면 한순간도 이름이 없다. 다른 POSIX에서는 만들고 지우는 사이에만
+이름이 있다.
+
 <!-- example: manual/examples/ko/ex_05_temp.c -->
 ```c
 #include <string.h>
@@ -433,6 +439,16 @@ int main(void) {
     EXAMPLE_REQUIRE(t.err == PROVEN_OK, "a file");
     EXAMPLE_REQUIRE(proven_fs_temp_discard(heap, &t.value) == PROVEN_OK, "and gone");
 
+    /* 아무도 찾지 않을 파일: 이름이 없고, 닫으면 사라진다 */
+    proven_result_file_t spill = proven_fs_temp_unnamed(heap, d);
+    EXAMPLE_REQUIRE(spill.err == PROVEN_OK, "a file without a name");
+    EXAMPLE_REQUIRE(proven_fs_write(spill.value, proven_mem_view_from_u8(PROVEN_LIT("later"))).value == 5, "written");
+    EXAMPLE_REQUIRE(proven_fs_close(spill.value) == PROVEN_OK, "and gone");
+
+    /* modified_at은 초, modified_ns는 그 나머지 */
+    proven_fs_stat_t st;
+    EXAMPLE_REQUIRE(proven_fs_stat(heap, proven_u8str_as_view(&target.value), &st) == PROVEN_OK && st.modified_ns < 1000000000u, "its time");
+
     EXAMPLE_REQUIRE(proven_fs_remove(heap, proven_u8str_as_view(&target.value)) == PROVEN_OK && proven_fs_rmdir(heap, d) == PROVEN_OK, "nothing else was left");
     proven_u8str_destroy(heap, &target.value);
     proven_u8str_destroy(heap, &dir.value);
@@ -447,6 +463,7 @@ int main(void) {
 | `proven_fs_temp_discard(alloc, &temp)` | 닫고, 지우고, 경로를 해제한다. 무엇이 실패해도 모두 한다. 0으로 채운 것에는 할 일이 없다. | 첫 실패. |
 | `proven_fs_temp_keep(&temp)` | 닫고 남겨 둔다. 경로는 여전히 여러분의 것이다. | `proven_fs_close`와 같다. 열려 있지 않으면 `INVALID_STATE`. |
 | `proven_fs_temp_forget(alloc, &temp)` | 파일은 건드리지 않고 경로만 해제한다. 이름을 바꾼 뒤에 부른다. | void. |
+| `proven_fs_temp_unnamed(scratch, dir)` | 이름 없는 파일. `proven_fs_close`하면 사라지고, 프로그램이 끝나도 사라진다. | `proven_result_file_t`, 오류는 `proven_fs_temp_create`와 같다. |
 | `proven_fs_temp_dir_create(alloc, dir, prefix)` | 같은 방식으로 디렉터리를 만든다. 지우는 것은 여러분의 일이다. | `proven_result_u8str_t`, 경로. |
 | `proven_fs_temp_dir(alloc)` | 절대 경로인 TMPDIR, 아니면 `/tmp`. Windows에서는 `GetTempPath2`. | `proven_result_u8str_t`. |
 
@@ -749,8 +766,12 @@ int main(void) {
     /* --- 기간으로 쓰기 -------------------------------------------------- */
     proven_time_t start = proven_time_now();            /* 벽시계: 아래의 날짜에 쓴다 */
     proven_time_t t0 = proven_time_monotonic_now();     /* 단조 시계: 기간에 쓴다 */
+    proven_time_t cpu0 = proven_time_process_cpu();
     proven_time_sleep(15);                 /* 밀리초 */
     proven_i64 elapsed_ns = proven_time_monotonic_now() - t0;
+    /* 프로그램이 실제로 쓴 CPU 시간: 잠든 시간은 들어가지 않는다. */
+    proven_time_t cpu_ns = proven_time_process_cpu() - cpu0;
+    EXAMPLE_REQUIRE(cpu0 >= 0 && cpu_ns >= 0, "processor time is known and does not go back");
 
     EXAMPLE_REQUIRE(elapsed_ns > 0, "the monotonic clock moves forward across a sleep");
     /* sleep 은 청한 시간 *이상*을 보장하지, 이하를 보장하지 않는다. 언제 다시 돌지는
@@ -849,6 +870,7 @@ typedef struct {
 | `proven_time_rfc3339_format(t, offset_min, digits, out, cap, &len)` | `2026-11-30T09:15:00.250Z`와 NUL. `PROVEN_TIME_RFC3339_SIZE`면 언제나 충분하다. 소수부는 잘라 낸다. | `cap`이 모자라면 `OUT_OF_BOUNDS`이고 아무것도 쓰지 않는다. |
 | `proven_time_rfc3339_parse(text, &t, &offset_min)` | 뷰 전체. `T` 자리의 공백이나 없는 오프셋은 거부한다. | `INVALID_FORMAT`. 형식은 맞지만 범위 밖이면 `OVERFLOW`. |
 | `proven_time_monotonic_now()` | 단조 시계: 프로세스별 기점부터의 나노초. 두 값을 빼서 경과 시간을 얻는다. 날짜가 아니다. | `proven_time_t`. |
+| `proven_time_process_cpu()` | 프로세스가 쓴 CPU 시간(모든 스레드와, 그것을 위해 시스템이 쓴 시간), 나노초. 기다리는 동안에는 늘지 않는다. Windows는 약 15 ms 단위로 센다. | `proven_time_t`, 모르면 -1. |
 | `proven_time_now_datetime()` | 현재 로컬 분해 시간. | `proven_datetime_t`. |
 | `proven_time_sleep(ms)` | 밀리초 동안 sleep. | void. |
 

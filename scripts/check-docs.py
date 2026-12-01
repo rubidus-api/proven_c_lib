@@ -92,7 +92,23 @@ def candidate_files() -> list[Path]:
     return [ROOT / line for line in out.splitlines() if line and not is_internal(line)]
 
 
+def check_chapters_listed() -> None:
+    """Every chapter is named where the build and the site keep a list of them.
+
+    Chapter 18 was in none of the site's three lists, and the release stopped on its links an hour
+    and a half after the commit.
+    """
+    for name in sorted(p.stem for p in (ROOT / "manual").glob("manual-*.md")):
+        for rel, want in (("scripts/site_pages.py", 3), ("scripts/build-site.sh", 1), ("nob.c", 1)):
+            if rel == "nob.c" and not re.match(r"manual-\d", name):
+                continue                       # nob compiles the numbered chapters' blocks
+            path = ROOT / rel
+            if path.exists() and len(re.findall(re.escape(name) + r"\b", path.read_text(encoding="utf-8"))) < want:
+                fail(f"{rel} does not list {name}" + (f" {want} times (two titles and the order)" if want > 1 else ""))
+
+
 def main() -> None:
+    check_chapters_listed()
     tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
     for rel in tracked:
         if is_internal(rel):

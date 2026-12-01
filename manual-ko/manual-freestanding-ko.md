@@ -1,4 +1,4 @@
-# Proven Freestanding 모드 (v0.126.0)
+# Proven Freestanding 모드 (v0.127.0)
 
 **6부 — 더 나아가기. 선행 조건: 2–5부, 그리고
 [6장](manual-06-execution-and-platform-ko.md).**
@@ -222,6 +222,7 @@ platform/proven_sys_mem.c
 | `float_env.h` | 사용 가능 | 반올림 방향과 IEEE 예외 다섯 개를 값으로(RFC-0058): 각 방향의 산술과 변환을 정수로, 어디서나 같은 비트와 플래그. |
 | `float_math.h` | 사용 가능 | 챕터 8의 함수 35개 - `exp` ... `atanh`, `erf` ... `lgamma`, `sinpi` ... `compoundn`(RFC-0056, RFC-0058) - 올바르게 반올림: freestanding 빌드에서는 정수 경로(FPU도 soft-float 런타임도 없이; 스택은 최대 약 8.8 KiB - Cortex-M3, clang -O2에서 잰 값 - 이고 코드와 표는 `float_math.o`에서 약 79 KB, 링크가 버리는 만큼 줄어듦), AArch64, WebAssembly(필요한 128비트 헬퍼를 weak로 함께 둔다), FMA·AVX2용으로 빌드한 x86-64에서는 CORE-MATH FPU 경로; 어느 쪽이든 같은 비트. `PROVEN_FLOAT_MATH_SMALL=1`이면 FPU 경로의 코드와 표를 뺀다. |
 | `complex.h` | 사용 가능 | 복소수(RFC-0058): `float_ops.h`와 `float_math.h` 위의 순수 계산이므로 hosted 빌드와 같은 비트; `_Complex` 타입이 필요 없다. |
+| `calendar.h` | 사용 가능 | 열여섯 달력(18장): 순수한 계산과 표이며 할당이 없다 |
 | `time.h` | 제한적 | 핵심 datetime 포매팅은 컴파일 가능하지만, 실제 PAL 시간은 제외된다. |
 | `heap.h` | 스텁 | `proven_heap_allocator()`는 유효하지 않은 allocator를 반환한다. |
 | `fs.h`, `thread.h`, `stream.h`, `net.h`, `http_client.h`, `http_server.h`, `loop.h`, `stop.h`, `http_event.h`, `ws_event.h`, `http_event_client.h`, `ws_conn.h`, `mmap.h`, `sysio.h`, `job.h` | 제외됨 | 호스티드 PAL 서비스가 필요하다. |

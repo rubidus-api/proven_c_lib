@@ -6,7 +6,7 @@
  * @brief Unified entry point for the proven library: the base library, proven_base - and the
  *        cryptography library proven_crypto, the compression library proven_codec (RFC-0045),
  *        the network library proven_net (RFC-0043) and the floating-point library proven_math,
- *        each when its headers (crypto/include, codec/include, net/include, math/include in the
+ *        each when its headers (crypto/include, codec/include, net/include, math/include, locale/include in the
  *        source tree) are on the include path.
  */
 
@@ -67,6 +67,9 @@
 #endif
 #if __has_include("proven_math.h")
 #include "proven_math.h"
+#endif
+#if __has_include("proven_locale.h")
+#include "proven_locale.h"
 #endif
 #endif
 

@@ -1539,6 +1539,7 @@ static proven_err_t internal_stat_impl(proven_allocator_t scratch, proven_u8str_
      * The proven_fs_perms_t bits are laid out exactly as the POSIX low nine. */
     out_stat->perms = (proven_fs_perms_t)(se.mode & 0777u);
     out_stat->modified_at = se.mtime;
+    out_stat->modified_ns = se.mtime_ns;
     out_stat->created_at = 0; // standard stat doesn't provide birth time on all posix
     out_stat->dev = se.dev;
     out_stat->ino = se.ino;
@@ -2054,6 +2055,40 @@ proven_result_fs_temp_t proven_fs_temp_create(proven_allocator_t alloc, proven_u
     }
     r.value.file = f.value;
     r.value.open = true;
+    return r;
+}
+
+proven_result_file_t proven_fs_temp_unnamed(proven_allocator_t scratch, proven_u8str_view_t dir) {
+    proven_u8str_t path = { 0 };
+    proven_result_file_t r = { .err = internal_temp_path(scratch, dir, (proven_u8str_view_t){ 0 }, &path) };
+    if (!proven_is_ok(r.err)) return r;
+    proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_ERROR;
+    bool unknown = true;
+    proven_internal_result_cstr_t c = internal_view_to_cstr(scratch, dir);
+    proven_sys_file_handle_t h = { 0 };
+    if (proven_is_ok(c.err)) {
+        h = proven_sys_fs_open_nameless(c.value, &why, &unknown);
+        internal_cstr_free(scratch, c.value);
+    }
+    if (proven_is_ok(c.err) && unknown) {
+        why = PROVEN_SYS_FS_OPEN_EXISTS;
+        for (int attempt = 0; attempt < INTERNAL_TMP_ATTEMPTS && why == PROVEN_SYS_FS_OPEN_EXISTS; ++attempt) {
+            internal_temp_name(&path);
+            c = internal_view_to_cstr(scratch, proven_u8str_as_view(&path));
+            if (!proven_is_ok(c.err)) break;
+            h = proven_sys_fs_open_vanishing(c.value, &why);
+            internal_cstr_free(scratch, c.value);
+        }
+    }
+    proven_u8str_destroy(scratch, &path);
+    if (!proven_is_ok(c.err)) { r.err = c.err; return r; }
+    r.err = internal_err_from_refusal(why);
+    if (!proven_is_ok(r.err)) return r;
+#if defined(_WIN32) || defined(_WIN64)
+    r.value.internal.ptr = h.handle;
+#else
+    r.value.internal.fd = h.fd;
+#endif
     return r;
 }
 

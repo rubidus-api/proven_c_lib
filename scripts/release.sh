@@ -37,10 +37,13 @@ make_zip() {
     # only, from HEAD (git archive), so nothing untracked (a __pycache__) gets in.
     stage="$root/build/release/$version"
     rm -rf "$root/build/release"; mkdir -p "$stage"
-    git -C "$root" archive HEAD include src platform crypto codec net math tests manual manual-ko scripts site \
+    git -C "$root" archive HEAD include src platform crypto codec net math locale tests manual manual-ko scripts site \
         nob.c nob.h build_headers.inc build_tests.inc build_sources.inc README.md README-ko.md LICENSE \
         THIRD_PARTY_NOTICES.md CHANGELOG.md TEST.md \
         docs/migrating-to-proven-net.md docs/migrating-to-proven-crypto-and-codec.md | tar -x -C "$stage"
+    # Whatever the build reads is in it: a library added to the tree and not to the list above is found here.
+    sed -n 's/^PROVEN_BUILD_[A-Z]*("\([^"]*\)".*/\1/p' "$root/build_sources.inc" "$root/build_headers.inc" |
+        while read -r f; do [ -f "$stage/$f" ] || { echo "release: the zip would lack $f" >&2; exit 1; }; done || exit 1
     rm -f "$dist/$version.zip"
     # zip where it exists; Python's zipfile where it does not (same archive layout).
     if command -v zip >/dev/null 2>&1; then

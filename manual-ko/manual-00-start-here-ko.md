@@ -340,7 +340,7 @@ gcc -std=c2x -Iinclude -Iplatform your_program.c src/proven/*.c platform/*.c -o 
 15장, 17장) - 은 v0.111.0부터이며, 나머지 둘 위에 섭니다.
 
 ```text
-gcc -std=c2x -Iinclude -Iplatform -Icrypto/include -Icodec/include -Inet/include -Imath/include your_program.c src/proven/*.c platform/*.c crypto/src/*.c crypto/platform/*.c codec/src/*.c codec/platform/*.c net/src/*.c net/platform/*.c math/src/*.c math/src/cm/*.c -o your_program
+gcc -std=c2x -Iinclude -Iplatform -Icrypto/include -Icodec/include -Inet/include -Imath/include -Ilocale/include your_program.c src/proven/*.c platform/*.c crypto/src/*.c crypto/platform/*.c codec/src/*.c codec/platform/*.c net/src/*.c net/platform/*.c math/src/*.c math/src/cm/*.c locale/src/*.c -o your_program
 ```
 
 헤더 이름은 같고(`#include "proven/sign.h"`, `#include "proven/http.h"`), 디렉터리가 경로에 있으면
@@ -807,7 +807,7 @@ alias 인덱스는 찾아보는 부록이고, 8장은 3장이 주제를 소개�
 | **II — 모든 프로그램이 쓰는 어휘** | [1](manual-01-foundation-ko.md) → [2](manual-02-allocation-ko.md) → [3](manual-03-strings-text-ko.md) | 0장 | 에러를 값으로 다루고, 메모리를 의도적으로 소유하고, 텍스트를 안전하게 담기 |
 | **III — 자료구조** | [4](manual-04-containers-algorithms-ko.md) → [16](manual-16-compression-ko.md) | II부 | array, map, list, ring, 정렬, 검색, 해싱, 인코딩. 압축(gzip, Zstandard, Brotli) |
 | **IV — 텍스트 입출력** | [8](manual-08-fmt-scan-ko.md) | 3장 §3–§4 | 무엇이든 형식화하고 파싱하며, 포매터에 내 타입 가르치기 |
-| **V — 운영체제와 대화하기** | [5](manual-05-hosted-services-ko.md) → [9](manual-09-networking-ko.md) → [10](manual-10-http-ko.md) → [11](manual-11-http-client-server-ko.md) → [12](manual-12-websocket-ko.md) → [13](manual-13-certificates-ko.md) → [14](manual-14-tls-ko.md) → [15](manual-15-event-loop-ko.md) → [17](manual-17-http2-ko.md) | II부 | 파일, 디렉터리, 스트림, 표준 I/O, 시간, 난수, 매핑. 기한이 있는 소켓. URL과 HTTP 메시지. HTTP 클라이언트와 서버. WebSocket. 인증서와 신뢰. TLS. 이벤트 루프와 그 위의 서버. HTTP/2와 HTTP/3 |
+| **V — 운영체제와 대화하기** | [5](manual-05-hosted-services-ko.md) → [9](manual-09-networking-ko.md) → [10](manual-10-http-ko.md) → [11](manual-11-http-client-server-ko.md) → [12](manual-12-websocket-ko.md) → [13](manual-13-certificates-ko.md) → [14](manual-14-tls-ko.md) → [15](manual-15-event-loop-ko.md) → [17](manual-17-http2-ko.md) → [18](manual-18-calendars-ko.md) | II부 | 파일, 디렉터리, 스트림, 표준 I/O, 시간, 난수, 매핑. 기한이 있는 소켓. URL과 HTTP 메시지. HTTP 클라이언트와 서버. WebSocket. 인증서와 신뢰. TLS. 이벤트 루프와 그 위의 서버. HTTP/2와 HTTP/3 |
 | **VI — 더 나아가기** | [6](manual-06-execution-and-platform-ko.md) → [freestanding](manual-freestanding-ko.md) | II–V부 | 코루틴, job, 스레드 안전성, 베어메탈, 크로스 빌드 |
 | **부록** | [A](manual-07-alias-xcv-index-ko.md), [B](#13-부록-b-용어집), [C](#14-부록-c-공개-헤더-맵), [D](#15-부록-d-libc-대응표) | — | 찾아보기 |
 
@@ -832,6 +832,7 @@ alias 인덱스는 찾아보는 부록이고, 8장은 3장이 주제를 소개�
 15. [**이벤트 루프와 이벤트 구동 서버**: 타이머와 게시된 일을 가진 루프, 아무것도 기다리지 않는 HTTP 서버, 나중에 답하기, backpressure, 연결마다 스레드를 두지 않는 WebSocket, 여러 요청을 동시에 진행하는 클라이언트, 여러 루프, 한가한 연결이 붙드는 것과 측정한 것](manual-15-event-loop-ko.md) — *V부; 9장과 11장 다음; 호스티드 전용*
 16. [**압축**: DEFLATE, zlib, gzip 양방향, Zstandard 양방향(레벨 열아홉, 사전), Brotli 풀기. HTTP 드라이버의 콘텐츠 코딩](manual-16-compression-ko.md) — *III부; 2장과 4장 다음; 코덱은 프리스탠딩에서 사용 가능*
 17. [**HTTP/2와 HTTP/3**: HPACK, 프레임, 연결 엔진, 이벤트 구동 서버와 클라이언트의 HTTP/2와 HTTP/3, 시험한 것](manual-17-http2-ko.md) — *V부; 10장과 15장 다음*
+18. [**달력**: 하루와, 열여섯 달력에서 그 하루가 갖는 날짜](manual-18-calendars-ko.md) — *V부; 5장 다음*
 
 **3장과 8장은 둘 다 포매터와 스캐너를 다루며, 이 분담은 의도적입니다.** 3장은 문자열과 나란히 이들을
 소개하며, 일상적인 경우와 생산성을 내기에 충분한 만큼을 담습니다. 8장은 완전한 레퍼런스입니다. 전체
@@ -982,6 +983,7 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | `float_ops.h` | 모든 타깃에서 같은 비트를 내는 binary64·binary32 연산: `add`/`sub`/`mul`/`div`/`fma`, 비교, `sqrt`, `floor`/`ceil`/`trunc`/`round`/`rint`, `fmod`, `frexp`/`ldexp`, 정수·binary32 변환, 분류; 명령 또는 정수 구현, FPU 없이도 | 챕터 8 |
 | `float_math.h` | binary64·binary32 `exp`, `exp2`, `exp10`, `expm1`, `log`, `log2`, `log10`, `log1p`, `pow`, `cbrt`, `hypot`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `tgamma`, `lgamma`, `sinpi`, `cospi`, `tanpi`, `rsqrt`, `pown`, `rootn`, `compoundn`, 올바른 반올림: 모든 타깃에서 같은 비트 | 챕터 8 |
 | `complex.h` | 두 값의 쌍인 복소수, binary64·binary32: 사칙연산, `abs`, `arg`, `exp`, `log`, `pow`, `sqrt`, 삼각함수와 쌍곡선함수, 그 역함수, Annex G의 분지 절단과 특수값; 모든 타깃에서 같은 비트 | 챕터 8 |
+| `calendar.h` | 달력: 하루가 열여섯 달력에서 갖는 날짜와 그 반대 | 챕터 18 |
 | `float_config.h` | Float 엔진 튜닝 (`PROVEN_FLOAT_BIGINT_LIMBS`, 정밀도 상한) | 챕터 6, 8 |
 | `array.h` | 제네릭 growable 벡터 | 챕터 4 |
 | `list.h` | 침입형(intrusive) 이중 연결 리스트 | 챕터 4 |
@@ -1063,10 +1065,10 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | `qsort` | `proven_array_sort` | introsort입니다: 퀵소트의 최악 경우가 아니라 *O(n log n)* 보장. [챕터 4](manual-04-containers-algorithms-ko.md) |
 | `bsearch` | `proven_array_binary_search` | 같은 모양, 같은 비교자 계약. [챕터 4](manual-04-containers-algorithms-ko.md) |
 | `rand` | `proven_xoshiro256ss_*` 또는 `proven_random_bytes` | 재현 가능하고 빠르거나, 예측 불가능하고 안전하거나 — 여러분이 의도적으로 고릅니다. [챕터 5](manual-05-hosted-services-ko.md) |
-| `tmpfile`, `tmpnam` | `proven_fs_temp_create`, `proven_fs_temp_dir` | 이름과 파일을 한 번에 만들고, 남길 수도 있다. [5장](manual-05-hosted-services-ko.md) |
+| `tmpfile`, `tmpnam` | `proven_fs_temp_unnamed`, `proven_fs_temp_create`, `proven_fs_temp_dir` | 이름과 파일을 한 번에 만들고, 남길 수도 있다. [5장](manual-05-hosted-services-ko.md) |
 | `signal` (SIGINT, SIGTERM) | `proven_stop_watch_create` (`stop.h`) | 처리기가 아니라 루프의 스레드에서 부르는 함수이며, 없애면 되돌려진다. [15장](manual-15-event-loop-ko.md) |
 | `<threads.h>`: `thrd_create`, `mtx_lock`, `cnd_wait`, `call_once` | `proven_thread_create`, `proven_mutex_lock`, `proven_cond_wait`, `proven_once` (`thread.h`) | 모든 hosted 타깃에서 같고, 할당이 없고, detach가 없다. 원자 연산과 `thread_local`은 C의 것을 쓴다. [6장](manual-06-execution-and-platform-ko.md) |
-| `time` / `clock` | `proven_time_now`, `proven_time_monotonic_now`, `proven_time_breakdown` | 나노초 단위이고, 벽시계와 단조 시계가 서로 다른 두 호출입니다. [챕터 5](manual-05-hosted-services-ko.md) |
+| `time` / `clock` | `proven_time_now`, `proven_time_monotonic_now`, `proven_time_process_cpu`, `proven_time_breakdown` | 나노초 단위이고, 벽시계와 단조 시계가 서로 다른 두 호출입니다. [챕터 5](manual-05-hosted-services-ko.md) |
 | `mktime` / `timegm` / `strptime` | `proven_time_from_datetime`, `proven_time_rfc3339_parse` | 범위를 벗어난 필드는 넘기지 않고 거부한다. UTC나 적힌 오프셋을 쓰며 프로세스의 시간대를 쓰지 않는다. |
 | `socket` / `connect` / `send` / `recv` / `poll` | `proven_net_connect`, `_read`, `_write_all`, `proven_net_poll` | 기다리는 모든 호출이 기한을 받고, 거절·리셋·입력의 끝이 서로 다른 답입니다. [챕터 9](manual-09-networking-ko.md) |
 | `assert` | `proven_panic` + panic 훅 | freestanding 빌드에서도 동작하고, 교체할 수 있습니다. [챕터 1](manual-01-foundation-ko.md) |
@@ -1083,7 +1085,7 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | **II** | [1](manual-01-foundation-ko.md) → [2](manual-02-allocation-ko.md) → [3](manual-03-strings-text-ko.md) | 에러, 메모리, 텍스트: 모든 프로그램이 쓰는 것 |
 | **III** | [4](manual-04-containers-algorithms-ko.md) → [16](manual-16-compression-ko.md) | 배열, 맵, 리스트, 링, 정렬, 해싱, 인코딩. 그다음 압축 |
 | **IV** | [8](manual-08-fmt-scan-ko.md) | 챕터 3이 소개한 뒤의, 형식화와 파싱 전체 |
-| **V** | [5](manual-05-hosted-services-ko.md) → [9](manual-09-networking-ko.md) → [10](manual-10-http-ko.md) → [11](manual-11-http-client-server-ko.md) → [12](manual-12-websocket-ko.md) → [13](manual-13-certificates-ko.md) → [14](manual-14-tls-ko.md) → [15](manual-15-event-loop-ko.md) → [17](manual-17-http2-ko.md) | 파일, 스트림, 표준 I/O, 시간, 난수, 매핑. 그다음 소켓. 그다음 URL과 HTTP. 그다음 클라이언트와 서버. 그다음 WebSocket. 그다음 인증서. 그다음 TLS. 그다음 이벤트 루프. 그다음 HTTP/2와 HTTP/3 |
+| **V** | [5](manual-05-hosted-services-ko.md) → [9](manual-09-networking-ko.md) → [10](manual-10-http-ko.md) → [11](manual-11-http-client-server-ko.md) → [12](manual-12-websocket-ko.md) → [13](manual-13-certificates-ko.md) → [14](manual-14-tls-ko.md) → [15](manual-15-event-loop-ko.md) → [17](manual-17-http2-ko.md) → [18](manual-18-calendars-ko.md) | 파일, 스트림, 표준 I/O, 시간, 난수, 매핑. 그다음 소켓. 그다음 URL과 HTTP. 그다음 클라이언트와 서버. 그다음 WebSocket. 그다음 인증서. 그다음 TLS. 그다음 이벤트 루프. 그다음 HTTP/2와 HTTP/3 |
 | **VI** | [6](manual-06-execution-and-platform-ko.md) → [freestanding](manual-freestanding-ko.md) | 코루틴, job, 스레드 안전성, 베어메탈, 크로스 빌드 |
 | **부록** | [A: alias 인덱스](manual-07-alias-xcv-index-ko.md), 위의 B와 D | 찾아보기 |
 

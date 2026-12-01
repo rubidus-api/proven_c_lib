@@ -30,8 +30,12 @@ int main(void) {
     /* --- as a duration ------------------------------------------------- */
     proven_time_t start = proven_time_now();            /* the wall clock, for the date below */
     proven_time_t t0 = proven_time_monotonic_now();     /* the monotonic clock, for the duration */
+    proven_time_t cpu0 = proven_time_process_cpu();
     proven_time_sleep(15);                 /* milliseconds */
     proven_i64 elapsed_ns = proven_time_monotonic_now() - t0;
+    /* What the program itself used of the processor: the sleep is not in it. */
+    proven_time_t cpu_ns = proven_time_process_cpu() - cpu0;
+    EXAMPLE_REQUIRE(cpu0 >= 0 && cpu_ns >= 0, "processor time is known and does not go back");
 
     EXAMPLE_REQUIRE(elapsed_ns > 0, "the monotonic clock moves forward across a sleep");
     /* Sleep guarantees AT LEAST the requested time, never at most: the scheduler

@@ -122,6 +122,7 @@ typedef struct {
     unsigned long long ino;      /* inode number (POSIX st_ino; 0 where unavailable) */
     unsigned long long uid;      /* owner id  (POSIX st_uid; 0 on Windows - no uid/gid) */
     unsigned long long gid;      /* group id  (POSIX st_gid; 0 on Windows) */
+    proven_u32 modified_ns;      /* nanoseconds past `modified_at`: 0 to 999,999,999 */
 } proven_fs_stat_t;
 ```
 
@@ -406,6 +407,11 @@ To be renamed over another file it must be on the same file system: make it in t
 what will be thrown away. On Windows there are no owner-only modes here; a file takes its directory's
 access, and the user's temporary directory is the user's.
 
+A file for this program alone, to spill into and forget, needs no name: `proven_fs_temp_unnamed` makes
+one that nobody else can open and that is gone when it is closed, or when the program ends, killed or
+not (C's `tmpfile`, with the directory said). On Linux it never has a name, where the file system can
+do that; on other POSIX systems it has one for the moment between making and removing it.
+
 <!-- example: manual/examples/en/ex_05_temp.c -->
 ```c
 #include <string.h>
@@ -443,6 +449,16 @@ int main(void) {
     EXAMPLE_REQUIRE(t.err == PROVEN_OK, "a file");
     EXAMPLE_REQUIRE(proven_fs_temp_discard(heap, &t.value) == PROVEN_OK, "and gone");
 
+    /* a file nobody will look for: no name, gone with the close */
+    proven_result_file_t spill = proven_fs_temp_unnamed(heap, d);
+    EXAMPLE_REQUIRE(spill.err == PROVEN_OK, "a file without a name");
+    EXAMPLE_REQUIRE(proven_fs_write(spill.value, proven_mem_view_from_u8(PROVEN_LIT("later"))).value == 5, "written");
+    EXAMPLE_REQUIRE(proven_fs_close(spill.value) == PROVEN_OK, "and gone");
+
+    /* modified_at is whole seconds, modified_ns the rest */
+    proven_fs_stat_t st;
+    EXAMPLE_REQUIRE(proven_fs_stat(heap, proven_u8str_as_view(&target.value), &st) == PROVEN_OK && st.modified_ns < 1000000000u, "its time");
+
     EXAMPLE_REQUIRE(proven_fs_remove(heap, proven_u8str_as_view(&target.value)) == PROVEN_OK && proven_fs_rmdir(heap, d) == PROVEN_OK, "nothing else was left");
     proven_u8str_destroy(heap, &target.value);
     proven_u8str_destroy(heap, &dir.value);
@@ -457,6 +473,7 @@ int main(void) {
 | `proven_fs_temp_discard(alloc, &temp)` | Close, remove, free the path: all of it, whatever fails. Nothing to do for a zeroed one. | The first failure. |
 | `proven_fs_temp_keep(&temp)` | Close it and leave it; the path is still yours. | As `proven_fs_close`; `INVALID_STATE` when it is not open. |
 | `proven_fs_temp_forget(alloc, &temp)` | Free the path, touching no file: after a rename. | void. |
+| `proven_fs_temp_unnamed(scratch, dir)` | A file without a name: `proven_fs_close` is the end of it, and so is the end of the program. | `proven_result_file_t`; errors as `proven_fs_temp_create`. |
 | `proven_fs_temp_dir_create(alloc, dir, prefix)` | A directory the same way. Yours to remove. | `proven_result_u8str_t`, the path. |
 | `proven_fs_temp_dir(alloc)` | TMPDIR if absolute, else `/tmp`; on Windows `GetTempPath2`. | `proven_result_u8str_t`. |
 
@@ -772,8 +789,12 @@ int main(void) {
     /* --- as a duration ------------------------------------------------- */
     proven_time_t start = proven_time_now();            /* the wall clock, for the date below */
     proven_time_t t0 = proven_time_monotonic_now();     /* the monotonic clock, for the duration */
+    proven_time_t cpu0 = proven_time_process_cpu();
     proven_time_sleep(15);                 /* milliseconds */
     proven_i64 elapsed_ns = proven_time_monotonic_now() - t0;
+    /* What the program itself used of the processor: the sleep is not in it. */
+    proven_time_t cpu_ns = proven_time_process_cpu() - cpu0;
+    EXAMPLE_REQUIRE(cpu0 >= 0 && cpu_ns >= 0, "processor time is known and does not go back");
 
     EXAMPLE_REQUIRE(elapsed_ns > 0, "the monotonic clock moves forward across a sleep");
     /* Sleep guarantees AT LEAST the requested time, never at most: the scheduler
@@ -872,6 +893,7 @@ typedef struct {
 | `proven_time_rfc3339_format(t, offset_min, digits, out, cap, &len)` | `2026-11-30T09:15:00.250Z` and a NUL; `PROVEN_TIME_RFC3339_SIZE` is always enough. The fraction is cut. | `OUT_OF_BOUNDS` when `cap` is too small, nothing written. |
 | `proven_time_rfc3339_parse(text, &t, &offset_min)` | The whole view. A space for `T` or a missing offset is refused. | `INVALID_FORMAT`; `OVERFLOW` for a well-formed time out of range. |
 | `proven_time_monotonic_now()` | The monotonic clock: nanoseconds from a per-process origin. Subtract two readings for a duration; never a date. | `proven_time_t`. |
+| `proven_time_process_cpu()` | Processor time the process has used (all threads, and the system for it), in nanoseconds; it stands still while the process waits. Windows counts in ticks of about 15 ms. | `proven_time_t`; -1 when unknown. |
 | `proven_time_now_datetime()` | Current local broken-down time. | `proven_datetime_t`. |
 | `proven_time_sleep(ms)` | Sleep for milliseconds. | void. |
 

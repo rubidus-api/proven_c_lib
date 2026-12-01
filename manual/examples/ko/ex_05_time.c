@@ -26,8 +26,12 @@ int main(void) {
     /* --- 기간으로 쓰기 -------------------------------------------------- */
     proven_time_t start = proven_time_now();            /* 벽시계: 아래의 날짜에 쓴다 */
     proven_time_t t0 = proven_time_monotonic_now();     /* 단조 시계: 기간에 쓴다 */
+    proven_time_t cpu0 = proven_time_process_cpu();
     proven_time_sleep(15);                 /* 밀리초 */
     proven_i64 elapsed_ns = proven_time_monotonic_now() - t0;
+    /* 프로그램이 실제로 쓴 CPU 시간: 잠든 시간은 들어가지 않는다. */
+    proven_time_t cpu_ns = proven_time_process_cpu() - cpu0;
+    EXAMPLE_REQUIRE(cpu0 >= 0 && cpu_ns >= 0, "processor time is known and does not go back");
 
     EXAMPLE_REQUIRE(elapsed_ns > 0, "the monotonic clock moves forward across a sleep");
     /* sleep 은 청한 시간 *이상*을 보장하지, 이하를 보장하지 않는다. 언제 다시 돌지는

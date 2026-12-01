@@ -187,6 +187,7 @@ static void collect_headers(void) {
     collect_headers_from("codec/include/proven");
     collect_headers_from("net/include/proven");
     collect_headers_from("math/include/proven");
+    collect_headers_from("locale/include/proven");
 }
 
 /* Everything the examples use. */
