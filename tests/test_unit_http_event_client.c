@@ -30,7 +30,8 @@ static bool spin_until(const bool *flag, proven_u32 ms) {
     }
     return *flag;
 }
-static void spin(proven_u32 ms) { bool never = false; (void)spin_until(&never, ms); }
+/* Some rounds, however little of the time the machine gave this process. */
+static void spin(proven_u32 ms) { bool never = false; (void)spin_until(&never, ms); for (int i = 0; i < 3; ++i) PROVEN_TEST_ASSERT(proven_loop_poll(g_loop, PROVEN_NET_DONT_WAIT) == PROVEN_OK, "a round", ""); }
 
 // ---------------------------------------------------------------------------------------
 // The server side: an event-driven server on the same loop

@@ -66,7 +66,8 @@ static bool net_may_include(const char *name, size_t len, const char *file) {
     (void)file;
     if (len > 7 && memcmp(name, "proven/", 7) == 0) return true;                  /* public: base or net */
     if (listed(name, len, g_net_own, g_net_own_n)) return true;                   /* net/src's own */
-    static const char *const pal[] = { "../platform/proven_sys_net.h", "../platform/proven_sys_net_mem.h", "proven_sys_net.h" };
+    static const char *const pal[] = { "../platform/proven_sys_net.h", "../platform/proven_sys_net_mem.h", "proven_sys_net.h",
+                                       "../platform/proven_sys_stop.h", "proven_sys_stop.h" };
     for (size_t i = 0; i < sizeof pal / sizeof pal[0]; ++i) if (strlen(pal[i]) == len && memcmp(pal[i], name, len) == 0) return true;
     return (len == 8 && memcmp(name, "proven.h", 8) == 0) || (len == 12 && memcmp(name, "proven_net.h", 12) == 0);   /* the umbrellas */
 }
@@ -75,6 +76,7 @@ static bool base_may_include(const char *name, size_t len, const char *file) {
     if (listed(name, len, g_net_public, g_net_public_n)) return false;
     if (listed(name, len, g_net_own, g_net_own_n)) return false;
     if (strstr(name, "proven_sys_net") != NULL && (size_t)(strstr(name, "proven_sys_net") - name) < len) return false;
+    if (strstr(name, "proven_sys_stop") != NULL && (size_t)(strstr(name, "proven_sys_stop") - name) < len) return false;
     if (len == 12 && memcmp(name, "proven_net.h", 12) == 0) return strcmp(file, "include/proven.h") == 0;
     return true;
 }

@@ -4,7 +4,7 @@
 **이 장을 마치면** 메모리 모델에 놀라는 일 없이 둘 이상의 스레드에서 작업을 실행할 수 있고,
 루프처럼 읽히는 상태 기계를 작성할 수 있으며, 운영체제가 없는 대상용으로 빌드할 수 있다.
 
-이 장은 `coro.h`, `job.h`, `alias_xcv.h`, 스레드 안전성과 포인터 프로버넌스, PAL
+이 장은 `coro.h`, `job.h`, `thread.h`, `alias_xcv.h`, 스레드 안전성과 포인터 프로버넌스, PAL
 계약, 프리스탠딩(freestanding) 모드, 플랫폼 빌드 관련 사항을 다룬다. 이것은 이 매뉴얼에서 가장 어려운
 내용이며, 의도적으로 맨 마지막에 놓았다 — 1–5부의 어떤 것도 여기에 의존하지 않는다.
 
@@ -305,6 +305,117 @@ if (proven_is_ok(e)) {
     /* ... submit work here, from this thread or from producers you own ... */
     proven_job_system_close(sys);     /* every later submit now returns false */
     proven_job_system_destroy(sys);   /* drains the queue, joins the workers */
+}
+```
+
+### 직접 만드는 스레드 (`thread.h`)
+
+작업 시스템은 차례를 기다릴 수 있는 일을 위한 것이다. 스레드여야 하는 것도 있다. 자기 호출 안에서
+기다리는 것, 프로그램만큼 오래 사는 것이 그렇다. C11에는 `<threads.h>`가 있지만 MinGW-w64와 macOS에는
+없다. 그래서 프로그램들은 `<pthread.h>`를, 그리고 다시 `<windows.h>`를 포함한다. `thread.h`는 둘 위에
+놓인 한 벌의 호출이다.
+
+| | |
+|---|---|
+| `proven_thread_create(&t, options, fn, ctx)`, `proven_thread_join(&t)` | 모든 스레드를 한 번 join한다. 이미 돌고 있거나, join했거나, 부르는 자신이면 `INVALID_STATE`. 시스템이 주지 않는 스택이면 `OUT_OF_BOUNDS`. `NOMEM`. |
+| `proven_thread_yield()`, `proven_thread_hardware_count()` | 다른 스레드에게 차례를 넘긴다. 동시에 몇 개가 도는가. |
+| `proven_mutex_init`, `_lock`, `_try_lock`, `_unlock`, `_destroy` | 재귀적이지 않다. |
+| `proven_cond_init`, `_wait`, `_wait_until`, `_signal`, `_broadcast`, `_destroy` | `_wait_until`은 `proven_time_monotonic_now`의 시각을 받으며, 그 시각이 되면 거짓이다. |
+| `proven_once(&o, fn, ctx)` | 부른 이 가운데 하나가 실행하고, 끝나기 전에는 아무도 돌아오지 않는다. |
+
+- **아무것도 할당하지 않고** 모든 것을 제자리에 담는다. 쓰는 동안 복사하거나 옮기지 않는다. 스레드의
+  객체는 create부터 join까지 그 자리에 있어야 한다.
+- **잘못 쓰면 오류가 아니라 panic이다.** 다른 스레드가 쥔 것을 풀기, 두 번 잠그기, 뮤텍스 없이
+  기다리기. 오류 값을 받아도 할 수 있는 일이 없고, 무시하면 경쟁 상태가 된다. `NDEBUG`가 없는 빌드와
+  hardened 빌드에서 찾아낸다.
+- **detach는 없다.** 아무도 기다리지 않는 스레드는 자기가 쓰는 것들보다 오래 산다. 일을 작업 시스템에
+  주거나, 객체를 간직했다가 join한다.
+- **감싸지 않은 것:** 원자 연산은 C의 `<stdatomic.h>`, 스레드마다의 변수는 C의 `thread_local`이다.
+
+틀림 - 한 번만 확인한다:
+
+```text
+proven_mutex_lock(&m);
+if (!ready) proven_cond_wait(&c, &m);      /* 틀림: 바뀐 것 없이, 또는 남이 가져간 뒤에 깨어난다 */
+use();
+```
+
+옳음 - `while (!ready) proven_cond_wait(&c, &m);`.
+
+<!-- example: manual/examples/ko/ex_06_thread.c -->
+```c
+/*
+ * 두 스레드 사이의 크기가 정해진 큐: 뮤텍스, 조건 둘, join, once, 마감 시각.
+ */
+
+enum { ROOM = 4, ITEMS = 100 };
+
+typedef struct {
+    proven_mutex_t lock;              /* 아래의 모든 것을 지킨다 */
+    proven_cond_t not_full, not_empty;
+    int items[ROOM], head, count;
+    bool closed;
+} ex_queue_t;
+
+static void produce(void *ctx) {
+    ex_queue_t *q = ctx;
+    for (int i = 1; i <= ITEMS; i++) {
+        proven_mutex_lock(&q->lock);
+        while (q->count == ROOM) proven_cond_wait(&q->not_full, &q->lock);      /* 반복문이다: 바뀐 것 없이 깨어날 수 있다 */
+        q->items[(q->head + q->count++) % ROOM] = i;
+        proven_cond_signal(&q->not_empty);
+        proven_mutex_unlock(&q->lock);
+    }
+    proven_mutex_lock(&q->lock);
+    q->closed = true;
+    proven_cond_broadcast(&q->not_empty);
+    proven_mutex_unlock(&q->lock);
+}
+
+static proven_once_t g_once;
+static int g_limit;
+static void read_limit(void *ctx) { *(int *)ctx = 5050; }       /* 모든 스레드에 필요한 설정 */
+
+int main(void) {
+    static ex_queue_t q;
+    EXAMPLE_REQUIRE(proven_mutex_init(&q.lock) == PROVEN_OK && proven_cond_init(&q.not_full) == PROVEN_OK && proven_cond_init(&q.not_empty) == PROVEN_OK, "a lock and two conditions");
+    proven_thread_t producer = { 0 };
+    const proven_thread_options_t options = { .name = "producer" };
+    EXAMPLE_REQUIRE(proven_thread_create(&producer, &options, produce, &q) == PROVEN_OK, "a thread");
+
+    int sum = 0;
+    for (;;) {
+        proven_mutex_lock(&q.lock);
+        while (q.count == 0 && !q.closed) proven_cond_wait(&q.not_empty, &q.lock);
+        if (q.count == 0) { proven_mutex_unlock(&q.lock); break; }
+        sum += q.items[q.head];
+        q.head = (q.head + 1) % ROOM;
+        q.count--;
+        proven_cond_signal(&q.not_full);
+        proven_mutex_unlock(&q.lock);
+    }
+    EXAMPLE_REQUIRE(proven_thread_join(&producer) == PROVEN_OK, "every thread is joined");
+
+    /* 누가 먼저 오든 한 번. */
+    proven_once(&g_once, read_limit, &g_limit);
+    proven_once(&g_once, read_limit, &g_limit);
+    EXAMPLE_REQUIRE(sum == g_limit, "each item was taken once");
+
+    /* 마감 시각: 기다리는 것이 끝내 오지 않는다. */
+    proven_mutex_lock(&q.lock);
+    const proven_time_t due = proven_time_monotonic_now() + 5 * (proven_time_t)1000000;
+    while (proven_cond_wait_until(&q.not_empty, &q.lock, due)) { }
+    EXAMPLE_REQUIRE(proven_time_monotonic_now() >= due, "not before its time");
+    proven_mutex_unlock(&q.lock);
+    EXAMPLE_REQUIRE(proven_mutex_try_lock(&q.lock), "nobody has it");
+    proven_mutex_unlock(&q.lock);
+    proven_thread_yield();
+    EXAMPLE_REQUIRE(proven_thread_hardware_count() >= 1, "at least one processor");
+
+    proven_cond_destroy(&q.not_empty);
+    proven_cond_destroy(&q.not_full);
+    proven_mutex_destroy(&q.lock);
+    return EXAMPLE_OK();
 }
 ```
 

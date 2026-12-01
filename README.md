@@ -1,4 +1,4 @@
-[한국어](README-ko.md) | **English** - **Proven C library v0.125.0** - [Pages](https://rubidus-api.github.io/proven_c_lib/) - [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.125.0/proven_c_lib-v0.125.0.zip) | [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.125.0/proven_c_lib-v0.125.0-en-manual.pdf) | [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.125.0/proven_c_lib-v0.125.0-ko-manual.pdf)
+[한국어](README-ko.md) | **English** - **Proven C library v0.126.0** - [Pages](https://rubidus-api.github.io/proven_c_lib/) - [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.126.0/proven_c_lib-v0.126.0.zip) | [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.126.0/proven_c_lib-v0.126.0-en-manual.pdf) | [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.126.0/proven_c_lib-v0.126.0-ko-manual.pdf)
 
 # Proven C library
 
@@ -39,7 +39,7 @@ than looked up.
 programs, each adding one idea: printing, text with a length, errors as values, allocators, arenas,
 a container and a file. Chapter 0 is the place to go after it.
 
-- Version: proven_c_lib-v0.125.0 | Standard: C23 | License: MIT
+- Version: proven_c_lib-v0.126.0 | Standard: C23 | License: MIT
 - Versions are semantic, `MAJOR.MINOR.PATCH`, from v0.0.1 (2026-09-04); the releases before it carry
   date-based numbers (`v26.MM.DDx`) and stay as they were published.
 - Seven functions named `*_internal` or `*_impl` sit in public headers because macros call them;
@@ -406,7 +406,9 @@ Earlier versions described `proven` as "not a libc replacement", and for a libra
 that was true. The aim is wider now, but two things have not changed. It still mixes with the C
 library: it does not want your `main`, has no global state, starts no threads, registers no
 `atexit` handler, and allocates nothing you did not hand it an allocator for, so one module or
-all of them can sit beside whatever else you already link. And it still stands on the C library
+all of them can sit beside whatever else you already link. (One thing changes the process, and
+only when you ask it to: a stop watch, `stop.h`, takes Ctrl-C and SIGTERM until it is destroyed and puts
+back what was there.) And it still stands on the C library
 in places, mainly these: the default allocator is `malloc`, `calloc`, `realloc` and `free`
 (`aligned_alloc` or `posix_memalign` for wider alignment); `memcpy`, `memmove`, `memset`,
 `memcmp`, `memchr` and `strlen` are called (the first four by the compiler, too, in freestanding

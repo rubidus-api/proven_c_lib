@@ -1,0 +1,42 @@
+#include "example.h"
+#include <string.h>
+
+/*
+ * 임시 파일: 다른 파일이 되는 것과 버려지는 것.
+ */
+
+static proven_err_t write_settings(proven_allocator_t heap, proven_u8str_view_t dir, proven_u8str_view_t target, proven_u8str_view_t text) {
+    proven_result_fs_temp_t t = proven_fs_temp_create(heap, dir, PROVEN_LIT("settings-"));
+    if (t.err != PROVEN_OK) return t.err;
+    proven_result_size_t w = proven_fs_write(t.value.file, proven_mem_view_from_u8(text));
+    proven_err_t e = w.err == PROVEN_OK && w.value != text.size ? PROVEN_ERR_IO : w.err;
+    if (e == PROVEN_OK) e = proven_fs_temp_keep(&t.value);              /* 닫고, 닫기가 한 말을 듣는다 */
+    if (e == PROVEN_OK) e = proven_fs_rename(heap, proven_u8str_as_view(&t.value.path), target);
+    if (e == PROVEN_OK) proven_fs_temp_forget(heap, &t.value);          /* 이제 다른 이름이다 */
+    else (void)proven_fs_temp_discard(heap, &t.value);                  /* 하나를 뺀 모든 출구 */
+    return e;
+}
+
+int main(void) {
+    proven_allocator_t heap = proven_heap_allocator();
+    proven_result_u8str_t usual = proven_fs_temp_dir(heap);
+    EXAMPLE_REQUIRE(usual.err == PROVEN_OK, "the usual place");
+    proven_result_u8str_t dir = proven_fs_temp_dir_create(heap, proven_u8str_as_view(&usual.value), PROVEN_LIT("ex-"));
+    EXAMPLE_REQUIRE(dir.err == PROVEN_OK, "a directory of our own in it");
+    const proven_u8str_view_t d = proven_u8str_as_view(&dir.value);
+
+    proven_result_u8str_t target = proven_u8str_create_from_view(heap, d);
+    EXAMPLE_REQUIRE(target.err == PROVEN_OK && proven_u8str_append_grow(heap, &target.value, PROVEN_LIT("/settings")) == PROVEN_OK, "a name");
+    EXAMPLE_REQUIRE(write_settings(heap, d, proven_u8str_as_view(&target.value), PROVEN_LIT("volume=3\n")) == PROVEN_OK, "written beside it and renamed");
+
+    /* 버린다 */
+    proven_result_fs_temp_t t = proven_fs_temp_create(heap, d, PROVEN_LIT(""));
+    EXAMPLE_REQUIRE(t.err == PROVEN_OK, "a file");
+    EXAMPLE_REQUIRE(proven_fs_temp_discard(heap, &t.value) == PROVEN_OK, "and gone");
+
+    EXAMPLE_REQUIRE(proven_fs_remove(heap, proven_u8str_as_view(&target.value)) == PROVEN_OK && proven_fs_rmdir(heap, d) == PROVEN_OK, "nothing else was left");
+    proven_u8str_destroy(heap, &target.value);
+    proven_u8str_destroy(heap, &dir.value);
+    proven_u8str_destroy(heap, &usual.value);
+    return EXAMPLE_OK();
+}

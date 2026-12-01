@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.125.0)
+# proven Test Matrix (v0.126.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,9 +18,9 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 151 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 154 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
-| `regression` | Does a defect that actually shipped stay fixed? | 28 |
+| `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
 | `portability` | Does it compile, link, and keep its platform branches intact where we cannot run it? | 17 |
 | `stress` | Does it survive concurrency, under a sanitizer, long enough for a race to be likely? | 1 |
@@ -345,12 +345,12 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
-Last run, 2026-11-30, Windows 11 test VM (v0.125.0): x86-64 422 PASS, 0 FAIL, 10 SKIP; i686 422 PASS, 0 FAIL, 10 SKIP. The ten skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
+Last run, 2026-12-01, Windows 11 test VM (v0.126.0): x86-64 432 PASS, 0 FAIL, 11 SKIP; i686 432 PASS, 0 FAIL, 11 SKIP. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
 ## Test catalog
 
 
-The hosted full run builds and executes 222 registered tests plus the 210 runnable manual examples - 432 executables in all. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 235 test files: the 222 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 227 registered tests plus the 216 runnable manual examples - 443 executables in all. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 240 test files: the 227 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -1162,6 +1162,19 @@ Sub-checks:
 - An RSA key signing on several threads: twenty-four in-memory handshakes against one server configuration with a 2048-bit RSA key, from four threads at once, all complete and are verified by their clients - the key's blinding pair is shared and replaced by every signature; and a page is fetched over HTTPS from a server with that key.
 
 Failure tip: inspect `net/src/tls_transport.c` and the `tls` branches of `net/src/http_server.c`. This test uses the wall clock (its certificates, issued at start by `tests/test_unit_tls_pki.h`, are valid 2026 to 2036) and the operating system's random source. Not covered: client certificates through the HTTP server, and resumption through the transport wrapper (both are engine paths `test_unit_tls` covers).
+
+### `tests/test_unit_stop_watch` - a stop request
+
+RFC-0062's `stop.h`, on the loop's default backend and on the selector.
+
+Sub-checks:
+
+- Told: each kind from this thread and another, on the loop's thread and not where it was asked; a second watch is BUSY; a thousand at once; a request that waits when the watch is destroyed is not the next one's.
+- Destroyed inside `fn` with more waiting: told once. Arguments.
+- Put back (POSIX): the default, the program's handler, an ignored signal (which stays ignored), what the program put there since; a kind not asked for is not touched.
+- A child of `fork` does not reach this loop (POSIX); a `read` the signal came into goes on.
+
+Failure tip: inspect `net/src/stop.c` and `net/platform/proven_sys_stop.c`.
 
 ### `tests/test_unit_loop` - the event loop
 
@@ -2022,6 +2035,19 @@ Sub-checks:
 
 Failure tip: inspect `proven_sys_time_monotonic_ns` in `platform/proven_sys_time.c`. A decrease means a settable clock is being read; a wrong magnitude means the unit, or the Windows frequency scaling, is wrong.
 
+### `tests/test_unit_thread` - threads
+
+RFC-0063's `thread.h`. Run under TSan too (gcc and clang); the wrong-use checks are left out there, as TSan reports them itself.
+
+Sub-checks:
+
+- Threads: 500 one after another, 64 at once, a stack and a name, a stack the system will not give, running and joined twice refused, a thread that joins itself.
+- Mutex: eight threads adding one at a time, try_lock held and free, unlocking what is not held or another's and locking twice a panic, and the mutex usable after.
+- Condition: 100,000 items through a queue of eight by two putting and two taking, a broadcast to four, a signal without the mutex, deadlines in the past, in 50 ms (not less) and at the end of the type, waiting without the mutex a panic.
+- Once: sixteen threads, one run, finished before any returns, another once inside; what it wrote seen without the lock.
+
+Failure tip: inspect `src/proven/thread.c` and `platform/proven_sys_lock.c`.
+
 ### `tests/test_unit_time_calendar` - calendar time
 
 RFC-0059's part of `time.h`.
@@ -2764,6 +2790,28 @@ Failure tip: inspect public invariant guards in array/map mutation entry points 
 
 One test per defect that actually shipped. Each is named for what broke, not for a version or a number, and each was verified to FAIL against the pre-fix source. A regression test that passes before the fix is not a regression test.
 
+### `tests/test_regression_net_connect_pending` - a connect under way
+
+Over loopback. Windows takes two seconds to refuse a port nobody listens on, and the test is about that time; elsewhere it is refused at once.
+
+Sub-checks:
+
+- A refused connect: not finished while it is under way, and a selector is told of its end, whether finish was asked early or not.
+- A connect that is made: connected by asking alone, carries a byte, and finish says so again; the blocking call, refused and made.
+
+Failure tip: inspect `proven_sys_net_connect_result` and `proven_sys_net_evt_arm` in `net/platform/proven_sys_net.c`.
+
+### `tests/test_regression_http3_port` - port 0 for TCP and UDP
+
+Linux, with HTTP/3 (elsewhere it passes at once): the test supplies `bind`, which hands out numbers in order and denies UDP 200 of those it gives TCP, as Windows does.
+
+Sub-checks:
+
+- A server and a port for several loops find a number free for both, with UDP's own numbers beginning outside TCP's denied run and in it.
+- A named port is not changed; without HTTP/3 the first number is taken.
+
+Failure tip: inspect `ev_port_try` and its two callers in `net/src/http_event.c`.
+
 ### `tests/test_regression_rng_unseeded` - an unseeded or failed generator is inert
 
 Intent: verify a ChaCha generator that was never usable never hands back bytes that *look* usable. Three defects, found by the standing audit, all with that shape.
@@ -2878,6 +2926,18 @@ Intent: verify sorting over-aligned elements passes only correctly-aligned point
 Note: the check lives in the comparator, so it fails in **every** build mode, not only under UBSan. A contract only one build enforces is a contract that breaks in release.
 
 Failure tip: inspect `insertion_sort` in `src/proven/algorithm.c`.
+
+### `tests/test_unit_fs_temp` - temporary files
+
+RFC-0062's part of `fs.h`.
+
+Sub-checks:
+
+- A directory in the usual place, and a file in it: the name, owner-only modes (POSIX), written and read; discarded, kept, kept and discarded, renamed and forgotten, removed by somebody else.
+- Two thousand names: no two alike.
+- Refusals: prefixes with a separator, a NUL, a staging name's end or too long, and on Windows what is no name there; a directory that is not there; each allocation failing in turn; nothing made and no memory kept.
+
+Failure tip: inspect the last section of `src/proven/fs.c`.
 
 ### `tests/test_unit_fs_walk` - the recursive walk
 

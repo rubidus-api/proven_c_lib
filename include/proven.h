@@ -49,6 +49,9 @@
 #endif
 #include "proven/sysio.h"
 #include "proven/job.h"
+#ifndef PROVEN_FREESTANDING
+#include "proven/thread.h"
+#endif
 #include "proven/scan.h"
 #include "proven/coro.h"
 

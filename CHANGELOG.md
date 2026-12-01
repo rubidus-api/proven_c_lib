@@ -18,6 +18,30 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.126.0] - 2026-12-01
+
+### Added
+
+- Temporary files in `fs.h`: `proven_fs_temp_create` (named and made at once, exclusively, owner-only on
+  POSIX), `proven_fs_temp_discard`, `_keep`, `_forget`, `proven_fs_temp_dir_create`, `proven_fs_temp_dir`.
+- `thread.h`: threads (`proven_thread_create`, `_join`), `proven_mutex_t`, `proven_cond_t` with deadlines on
+  the monotonic clock, and `proven_once`. Nothing allocates; wrong use of a lock is `proven_panic`. No
+  detaching; atomics and thread-local variables are C's own.
+- `stop.h` in proven_net: `proven_stop_watch_create` turns Ctrl-C, SIGTERM, SIGHUP and Windows' console events
+  into a call on the loop's thread, until `proven_stop_watch_destroy` puts back what was there. One at
+  a time; nothing is changed in a program that does not call it.
+
+### Fixed
+
+- A server with HTTP/3 listening on port 0 (`proven_http_event_server_listen`, `proven_http_event_port_open`)
+  could fail with `PROVEN_ERR_BUSY` on Windows, which denies UDP runs of 100 and more of the numbers it hands
+  to TCP in order: seventeen tries did not leave the run. Every other try now takes a number UDP was given.
+- Windows: `proven_net_connect_finish`, called while the connect was under way, said it was connected; and a
+  selector that watched a connect was not told when it failed (a refused loopback port: no event in 4 s, now
+  after the 2 s Windows takes). Both asked `getpeername`, which succeeds while a connect is under way.
+- Windows: `proven_net_connect` and `proven_net_connect_finish` could take a timer tick, about 15 ms, after the
+  connection was made. On a test machine a loopback connect took 12 to 16 ms and takes 0.4 ms.
+
 ## [0.125.0] - 2026-11-30
 
 ### Added

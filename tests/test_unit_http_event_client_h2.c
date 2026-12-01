@@ -32,7 +32,8 @@ static void spin_until(const bool *flag, proven_u32 ms) {
     proven_net_deadline_t until = proven_net_deadline_in(ms);
     while (!*flag && proven_time_monotonic_now() < until) PROVEN_TEST_ASSERT(proven_loop_poll(g_loop, proven_net_deadline_in(10)) == PROVEN_OK, "a round", "");
 }
-static void spin(proven_u32 ms) { bool never = false; spin_until(&never, ms); }
+/* Some rounds, however little of the time the machine gave this process. */
+static void spin(proven_u32 ms) { bool never = false; spin_until(&never, ms); for (int i = 0; i < 3; ++i) PROVEN_TEST_ASSERT(proven_loop_poll(g_loop, PROVEN_NET_DONT_WAIT) == PROVEN_OK, "a round", ""); }
 
 // -----------------------------------------------------------------------------
 // The server: an ordinary handler
@@ -1035,7 +1036,7 @@ static void mixed_limit(void) {
     PROVEN_TEST_ASSERT(two.done && two.why == PROVEN_OK && two.protocol == 2, "the HTTP/2 request is answered", "");
     /* Waits of up to 10 s (2,000 rounds of at least 5 ms): the close and the connect it lets
      * through follow from the client's state, but a loaded machine can take seconds to show it. */
-    bool came = false;
+    bool came = early;                                /* the machine was slow enough for it to have come above */
     for (int i = 0; i < 2000 && !came; ++i) { spin(5); came = proven_net_accept(&plain, PROVEN_NET_DONT_WAIT, &x, NULL) == PROVEN_OK; }
     PROVEN_TEST_ASSERT(came, "and the HTTP/2 connection, with nothing on it, is closed for the one that waited: its connection is made", "");
     static const char answer[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";

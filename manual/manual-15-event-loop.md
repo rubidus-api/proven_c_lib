@@ -9,7 +9,7 @@ to a client slower than your program, keep WebSocket connections open without a 
 make many HTTP requests at once from one thread, spread a server over several processor cores,
 and say what a connection costs while it does nothing - and what was measured.
 
-This chapter covers `loop.h`, `http_event.h`, `ws_event.h` and `http_event_client.h`. All are
+This chapter covers `loop.h`, `stop.h`, `http_event.h`, `ws_event.h` and `http_event_client.h`. All are
 hosted-only, and `PROVEN_NO_NET` leaves them out.
 
 ## Table of contents
@@ -1315,6 +1315,83 @@ nobody new, HTTP/1.1 responses say `Connection: close`, HTTP/2 says goodbye - an
 end when their clients let them, or at `idle_timeout_ms`. Destroy the server on the loop's
 thread or after the loop has stopped - not while another thread is inside `proven_loop_run`.
 The example of section 7 ends with a shutdown.
+
+### Being asked to stop (`stop.h`)
+
+```c
+proven_err_t proven_stop_watch_create(proven_loop_t *loop, unsigned kinds, proven_stop_fn fn, void *ctx, proven_stop_watch_t **out);
+void proven_stop_watch_destroy(proven_stop_watch_t *watch);
+```
+
+Ctrl-C, a service manager's SIGTERM, a console that is closed: each ends the process at once, with
+requests half answered, unless the program takes it. Taking it by hand is a signal handler that may
+call almost nothing, a pipe to the loop, and another program for Windows.
+
+`proven_stop_watch_create` makes it a call of yours on the loop's thread. Until the watch is destroyed the
+kinds you name (added together) go to it; then what was there before is put back. A signal is the
+process's and not a value, so this is the one thing in the library that changes the process: one
+watch at a time (`PROVEN_ERR_BUSY`), and nothing happens in a program that makes none.
+
+| Kind | POSIX | Windows |
+|---|---|---|
+| `PROVEN_STOP_INTERRUPT` | SIGINT | Ctrl-C |
+| `PROVEN_STOP_TERMINATE` | SIGTERM | Ctrl-Break |
+| `PROVEN_STOP_HANGUP` | SIGHUP | the console closing, log-off, shutdown |
+
+- **Destroy it at the first request** where the program then ends by itself, as below: the second
+  Ctrl-C ends the process, which is what a person pressing it twice wants.
+- **Ignored stays ignored.** A program started by `nohup`, or in a shell's background, has some of
+  these ignored; the watch leaves them so.
+- **A fork's child** does not reach this loop with its signals.
+- **Windows, HANGUP:** the process ends when the watch is destroyed, or when the time Windows gives -
+  about five seconds - is over. Finish, then destroy it.
+
+<!-- example: manual/examples/en/ex_15_stop.c -->
+```c
+/*
+ * A server that ends when it is asked to: Ctrl-C begins its graceful end.
+ */
+
+typedef struct { proven_loop_t *loop; proven_http_event_server_t *server; proven_stop_watch_t *watch; bool over; } ex_app_t;
+
+static void on_request(void *ctx, proven_http_stream_t *stream, const proven_http_request_t *head) {
+    (void)ctx; (void)head;
+    (void)proven_http_stream_respond(stream, 200, NULL, 0, proven_mem_view_from_u8(PROVEN_LIT("ok")));
+}
+
+static void on_drained(void *ctx, proven_err_t why) {
+    (void)why;
+    ((ex_app_t *)ctx)->over = true;                /* in a program: proven_loop_stop */
+}
+
+static void on_stop(void *ctx, proven_stop_kind_t kind) {
+    ex_app_t *app = ctx;
+    (void)kind;
+    /* The second Ctrl-C then does what it always did: ends the process. */
+    proven_stop_watch_destroy(app->watch);
+    app->watch = NULL;
+    (void)proven_http_event_server_shutdown(app->server, 5000, on_drained, app);
+}
+
+int main(void) {
+    proven_allocator_t heap = proven_heap_allocator();
+    ex_app_t app = { 0 };
+    EXAMPLE_REQUIRE(proven_loop_create(heap, &app.loop) == PROVEN_OK, "a loop");
+    proven_http_event_server_config_t config = { .on = { .on_request = on_request }, .ctx = &app };
+    EXAMPLE_REQUIRE(proven_http_event_server_create(app.loop, &config, &app.server) == PROVEN_OK &&
+                    proven_http_event_server_listen(app.server, proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), NULL) == PROVEN_OK, "a server");
+    EXAMPLE_REQUIRE(proven_stop_watch_create(app.loop, PROVEN_STOP_INTERRUPT | PROVEN_STOP_TERMINATE, on_stop, &app, &app.watch) == PROVEN_OK, "asked to be told");
+
+    on_stop(&app, PROVEN_STOP_INTERRUPT);          /* what Ctrl-C does, without pressing it */
+
+    const proven_net_deadline_t until = proven_net_deadline_in(10000);
+    while (!app.over && proven_time_monotonic_now() < until) EXAMPLE_REQUIRE(proven_loop_poll(app.loop, proven_net_deadline_in(10)) == PROVEN_OK, "a round");
+    EXAMPLE_REQUIRE(app.over, "the server has ended, its requests answered");
+    proven_http_event_server_destroy(app.server);
+    proven_loop_destroy(app.loop);
+    return EXAMPLE_OK();
+}
+```
 
 ## 11. WebSocket on the loop
 

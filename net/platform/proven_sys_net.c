@@ -577,17 +577,38 @@ done:
 #endif
 }
 
+#if defined(_WIN32) || defined(_WIN64)
+/* Whether the socket is connected. Not by getpeername: for a connect that is under way it succeeds, and in
+ * the time after one it can wait for a timer tick, as SO_ERROR can. SO_CONNECT_TIME does neither. A provider
+ * that does not know it is asked the other way. */
+static bool native_connected(proven_sys_socket_t sock) {
+    DWORD seconds = 0;
+    int len = (int)sizeof seconds;
+    if (getsockopt((SOCKET)sock, SOL_SOCKET, SO_CONNECT_TIME, (char *)&seconds, &len) == 0) return seconds != 0xFFFFFFFFu;
+    struct sockaddr_storage ss;
+    int sl = (int)sizeof ss;
+    return getpeername((SOCKET)sock, (struct sockaddr *)&ss, &sl) == 0;
+}
+#endif
+
 proven_sys_net_result_t proven_sys_net_connect_result(proven_sys_socket_t sock) {
+#if defined(_WIN32) || defined(_WIN64)
+    if (native_connected(sock)) return PROVEN_SYS_NET_OK;
+#endif
     int err = 0;
     proven_native_len_t len = (proven_native_len_t)sizeof err;
     if (getsockopt((proven_native_socket_t)sock, SOL_SOCKET, SO_ERROR, (char *)&err, &len) != 0) return net_fail();
     if (err != 0) return net_reason(err);
+#if defined(_WIN32) || defined(_WIN64)
+    return native_connected(sock) ? PROVEN_SYS_NET_OK : PROVEN_SYS_NET_IN_PROGRESS;
+#else
     /* No error recorded and yet not connected happens when the wait woke for another reason:
      * the peer address is the test that cannot be fooled. */
     struct sockaddr_storage ss;
     proven_native_len_t sl = (proven_native_len_t)sizeof ss;
     if (getpeername((proven_native_socket_t)sock, (struct sockaddr *)&ss, &sl) != 0) return PROVEN_SYS_NET_IN_PROGRESS;
     return PROVEN_SYS_NET_OK;
+#endif
 }
 
 proven_sys_net_result_t proven_sys_net_accept(proven_sys_socket_t listener, proven_sys_socket_t *out,
@@ -1864,9 +1885,7 @@ proven_sys_net_result_t proven_sys_net_evt_arm(proven_sys_net_evt_t *evt, proven
     long mask = FD_CLOSE;
     /* A connect is asked about only while there is one: of a socket connected long ago the
      * system might record it on every arm. */
-    struct sockaddr_storage peer;
-    int plen = (int)sizeof peer;
-    if (getpeername((SOCKET)sock, (struct sockaddr *)&peer, &plen) != 0 && WSAGetLastError() == WSAENOTCONN) mask |= FD_CONNECT;
+    if (!native_connected(sock)) mask |= FD_CONNECT;
     if (want & PROVEN_SYS_NET_READABLE) mask |= FD_READ | FD_ACCEPT;
     if (want & PROVEN_SYS_NET_WRITABLE) mask |= FD_WRITE;
     /* A new selection clears the socket's record and records what holds now, so a condition

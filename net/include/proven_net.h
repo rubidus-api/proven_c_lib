@@ -29,6 +29,7 @@
 #include "proven/http_server.h"
 #include "proven/ws_conn.h"
 #include "proven/loop.h"
+#include "proven/stop.h"
 #include "proven/http_event.h"
 #include "proven/ws_event.h"
 #include "proven/http_event_client.h"

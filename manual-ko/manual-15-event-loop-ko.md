@@ -9,7 +9,7 @@
 요청을 한꺼번에 보내고, 서버를 여러 프로세서 코어에 펼치고, 아무 일도 하지 않는 연결 하나가 무엇을
 차지하는지 - 그리고 무엇을 측정했는지 - 말할 수 있다.
 
-이 장은 `loop.h`, `http_event.h`, `ws_event.h`, `http_event_client.h`를 다룬다. 모두
+이 장은 `loop.h`, `stop.h`, `http_event.h`, `ws_event.h`, `http_event_client.h`를 다룬다. 모두
 호스티드(hosted) 전용이고 `PROVEN_NO_NET`으로 빠진다.
 
 ## 목차
@@ -1276,6 +1276,83 @@ WebSocket은 1001, "going away"로 닫히고 상대의 답을 기다린다. `gra
 없고, HTTP/1.1 응답은 `Connection: close`를 말하고, HTTP/2는 작별한다 - 그리고 연결은 클라이언트가
 놓아 줄 때, 또는 `idle_timeout_ms`에 끝난다. 서버는 루프의 스레드에서, 또는 루프가 멈춘 뒤에 해제한다 -
 다른 스레드가 `proven_loop_run` 안에 있는 동안은 아니다. 7절의 예제가 종료로 끝난다.
+
+### 그만두라는 요청 (`stop.h`)
+
+```c
+proven_err_t proven_stop_watch_create(proven_loop_t *loop, unsigned kinds, proven_stop_fn fn, void *ctx, proven_stop_watch_t **out);
+void proven_stop_watch_destroy(proven_stop_watch_t *watch);
+```
+
+Ctrl-C, 서비스 관리자의 SIGTERM, 닫히는 콘솔. 프로그램이 받지 않으면 이들은 요청에 절반만 답한 채로
+프로세스를 바로 끝낸다. 직접 받으려면 거의 아무것도 부를 수 없는 시그널 처리기와 루프로 가는 파이프가
+필요하고, Windows에서는 또 다른 프로그램이 필요하다.
+
+`proven_stop_watch_create`는 그것을 루프의 스레드에서 여러분의 함수를 부르는 일로 만든다. 감시를 없앨
+때까지, 이름 붙인 종류(더해서 준다)가 그 함수로 간다. 없애면 전에 있던 것이 돌아온다. 시그널은 값이
+아니라 프로세스의 것이므로, 이것은 이 라이브러리에서 프로세스를 바꾸는 단 하나의 일이다. 감시는 한
+번에 하나뿐이고(`PROVEN_ERR_BUSY`), 만들지 않는 프로그램에서는 아무 일도 일어나지 않는다.
+
+| 종류 | POSIX | Windows |
+|---|---|---|
+| `PROVEN_STOP_INTERRUPT` | SIGINT | Ctrl-C |
+| `PROVEN_STOP_TERMINATE` | SIGTERM | Ctrl-Break |
+| `PROVEN_STOP_HANGUP` | SIGHUP | 콘솔 닫힘, 로그오프, 종료 |
+
+- **첫 요청에서 감시를 없앤다.** 아래처럼 그 뒤로 프로그램이 스스로 끝날 때의 이야기다. 그러면 두 번째
+  Ctrl-C는 프로세스를 끝낸다. 두 번 누르는 사람이 바라는 것이다.
+- **무시되던 것은 그대로 무시된다.** `nohup`이나 셸의 백그라운드로 시작한 프로그램은 이 가운데 일부를
+  무시하고 있으며, 감시는 그것을 바꾸지 않는다.
+- **fork한 자식**의 시그널은 이 루프로 오지 않는다.
+- **Windows의 HANGUP:** 감시를 없애거나 Windows가 주는 시간(약 5초)이 지나면 프로세스가 끝난다. 할
+  일을 마치고 나서 없앤다.
+
+<!-- example: manual/examples/ko/ex_15_stop.c -->
+```c
+/*
+ * 그만두라는 요청에 끝나는 서버: Ctrl-C가 깔끔한 종료를 시작한다.
+ */
+
+typedef struct { proven_loop_t *loop; proven_http_event_server_t *server; proven_stop_watch_t *watch; bool over; } ex_app_t;
+
+static void on_request(void *ctx, proven_http_stream_t *stream, const proven_http_request_t *head) {
+    (void)ctx; (void)head;
+    (void)proven_http_stream_respond(stream, 200, NULL, 0, proven_mem_view_from_u8(PROVEN_LIT("ok")));
+}
+
+static void on_drained(void *ctx, proven_err_t why) {
+    (void)why;
+    ((ex_app_t *)ctx)->over = true;                /* 실제 프로그램에서는: proven_loop_stop */
+}
+
+static void on_stop(void *ctx, proven_stop_kind_t kind) {
+    ex_app_t *app = ctx;
+    (void)kind;
+    /* 그러면 두 번째 Ctrl-C는 늘 하던 일을 한다: 프로세스를 끝낸다. */
+    proven_stop_watch_destroy(app->watch);
+    app->watch = NULL;
+    (void)proven_http_event_server_shutdown(app->server, 5000, on_drained, app);
+}
+
+int main(void) {
+    proven_allocator_t heap = proven_heap_allocator();
+    ex_app_t app = { 0 };
+    EXAMPLE_REQUIRE(proven_loop_create(heap, &app.loop) == PROVEN_OK, "a loop");
+    proven_http_event_server_config_t config = { .on = { .on_request = on_request }, .ctx = &app };
+    EXAMPLE_REQUIRE(proven_http_event_server_create(app.loop, &config, &app.server) == PROVEN_OK &&
+                    proven_http_event_server_listen(app.server, proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), NULL) == PROVEN_OK, "a server");
+    EXAMPLE_REQUIRE(proven_stop_watch_create(app.loop, PROVEN_STOP_INTERRUPT | PROVEN_STOP_TERMINATE, on_stop, &app, &app.watch) == PROVEN_OK, "asked to be told");
+
+    on_stop(&app, PROVEN_STOP_INTERRUPT);          /* 누르지 않고, Ctrl-C가 하는 일 */
+
+    const proven_net_deadline_t until = proven_net_deadline_in(10000);
+    while (!app.over && proven_time_monotonic_now() < until) EXAMPLE_REQUIRE(proven_loop_poll(app.loop, proven_net_deadline_in(10)) == PROVEN_OK, "a round");
+    EXAMPLE_REQUIRE(app.over, "the server has ended, its requests answered");
+    proven_http_event_server_destroy(app.server);
+    proven_loop_destroy(app.loop);
+    return EXAMPLE_OK();
+}
+```
 
 ## 11. 루프 위의 WebSocket
 

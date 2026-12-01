@@ -1016,6 +1016,7 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | `aes.h` | 암호화된 키 파일을 읽기 위한 AES-CBC(128, 192, 256)와 PKCS #7 패딩; AES-256-CTR 난수 생성기 `proven_aes_rng_t` | 챕터 13, 5 |
 | `tls.h` | TLS 1.3과 줄인 TLS 1.2, 클라이언트와 서버: 설정, I/O 없는 엔진, 그리고 (호스티드 전용) 전송 래퍼와 HTTP 랩 | 챕터 14 |
 | `loop.h` | 이벤트 루프: 소켓 준비 상태, 타이머, 다른 스레드가 게시한 일, 함께 쓰는 임시 작업용 버퍼 (호스티드 전용) | 챕터 15 |
+| `stop.h` | 그만두라는 요청(Ctrl-C, SIGTERM, 닫힌 콘솔)을 루프의 스레드에서 부르는 함수로 | 챕터 15 |
 | `http_event.h` | 루프 위에서 이벤트로 구동되는 HTTP 서버 - HTTP/1.1, 그리고 요청하면 그 옆에 HTTP/2와 HTTP/3: 콜백, backpressure가 있는 조각 응답, 선택적 TLS, 요청하면 응답을 압축한다 (호스티드 전용) | 챕터 15, 16, 17 |
 | `ws_event.h` | 이벤트 구동 서버 위의 WebSocket: 조각으로 오는 메시지, 거절되고 재개되는 보내기, 생존 확인과 close 처리, 요청하면 메시지 압축 (호스티드 전용) | 챕터 15, 12 |
 | `http_event_client.h` | 루프 위에서 이벤트로 구동되는 HTTP 클라이언트: 한 스레드에서 동시에 진행되는 여러 요청. 요청하면 HTTP/2 - 오리진마다 간직하는 연결 하나에서 - 그리고 요청한 것은 HTTP/3. HTTP/1.1 연결은 다음 요청을 위해 간직한다. 좁다 - 리다이렉트와 이름 해석 없음. 요청하면 gzip·zstd·br 응답을 풀어 준다 (호스티드 전용) | 챕터 15, 16, 17 |
@@ -1025,6 +1026,7 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | `time.h` | 타임스탬프, datetime, sleep, datetime 형식화 | 챕터 5 |
 | `coro.h` | 스택리스 코루틴 매크로 | 챕터 6 |
 | `job.h` | Bounded worker-thread job system | 챕터 6 |
+| `thread.h` | 스레드, 뮤텍스, 조건 변수, once | 챕터 6 |
 | `alias_xcv.h` | 선택적 짧은 alias 계층과 생성된 철자 맵 | 챕터 6, 7 |
 
 ## 15. 부록 D: libc 대응표
@@ -1061,6 +1063,9 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | `qsort` | `proven_array_sort` | introsort입니다: 퀵소트의 최악 경우가 아니라 *O(n log n)* 보장. [챕터 4](manual-04-containers-algorithms-ko.md) |
 | `bsearch` | `proven_array_binary_search` | 같은 모양, 같은 비교자 계약. [챕터 4](manual-04-containers-algorithms-ko.md) |
 | `rand` | `proven_xoshiro256ss_*` 또는 `proven_random_bytes` | 재현 가능하고 빠르거나, 예측 불가능하고 안전하거나 — 여러분이 의도적으로 고릅니다. [챕터 5](manual-05-hosted-services-ko.md) |
+| `tmpfile`, `tmpnam` | `proven_fs_temp_create`, `proven_fs_temp_dir` | 이름과 파일을 한 번에 만들고, 남길 수도 있다. [5장](manual-05-hosted-services-ko.md) |
+| `signal` (SIGINT, SIGTERM) | `proven_stop_watch_create` (`stop.h`) | 처리기가 아니라 루프의 스레드에서 부르는 함수이며, 없애면 되돌려진다. [15장](manual-15-event-loop-ko.md) |
+| `<threads.h>`: `thrd_create`, `mtx_lock`, `cnd_wait`, `call_once` | `proven_thread_create`, `proven_mutex_lock`, `proven_cond_wait`, `proven_once` (`thread.h`) | 모든 hosted 타깃에서 같고, 할당이 없고, detach가 없다. 원자 연산과 `thread_local`은 C의 것을 쓴다. [6장](manual-06-execution-and-platform-ko.md) |
 | `time` / `clock` | `proven_time_now`, `proven_time_monotonic_now`, `proven_time_breakdown` | 나노초 단위이고, 벽시계와 단조 시계가 서로 다른 두 호출입니다. [챕터 5](manual-05-hosted-services-ko.md) |
 | `mktime` / `timegm` / `strptime` | `proven_time_from_datetime`, `proven_time_rfc3339_parse` | 범위를 벗어난 필드는 넘기지 않고 거부한다. UTC나 적힌 오프셋을 쓰며 프로세스의 시간대를 쓰지 않는다. |
 | `socket` / `connect` / `send` / `recv` / `poll` | `proven_net_connect`, `_read`, `_write_all`, `proven_net_poll` | 기다리는 모든 호출이 기한을 받고, 거절·리셋·입력의 끝이 서로 다른 답입니다. [챕터 9](manual-09-networking-ko.md) |

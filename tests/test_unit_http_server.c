@@ -760,7 +760,7 @@ static void run_many(proven_job_sys_t *jobs) {
     cfg.jobs = jobs;
     cfg.max_connections = MANY + 8;
     cfg.max_head_bytes = 1024;
-    cfg.idle_timeout_ms = 2500;
+    cfg.idle_timeout_ms = 10000;          /* longer than it takes to open them all: 5 s were seen, where a connect takes a timer tick */
     proven_err_t e = proven_http_server_create(&cfg, &g_server);
     PROVEN_TEST_ASSERT(e == PROVEN_OK, "a server for a few hundred connections", "");
     proven_net_addr_t at;
@@ -802,16 +802,16 @@ static void run_many(proven_job_sys_t *jobs) {
     client_send(&ca, "GET /hello HTTP/1.1\r\nHost: t\r\n\r\n");
     PROVEN_TEST_ASSERT(client_reply(&ca, PROVEN_HTTP_GET, &rp) && rp.status == 200, "another connection is served while they sit idle", "");
     (void)proven_net_close(&ca.conn);
-    PROVEN_TEST_ASSERT((proven_time_monotonic_now() - asked_at) / 1000000 > 2000 || proven_http_server_connection_count(g_server) >= MANY,
+    PROVEN_TEST_ASSERT((proven_time_monotonic_now() - asked_at) / 1000000 > 9500 || proven_http_server_connection_count(g_server) >= MANY,
         "none of them was closed before its idle time", "A timer that fires early: inspect the tick rounding in sv_wait_for.");
 
     /* All of them time out, having been idle about equally long. */
     bool gone = false;
-    for (int i = 0; i < 4000 && !gone; ++i) { pump(NULL); gone = proven_http_server_connection_count(g_server) == 0; }
+    for (int i = 0; i < 30000 && !gone; ++i) { pump(NULL); gone = proven_http_server_connection_count(g_server) == 0; }
     proven_i64 took = (proven_time_monotonic_now() - asked_at) / 1000000;
     PROVEN_TEST_INFO("three hundred idle connections closed {} ms after the last request was sent", PROVEN_ARG(took));
     PROVEN_TEST_ASSERT(gone, "every one of them is closed by its idle timer", "");
-    PROVEN_TEST_ASSERT(took >= 2450 && took < 12000, "no sooner than idle_timeout_ms after it was last heard from", "A timer that fires early: inspect the tick rounding in sv_wait_for.");
+    PROVEN_TEST_ASSERT(took >= 9950 && took < 40000, "no sooner than idle_timeout_ms after it was last heard from", "A timer that fires early: inspect the tick rounding in sv_wait_for.");
     int closed = 0;
     for (int i = 0; i < MANY; ++i) {
         proven_result_size_t r = proven_net_read(&many[i], (proven_mem_mut_t){ .ptr = buf, .size = sizeof buf }, proven_net_deadline_in(2000));

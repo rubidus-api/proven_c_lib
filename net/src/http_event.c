@@ -901,6 +901,19 @@ proven_err_t proven_http_event_server_create(proven_loop_t *loop, const proven_h
     return PROVEN_OK;
 }
 
+/* Port 0 with HTTP/3 is any port free for both. TCP is asked for a number first and UDP takes it, if it
+ * can; on every other try UDP is asked, as a system may have runs of numbers it gives one of the two and
+ * denies the other (Windows), and hand numbers out in order: the runs of the two are not the same. */
+#define EV_PORT_TRIES 16
+static proven_net_addr_t ev_port_try(proven_net_addr_t at, bool http3, int tries) {
+    proven_net_udp_t udp;
+    proven_net_addr_t got;
+    if (at.port != 0 || !http3 || tries % 2 == 0 || proven_net_udp_open(at, &udp, &got) != PROVEN_OK) return at;
+    (void)proven_net_udp_close(&udp);
+    at.port = got.port;
+    return at;
+}
+
 proven_err_t proven_http_event_server_listen(proven_http_event_server_t *s, proven_net_addr_t at, proven_net_addr_t *bound) {
     if (!s) return PROVEN_ERR_INVALID_ARG;
     if (s->draining) return PROVEN_ERR_INVALID_STATE;
@@ -914,8 +927,9 @@ proven_err_t proven_http_event_server_listen(proven_http_event_server_t *s, prov
     /* Port 0 is any port free for both: the UDP port with the number TCP was given can belong to
      * someone else, and then another number is tried. A port the caller named is not changed. */
     for (int tries = 0;; ++tries) {
-        (void)tries;                               /* read only with HTTP/3 */
-        e = proven_net_listen(at, 1024, &l->listener, &got);
+        const proven_net_addr_t asked = ev_port_try(at, s->h3 != (void *)0, tries);
+        e = proven_net_listen(asked, 1024, &l->listener, &got);
+        if (e == PROVEN_ERR_BUSY && asked.port != at.port && tries < EV_PORT_TRIES) continue;
         if (e != PROVEN_OK) { s->alloc.free_fn(s->alloc.ctx, l); return e; }
         l->server = s;
 #if !defined(PROVEN_NO_HTTP3)
@@ -923,7 +937,7 @@ proven_err_t proven_http_event_server_listen(proven_http_event_server_t *s, prov
          * port it does not serve sends its clients to nothing. */
         if (s->h3 && (e = proven_http_event_h3_listen_(s, got)) != PROVEN_OK) {
             (void)proven_net_listener_close(&l->listener);
-            if (e == PROVEN_ERR_BUSY && at.port == 0 && tries < 16) continue;
+            if (e == PROVEN_ERR_BUSY && at.port == 0 && tries < EV_PORT_TRIES) continue;
             s->alloc.free_fn(s->alloc.ctx, l);
             return e;
         }
@@ -995,9 +1009,9 @@ proven_err_t proven_http_event_port_open(proven_allocator_t alloc, proven_net_ad
     proven_err_t e = PROVEN_OK;
     for (int tries = 0;; ++tries) {
         proven_net_addr_t got;
-        e = proven_net_listen_shared_(at, 1024, &p->tcp[0], &got);
+        e = proven_net_listen_shared_(ev_port_try(at, http3, tries), 1024, &p->tcp[0], &got);
         if (e == PROVEN_OK && http3) e = proven_net_udp_open_shared_(got, &p->udp[0], (void *)0);
-        if (e == PROVEN_ERR_BUSY && at.port == 0 && tries < 16) {
+        if (e == PROVEN_ERR_BUSY && at.port == 0 && tries < EV_PORT_TRIES) {
             (void)proven_net_listener_close(&p->tcp[0]);
             continue;
         }

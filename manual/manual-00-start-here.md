@@ -1044,6 +1044,7 @@ Two things this table tells you that the file names do not:
 | `aes.h` | AES-CBC (128, 192, 256) and PKCS #7 padding, for reading encrypted key files; `proven_aes_rng_t`, an AES-256-CTR random generator | Chapters 13 and 5 |
 | `tls.h` | TLS 1.3 and a cut-down TLS 1.2, client and server: a config, an engine with no I/O, and (hosted-only) a transport wrapper and the HTTP wrap | Chapter 14 |
 | `loop.h` | An event loop: socket readiness, timers, work posted from other threads, a shared scratch buffer (hosted-only) | Chapter 15 |
+| `stop.h` | A stop request - Ctrl-C, SIGTERM, a closed console - as a call on the loop's thread | Chapter 15 |
 | `http_event.h` | HTTP server driven by events on a loop - HTTP/1.1, and HTTP/2 and HTTP/3 beside it when asked: callbacks, responses in pieces with backpressure, optional TLS, a response compressed when asked (hosted-only) | Chapters 15, 16, 17 |
 | `ws_event.h` | WebSocket on the event-driven server: messages in pieces, sends refused and resumed, liveness and close handled, compressed messages when asked for (hosted-only) | Chapters 15, 12 |
 | `http_event_client.h` | HTTP client driven by events on a loop: many requests in flight on one thread; HTTP/2 when asked, on one connection kept for each origin, and HTTP/3 for the requests that ask; HTTP/1.1 connections kept for the next request; narrow - no redirects or name resolution; gzip, zstd and br responses decoded on request (hosted-only) | Chapters 15, 16, 17 |
@@ -1053,6 +1054,7 @@ Two things this table tells you that the file names do not:
 | `time.h` | Timestamp, datetime, sleep, datetime formatting | Chapter 5 |
 | `coro.h` | Stackless coroutine macros | Chapter 6 |
 | `job.h` | Bounded worker-thread job system | Chapter 6 |
+| `thread.h` | Threads, a mutex, a condition, once | Chapter 6 |
 | `alias_xcv.h` | Optional short alias layer and generated spelling map | Chapters 6 and 7 |
 
 ## 15. Appendix D: the libc map
@@ -1089,6 +1091,9 @@ the trade.
 | `qsort` | `proven_array_sort` | Introsort: *O(n log n)* guaranteed, not quicksort's worst case. [Ch 4](manual-04-containers-algorithms.md) |
 | `bsearch` | `proven_array_binary_search` | Same shape, same comparator contract. [Ch 4](manual-04-containers-algorithms.md) |
 | `rand` | `proven_xoshiro256ss_*` or `proven_random_bytes` | Reproducible and fast, or unpredictable and secure - you pick, deliberately. [Ch 5](manual-05-hosted-services.md) |
+| `tmpfile`, `tmpnam` | `proven_fs_temp_create`, `proven_fs_temp_dir` | The name and the file are made in one step, and it can be kept. [Ch 5](manual-05-hosted-services.md) |
+| `signal` (for SIGINT, SIGTERM) | `proven_stop_watch_create` (`stop.h`) | A call on the loop's thread, not a handler; put back when it is destroyed. [Ch 15](manual-15-event-loop.md) |
+| `<threads.h>`: `thrd_create`, `mtx_lock`, `cnd_wait`, `call_once` | `proven_thread_create`, `proven_mutex_lock`, `proven_cond_wait`, `proven_once` (`thread.h`) | The same on every hosted target, no allocation, no detaching. Atomics and `thread_local` stay C's. [Ch 6](manual-06-execution-and-platform.md) |
 | `time` / `clock` | `proven_time_now`, `proven_time_monotonic_now`, `proven_time_breakdown` | Nanoseconds, with the wall clock and the monotonic clock as two separate calls. [Ch 5](manual-05-hosted-services.md) |
 | `mktime` / `timegm` / `strptime` | `proven_time_from_datetime`, `proven_time_rfc3339_parse` | A field out of range is refused, not carried; UTC or the offset written, never the process's time zone. |
 | `socket` / `connect` / `send` / `recv` / `poll` | `proven_net_connect`, `_read`, `_write_all`, `proven_net_poll` | Every wait takes a deadline, and refused, reset and end-of-input are different answers. [Ch 9](manual-09-networking.md) |

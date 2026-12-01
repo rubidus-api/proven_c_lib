@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
+#include <string.h>
 #endif
 
 // Internal helper for UTF-8 to Wide conversion on Windows
@@ -566,6 +567,41 @@ proven_sys_fs_open_result_t proven_sys_fs_mkdir_checked(const char *path) {
 #else
     if (mkdir(path, 0755) == 0) return PROVEN_SYS_FS_OPEN_OK;
     return path_refusal(errno);
+#endif
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_mkdir_private(const char *path) {
+#if defined(_WIN32) || defined(_WIN64)
+    return proven_sys_fs_mkdir_checked(path);
+#else
+    if (mkdir(path, 0700) == 0) return PROVEN_SYS_FS_OPEN_OK;
+    return path_refusal(errno);
+#endif
+}
+
+bool proven_sys_fs_temp_dir(char *out, size_t cap, size_t *len) {
+#if defined(_WIN32) || defined(_WIN64)
+    /* GetTempPath2W (Windows 10 20348, 11) differs for services; looked up, as it may not be there. */
+    typedef DWORD (WINAPI *temp_path_fn)(DWORD, LPWSTR);
+    wchar_t w[MAX_PATH + 2];
+    const HMODULE k = GetModuleHandleW(L"kernel32.dll");
+    union { FARPROC raw; temp_path_fn fn; } two = { .raw = k ? GetProcAddress(k, "GetTempPath2W") : NULL };
+    DWORD n = two.raw ? two.fn((DWORD)(sizeof w / sizeof w[0]), w) : GetTempPathW((DWORD)(sizeof w / sizeof w[0]), w);
+    if (n == 0 || n >= sizeof w / sizeof w[0]) return false;
+    while (n > 3 && (w[n - 1] == L'\\' || w[n - 1] == L'/')) --n;
+    const int k8 = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, w, (int)n, out, (int)(cap > 0x7fffffff ? 0x7fffffff : cap), NULL, NULL);
+    if (k8 <= 0) return false;
+    *len = (size_t)k8;
+    return true;
+#else
+    const char *d = getenv("TMPDIR");
+    if (!d || d[0] != '/') d = "/tmp";
+    size_t n = strlen(d);
+    while (n > 1 && d[n - 1] == '/') --n;
+    if (n > cap) return false;
+    memcpy(out, d, n);
+    *len = n;
+    return true;
 #endif
 }
 

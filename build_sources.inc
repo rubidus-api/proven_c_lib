@@ -64,6 +64,7 @@ PROVEN_BUILD_SOURCE("net/src/h3_conn.c", PROVEN_SOURCE_FREESTANDING)   /* an HTT
 PROVEN_BUILD_SOURCE("crypto/src/cert_issue.c", PROVEN_SOURCE_FREESTANDING)   /* certificates and keys written, for tests (proven_internal_cert_issue.h) */
 PROVEN_BUILD_SOURCE("net/src/tls_transport.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the engine over a transport */
 PROVEN_BUILD_SOURCE("net/src/loop.c", PROVEN_SOURCE_HOSTED_ONLY)   /* an event loop over the selector */
+PROVEN_BUILD_SOURCE("net/src/stop.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("net/src/http_event.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the event-driven HTTP server */
 PROVEN_BUILD_SOURCE("net/src/http_event_h2.c", PROVEN_SOURCE_HOSTED_ONLY)   /* HTTP/2 in the event-driven server: the driver of proven_h2_conn_t */
 PROVEN_BUILD_SOURCE("net/src/http_event_h3.c", PROVEN_SOURCE_HOSTED_ONLY)   /* HTTP/3 in the event-driven server: UDP sockets, connections by their IDs, the driver of h3_conn; empty under PROVEN_NO_HTTP3 */
@@ -97,6 +98,7 @@ PROVEN_BUILD_SOURCE("src/proven/fmt.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("src/proven/mmap.c", PROVEN_SOURCE_HOSTED_ONLY)   /* memory mapping */
 PROVEN_BUILD_SOURCE("src/proven/sysio.c", PROVEN_SOURCE_HOSTED_ONLY)   /* console and stdio */
 PROVEN_BUILD_SOURCE("src/proven/job.c", PROVEN_SOURCE_HOSTED_ONLY)   /* threads */
+PROVEN_BUILD_SOURCE("src/proven/thread.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("net/src/http_client.c", PROVEN_SOURCE_HOSTED_ONLY)   /* sockets */
 PROVEN_BUILD_SOURCE("net/src/http_server.c", PROVEN_SOURCE_HOSTED_ONLY)   /* sockets and threads */
 PROVEN_BUILD_SOURCE("net/src/ws_conn.c", PROVEN_SOURCE_HOSTED_ONLY)   /* sockets */
@@ -179,6 +181,7 @@ PROVEN_BUILD_SOURCE("platform/proven_sys_mem.c", PROVEN_SOURCE_HOSTED_ONLY)   /*
 PROVEN_BUILD_SOURCE("platform/proven_sys_fs.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("platform/proven_sys_time.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("net/platform/proven_sys_net.c", PROVEN_SOURCE_HOSTED_ONLY)
+PROVEN_BUILD_SOURCE("net/platform/proven_sys_stop.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("platform/proven_sys_env.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_trust.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_aes.c", PROVEN_SOURCE_HOSTED_ONLY)   /* hardware AES; the freestanding build is portable only */
@@ -187,6 +190,7 @@ PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_mp.c", PROVEN_SOURCE_HOSTED_ONLY
 PROVEN_BUILD_SOURCE("codec/platform/proven_sys_cpu.c", PROVEN_SOURCE_HOSTED_ONLY)   /* processor features asked at run time; the freestanding build asks none */
 PROVEN_BUILD_SOURCE("platform/proven_sys_random.c", PROVEN_SOURCE_HOSTED_ONLY)   /* no OS CSPRNG on bare metal */
 PROVEN_BUILD_SOURCE("platform/proven_sys_thread.c", PROVEN_SOURCE_HOSTED_ONLY)
+PROVEN_BUILD_SOURCE("platform/proven_sys_lock.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("platform/proven_sys_io.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("platform/proven_sys_crc.c", PROVEN_SOURCE_HOSTED_ONLY)   /* carry-less multiply asked at run time; the freestanding build uses the tables */
 PROVEN_BUILD_SOURCE("platform/proven_sys_math.c", PROVEN_SOURCE_FREESTANDING)

@@ -5,7 +5,7 @@
 surprising you, write a state machine that reads like a loop, and build for a target that has no
 operating system.
 
-This chapter covers `coro.h`, `job.h`, `alias_xcv.h`, thread-safety and pointer provenance, PAL
+This chapter covers `coro.h`, `job.h`, `thread.h`, `alias_xcv.h`, thread-safety and pointer provenance, PAL
 contracts, freestanding mode, and platform build notes. This is the hardest material in the
 manual, and it is last on purpose - nothing in Parts I-V depends on it.
 
@@ -311,6 +311,117 @@ if (proven_is_ok(e)) {
     /* ... submit work here, from this thread or from producers you own ... */
     proven_job_system_close(sys);     /* every later submit now returns false */
     proven_job_system_destroy(sys);   /* drains the queue, joins the workers */
+}
+```
+
+### Threads of your own (`thread.h`)
+
+The job system is for work that can wait its turn. Some things are a thread: one that blocks in a
+call of its own, or that lives as long as the program. C11 has `<threads.h>`, and MinGW-w64 and macOS
+do not; so programs include `<pthread.h>` and, again, `<windows.h>`. `thread.h` is one set of calls
+over both.
+
+| | |
+|---|---|
+| `proven_thread_create(&t, options, fn, ctx)`, `proven_thread_join(&t)` | Every thread is joined, once. `INVALID_STATE` for one that runs already, was joined, or is the caller; `OUT_OF_BOUNDS` for a stack the system will not give; `NOMEM`. |
+| `proven_thread_yield()`, `proven_thread_hardware_count()` | Let another run; how many run at once. |
+| `proven_mutex_init`, `_lock`, `_try_lock`, `_unlock`, `_destroy` | Not recursive. |
+| `proven_cond_init`, `_wait`, `_wait_until`, `_signal`, `_broadcast`, `_destroy` | `_wait_until` takes a time of `proven_time_monotonic_now`'s and is false when it came. |
+| `proven_once(&o, fn, ctx)` | One caller runs it, and none returns before it has finished. |
+
+- **They allocate nothing,** and hold everything in place: do not copy or move one while it is in
+  use. A thread's object stays where it is from create to join.
+- **Wrong use is a panic, not an error.** Unlocking what another thread holds, locking twice, waiting
+  without the mutex: no caller could do anything with an error value, and an ignored one would be a
+  race. They are looked for in a build without `NDEBUG` and in a hardened one.
+- **There is no detaching.** A thread nobody waits for outlives the things it uses. Give its work to
+  the job system, or keep the object and join it.
+- **Not wrapped:** atomics are C's `<stdatomic.h>`, a thread's own variables C's `thread_local`.
+
+Wrong - testing once:
+
+```text
+proven_mutex_lock(&m);
+if (!ready) proven_cond_wait(&c, &m);      /* wrong: woken with nothing changed, or after another took it */
+use();
+```
+
+Correct - `while (!ready) proven_cond_wait(&c, &m);`.
+
+<!-- example: manual/examples/en/ex_06_thread.c -->
+```c
+/*
+ * A bounded queue between two threads: a mutex, two conditions, a join, once and a deadline.
+ */
+
+enum { ROOM = 4, ITEMS = 100 };
+
+typedef struct {
+    proven_mutex_t lock;              /* guards everything below it */
+    proven_cond_t not_full, not_empty;
+    int items[ROOM], head, count;
+    bool closed;
+} ex_queue_t;
+
+static void produce(void *ctx) {
+    ex_queue_t *q = ctx;
+    for (int i = 1; i <= ITEMS; i++) {
+        proven_mutex_lock(&q->lock);
+        while (q->count == ROOM) proven_cond_wait(&q->not_full, &q->lock);      /* a loop: a wake may come with nothing changed */
+        q->items[(q->head + q->count++) % ROOM] = i;
+        proven_cond_signal(&q->not_empty);
+        proven_mutex_unlock(&q->lock);
+    }
+    proven_mutex_lock(&q->lock);
+    q->closed = true;
+    proven_cond_broadcast(&q->not_empty);
+    proven_mutex_unlock(&q->lock);
+}
+
+static proven_once_t g_once;
+static int g_limit;
+static void read_limit(void *ctx) { *(int *)ctx = 5050; }       /* a setting every thread needs */
+
+int main(void) {
+    static ex_queue_t q;
+    EXAMPLE_REQUIRE(proven_mutex_init(&q.lock) == PROVEN_OK && proven_cond_init(&q.not_full) == PROVEN_OK && proven_cond_init(&q.not_empty) == PROVEN_OK, "a lock and two conditions");
+    proven_thread_t producer = { 0 };
+    const proven_thread_options_t options = { .name = "producer" };
+    EXAMPLE_REQUIRE(proven_thread_create(&producer, &options, produce, &q) == PROVEN_OK, "a thread");
+
+    int sum = 0;
+    for (;;) {
+        proven_mutex_lock(&q.lock);
+        while (q.count == 0 && !q.closed) proven_cond_wait(&q.not_empty, &q.lock);
+        if (q.count == 0) { proven_mutex_unlock(&q.lock); break; }
+        sum += q.items[q.head];
+        q.head = (q.head + 1) % ROOM;
+        q.count--;
+        proven_cond_signal(&q.not_full);
+        proven_mutex_unlock(&q.lock);
+    }
+    EXAMPLE_REQUIRE(proven_thread_join(&producer) == PROVEN_OK, "every thread is joined");
+
+    /* Once, whoever comes first. */
+    proven_once(&g_once, read_limit, &g_limit);
+    proven_once(&g_once, read_limit, &g_limit);
+    EXAMPLE_REQUIRE(sum == g_limit, "each item was taken once");
+
+    /* A deadline: the thing waited for never comes. */
+    proven_mutex_lock(&q.lock);
+    const proven_time_t due = proven_time_monotonic_now() + 5 * (proven_time_t)1000000;
+    while (proven_cond_wait_until(&q.not_empty, &q.lock, due)) { }
+    EXAMPLE_REQUIRE(proven_time_monotonic_now() >= due, "not before its time");
+    proven_mutex_unlock(&q.lock);
+    EXAMPLE_REQUIRE(proven_mutex_try_lock(&q.lock), "nobody has it");
+    proven_mutex_unlock(&q.lock);
+    proven_thread_yield();
+    EXAMPLE_REQUIRE(proven_thread_hardware_count() >= 1, "at least one processor");
+
+    proven_cond_destroy(&q.not_empty);
+    proven_cond_destroy(&q.not_full);
+    proven_mutex_destroy(&q.lock);
+    return EXAMPLE_OK();
 }
 ```
 

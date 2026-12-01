@@ -155,6 +155,15 @@ bool proven_sys_fs_remove(const char *path);
 [[nodiscard]]
 proven_sys_fs_open_result_t proven_sys_fs_mkdir_checked(const char *path);
 
+/** @brief The same, owner-only on POSIX (0700 on the creating call); on Windows the directory's own. */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_mkdir_private(const char *path);
+
+/** @brief The usual place for temporary files, without a final separator unless it is the root; false
+ *         when it does not fit in `cap`. */
+[[nodiscard]]
+bool proven_sys_fs_temp_dir(char *out, size_t cap, size_t *len);
+
 /** @brief Convenience wrapper over proven_sys_fs_mkdir_checked; it cannot say why. */
 [[nodiscard]]
 bool proven_sys_fs_mkdir(const char *path);

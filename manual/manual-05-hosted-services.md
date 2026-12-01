@@ -383,6 +383,83 @@ if (proven_is_ok(of.err)) {
 }
 ```
 
+### Temporary files
+
+A temporary file's name has to be made and taken in one step. `tmpnam` gives a name, and by the time
+it is opened another program may have put a file, or a link to one of yours, at it. `tmpfile` is safe
+and nameless: it cannot become anything.
+
+`proven_fs_temp_create` makes the name and the file together, exclusively, in the directory you name,
+and on POSIX only the owner may open it. It is never removed behind your back, so every way out says
+what becomes of it: `proven_fs_temp_discard`, or `proven_fs_temp_keep`, a rename, and
+`proven_fs_temp_forget`.
+
+Wrong - a name, then a file:
+
+```text
+char name[L_tmpnam];
+FILE *f = fopen(tmpnam(name), "w");     /* wrong: whatever is at that name now is written over */
+```
+
+To be renamed over another file it must be on the same file system: make it in the target's directory
+(`proven_fs_write_file_atomic` does all of that for a file written whole). `proven_fs_temp_dir` is for
+what will be thrown away. On Windows there are no owner-only modes here; a file takes its directory's
+access, and the user's temporary directory is the user's.
+
+<!-- example: manual/examples/en/ex_05_temp.c -->
+```c
+#include <string.h>
+
+/*
+ * Temporary files: one that becomes another file, and one that is thrown away.
+ */
+
+static proven_err_t write_settings(proven_allocator_t heap, proven_u8str_view_t dir, proven_u8str_view_t target, proven_u8str_view_t text) {
+    proven_result_fs_temp_t t = proven_fs_temp_create(heap, dir, PROVEN_LIT("settings-"));
+    if (t.err != PROVEN_OK) return t.err;
+    proven_result_size_t w = proven_fs_write(t.value.file, proven_mem_view_from_u8(text));
+    proven_err_t e = w.err == PROVEN_OK && w.value != text.size ? PROVEN_ERR_IO : w.err;
+    if (e == PROVEN_OK) e = proven_fs_temp_keep(&t.value);              /* closed, and what the close said */
+    if (e == PROVEN_OK) e = proven_fs_rename(heap, proven_u8str_as_view(&t.value.path), target);
+    if (e == PROVEN_OK) proven_fs_temp_forget(heap, &t.value);          /* it has another name now */
+    else (void)proven_fs_temp_discard(heap, &t.value);                  /* every way out but one */
+    return e;
+}
+
+int main(void) {
+    proven_allocator_t heap = proven_heap_allocator();
+    proven_result_u8str_t usual = proven_fs_temp_dir(heap);
+    EXAMPLE_REQUIRE(usual.err == PROVEN_OK, "the usual place");
+    proven_result_u8str_t dir = proven_fs_temp_dir_create(heap, proven_u8str_as_view(&usual.value), PROVEN_LIT("ex-"));
+    EXAMPLE_REQUIRE(dir.err == PROVEN_OK, "a directory of our own in it");
+    const proven_u8str_view_t d = proven_u8str_as_view(&dir.value);
+
+    proven_result_u8str_t target = proven_u8str_create_from_view(heap, d);
+    EXAMPLE_REQUIRE(target.err == PROVEN_OK && proven_u8str_append_grow(heap, &target.value, PROVEN_LIT("/settings")) == PROVEN_OK, "a name");
+    EXAMPLE_REQUIRE(write_settings(heap, d, proven_u8str_as_view(&target.value), PROVEN_LIT("volume=3\n")) == PROVEN_OK, "written beside it and renamed");
+
+    /* thrown away */
+    proven_result_fs_temp_t t = proven_fs_temp_create(heap, d, PROVEN_LIT(""));
+    EXAMPLE_REQUIRE(t.err == PROVEN_OK, "a file");
+    EXAMPLE_REQUIRE(proven_fs_temp_discard(heap, &t.value) == PROVEN_OK, "and gone");
+
+    EXAMPLE_REQUIRE(proven_fs_remove(heap, proven_u8str_as_view(&target.value)) == PROVEN_OK && proven_fs_rmdir(heap, d) == PROVEN_OK, "nothing else was left");
+    proven_u8str_destroy(heap, &target.value);
+    proven_u8str_destroy(heap, &dir.value);
+    proven_u8str_destroy(heap, &usual.value);
+    return EXAMPLE_OK();
+}
+```
+
+| Function | What it does | Returns, and errors |
+|---|---|---|
+| `proven_fs_temp_create(alloc, dir, prefix)` | A new file, `prefix` and 13 random characters, open to read and write. | `proven_result_fs_temp_t`; `INVALID_ARG` (a separator in the prefix), `NOT_FOUND`, `PERMISSION`, `EXISTS`, `IO`, `NOMEM`. |
+| `proven_fs_temp_discard(alloc, &temp)` | Close, remove, free the path: all of it, whatever fails. Nothing to do for a zeroed one. | The first failure. |
+| `proven_fs_temp_keep(&temp)` | Close it and leave it; the path is still yours. | As `proven_fs_close`; `INVALID_STATE` when it is not open. |
+| `proven_fs_temp_forget(alloc, &temp)` | Free the path, touching no file: after a rename. | void. |
+| `proven_fs_temp_dir_create(alloc, dir, prefix)` | A directory the same way. Yours to remove. | `proven_result_u8str_t`, the path. |
+| `proven_fs_temp_dir(alloc)` | TMPDIR if absolute, else `/tmp`; on Windows `GetTempPath2`. | `proven_result_u8str_t`. |
+
 ## 2. System I/O and environment
 
 ### Standard streams
