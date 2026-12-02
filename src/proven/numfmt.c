@@ -10,12 +10,12 @@
 
 #define V(s) { (const proven_byte_t *)(s), sizeof(s) - 1 }
 
-const proven_numfmt_t proven_numfmt_c = { V("."), V(""), { 0 }, V("-") };
-const proven_numfmt_t proven_numfmt_en = { V("."), V(","), { 3 }, V("-") };
-const proven_numfmt_t proven_numfmt_de = { V(","), V("."), { 3 }, V("-") };
-const proven_numfmt_t proven_numfmt_fr = { V(","), V("\xe2\x80\xaf"), { 3 }, V("-") };
-const proven_numfmt_t proven_numfmt_ch = { V("."), V("\xe2\x80\x99"), { 3 }, V("-") };
-const proven_numfmt_t proven_numfmt_in = { V("."), V(","), { 3, 2 }, V("-") };
+const proven_numfmt_t proven_numfmt_c = { V("."), V(""), { 0 }, V("-"), { 0 }, 0 };
+const proven_numfmt_t proven_numfmt_en = { V("."), V(","), { 3 }, V("-"), { 0 }, 0 };
+const proven_numfmt_t proven_numfmt_de = { V(","), V("."), { 3 }, V("-"), { 0 }, 0 };
+const proven_numfmt_t proven_numfmt_fr = { V(","), V("\xe2\x80\xaf"), { 3 }, V("-"), { 0 }, 0 };
+const proven_numfmt_t proven_numfmt_ch = { V("."), V("\xe2\x80\x99"), { 3 }, V("-"), { 0 }, 0 };
+const proven_numfmt_t proven_numfmt_in = { V("."), V(","), { 3, 2 }, V("-"), { 0 }, 0 };
 
 typedef struct { proven_byte_t *p; proven_size_t cap, n; bool over; } out_t;
 
@@ -28,7 +28,7 @@ static void put_view(out_t *o, proven_u8str_view_t v) { if (v.size) put(o, v.ptr
 
 /* Whether a separator goes before digit `i` (from the left) of an integer part of `n` digits. */
 static bool group_before(const proven_numfmt_t *f, proven_size_t n, proven_size_t i) {
-    if (!f->group.size || !f->grouping[0] || i == 0) return false;
+    if (!f->group.size || !f->grouping[0] || i == 0 || n < (proven_size_t)f->grouping[0] + (f->min_grouping ? f->min_grouping : 1)) return false;
     proven_size_t from_right = n - i, edge = 0;
     for (int k = 0;; ) {
         const proven_u8 g = f->grouping[k];
@@ -37,6 +37,13 @@ static bool group_before(const proven_numfmt_t *f, proven_size_t n, proven_size_
         if (edge > from_right) return false;
         if (k < 3 && f->grouping[k + 1]) k++;            /* else the last size repeats */
     }
+}
+
+/* ASCII digits in f's. */
+static void put_digits(out_t *o, const proven_numfmt_t *f, const char *a, proven_size_t n) {
+    const proven_size_t w = f->digits.size / 10;
+    if (w == 0) { put(o, (const proven_byte_t *)a, n); return; }
+    for (proven_size_t i = 0; i < n; i++) put(o, f->digits.ptr + (proven_size_t)(a[i] - '0') * w, w);
 }
 
 /* ASCII "[-]ddd[.ddd]" (or inf/nan) written with f's conventions. */
@@ -52,11 +59,11 @@ static proven_err_t localize(const proven_numfmt_t *f, const char *a, proven_siz
     else {
         for (proven_size_t k = 0; k < digits; k++) {
             if (group_before(f, digits, k)) put_view(&o, f->group);
-            put(&o, (const proven_byte_t *)a + i + k, 1);
+            put_digits(&o, f, a + i + k, 1);
         }
         if (int_end < n && a[int_end] == '.') {
             put_view(&o, f->decimal);
-            put(&o, (const proven_byte_t *)a + int_end + 1, n - int_end - 1);
+            put_digits(&o, f, a + int_end + 1, n - int_end - 1);
         }
     }
     if (o.over) return PROVEN_ERR_OUT_OF_BOUNDS;
@@ -103,6 +110,17 @@ static bool at(proven_u8str_view_t s, proven_size_t i, proven_u8str_view_t w) {
     return true;
 }
 
+/* The digit at i, f's or ASCII's, and how many bytes it has; -1: none. */
+static int digit_at(const proven_numfmt_t *f, proven_u8str_view_t s, proven_size_t i, proven_size_t *width) {
+    if (i >= s.size) return -1;
+    *width = 1;
+    if (s.ptr[i] >= '0' && s.ptr[i] <= '9') return s.ptr[i] - '0';
+    const proven_size_t w = f->digits.size / 10;
+    *width = w;
+    for (int d = 0; w && d < 10; d++) if (at(s, i, (proven_u8str_view_t){ f->digits.ptr + (proven_size_t)d * w, w })) return d;
+    return -1;
+}
+
 /* The number at the front of s with f's conventions, as ASCII in buf: its length, and the bytes
  * of s taken. 0 when there is none or it is longer than the buffer. */
 static proven_size_t delocalize(const proven_numfmt_t *f, proven_u8str_view_t s, bool frac_ok, char *buf, proven_size_t cap, proven_size_t *taken) {
@@ -112,23 +130,25 @@ static proven_size_t delocalize(const proven_numfmt_t *f, proven_u8str_view_t s,
     else if (at(s, i, f->minus)) { buf[n++] = '-'; i += f->minus.size; }
     else if (i < s.size && s.ptr[i] == '-') { buf[n++] = '-'; i++; }
     const proven_size_t first = n;
+    proven_size_t w = 0;
+    int d;
     for (;;) {
-        if (i < s.size && s.ptr[i] >= '0' && s.ptr[i] <= '9') {
+        if ((d = digit_at(f, s, i, &w)) >= 0) {
             if (n + 1 >= cap) return 0;
-            buf[n++] = (char)s.ptr[i++];
-        } else if (n > first && at(s, i, f->group) && i + f->group.size < s.size
-                   && s.ptr[i + f->group.size] >= '0' && s.ptr[i + f->group.size] <= '9') {
+            buf[n++] = (char)('0' + d);
+            i += w;
+        } else if (n > first && at(s, i, f->group) && digit_at(f, s, i + f->group.size, &w) >= 0) {
             i += f->group.size;                           /* a separator between two digits */
         } else break;
     }
     if (n == first) return 0;
-    if (frac_ok && at(s, i, f->decimal) && i + f->decimal.size < s.size
-        && s.ptr[i + f->decimal.size] >= '0' && s.ptr[i + f->decimal.size] <= '9') {
+    if (frac_ok && at(s, i, f->decimal) && digit_at(f, s, i + f->decimal.size, &w) >= 0) {
         i += f->decimal.size;
         buf[n++] = '.';
-        while (i < s.size && s.ptr[i] >= '0' && s.ptr[i] <= '9') {
+        while ((d = digit_at(f, s, i, &w)) >= 0) {
             if (n + 1 >= cap) return 0;
-            buf[n++] = (char)s.ptr[i++];
+            buf[n++] = (char)('0' + d);
+            i += w;
         }
     }
     *taken = i;

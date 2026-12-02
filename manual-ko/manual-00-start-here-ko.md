@@ -340,7 +340,7 @@ gcc -std=c2x -Iinclude -Iplatform your_program.c src/proven/*.c platform/*.c -o 
 15장, 17장) - 은 v0.111.0부터이며, 나머지 둘 위에 섭니다.
 
 ```text
-gcc -std=c2x -Iinclude -Iplatform -Icrypto/include -Icodec/include -Inet/include -Imath/include -Ilocale/include your_program.c src/proven/*.c platform/*.c crypto/src/*.c crypto/platform/*.c codec/src/*.c codec/platform/*.c net/src/*.c net/platform/*.c math/src/*.c math/src/cm/*.c locale/src/*.c -o your_program
+gcc -std=c2x -Iinclude -Iplatform -Icrypto/include -Icodec/include -Inet/include -Imath/include -Ilocale/include your_program.c src/proven/*.c platform/*.c crypto/src/*.c crypto/platform/*.c codec/src/*.c codec/platform/*.c net/src/*.c net/platform/*.c math/src/*.c math/src/cm/*.c locale/src/*.c locale/src/data/*.c locale/src/names/*.c -o your_program
 ```
 
 헤더 이름은 같고(`#include "proven/sign.h"`, `#include "proven/http.h"`), 디렉터리가 경로에 있으면
@@ -807,7 +807,7 @@ alias 인덱스는 찾아보는 부록이고, 8장은 3장이 주제를 소개�
 | **II — 모든 프로그램이 쓰는 어휘** | [1](manual-01-foundation-ko.md) → [2](manual-02-allocation-ko.md) → [3](manual-03-strings-text-ko.md) | 0장 | 에러를 값으로 다루고, 메모리를 의도적으로 소유하고, 텍스트를 안전하게 담기 |
 | **III — 자료구조** | [4](manual-04-containers-algorithms-ko.md) → [16](manual-16-compression-ko.md) | II부 | array, map, list, ring, 정렬, 검색, 해싱, 인코딩. 압축(gzip, Zstandard, Brotli) |
 | **IV — 텍스트 입출력** | [8](manual-08-fmt-scan-ko.md) | 3장 §3–§4 | 무엇이든 형식화하고 파싱하며, 포매터에 내 타입 가르치기 |
-| **V — 운영체제와 대화하기** | [5](manual-05-hosted-services-ko.md) → [9](manual-09-networking-ko.md) → [10](manual-10-http-ko.md) → [11](manual-11-http-client-server-ko.md) → [12](manual-12-websocket-ko.md) → [13](manual-13-certificates-ko.md) → [14](manual-14-tls-ko.md) → [15](manual-15-event-loop-ko.md) → [17](manual-17-http2-ko.md) → [18](manual-18-calendars-ko.md) | II부 | 파일, 디렉터리, 스트림, 표준 I/O, 시간, 난수, 매핑. 기한이 있는 소켓. URL과 HTTP 메시지. HTTP 클라이언트와 서버. WebSocket. 인증서와 신뢰. TLS. 이벤트 루프와 그 위의 서버. HTTP/2와 HTTP/3 |
+| **V — 운영체제와 대화하기** | [5](manual-05-hosted-services-ko.md) → [9](manual-09-networking-ko.md) → [10](manual-10-http-ko.md) → [11](manual-11-http-client-server-ko.md) → [12](manual-12-websocket-ko.md) → [13](manual-13-certificates-ko.md) → [14](manual-14-tls-ko.md) → [15](manual-15-event-loop-ko.md) → [17](manual-17-http2-ko.md) → [18](manual-18-calendars-ko.md) → [19](manual-19-locales-ko.md) | II부 | 파일, 디렉터리, 스트림, 표준 I/O, 시간, 난수, 매핑. 기한이 있는 소켓. URL과 HTTP 메시지. HTTP 클라이언트와 서버. WebSocket. 인증서와 신뢰. TLS. 이벤트 루프와 그 위의 서버. HTTP/2와 HTTP/3 |
 | **VI — 더 나아가기** | [6](manual-06-execution-and-platform-ko.md) → [freestanding](manual-freestanding-ko.md) | II–V부 | 코루틴, job, 스레드 안전성, 베어메탈, 크로스 빌드 |
 | **부록** | [A](manual-07-alias-xcv-index-ko.md), [B](#13-부록-b-용어집), [C](#14-부록-c-공개-헤더-맵), [D](#15-부록-d-libc-대응표) | — | 찾아보기 |
 
@@ -833,6 +833,7 @@ alias 인덱스는 찾아보는 부록이고, 8장은 3장이 주제를 소개�
 16. [**압축**: DEFLATE, zlib, gzip 양방향, Zstandard 양방향(레벨 열아홉, 사전), Brotli 풀기. HTTP 드라이버의 콘텐츠 코딩](manual-16-compression-ko.md) — *III부; 2장과 4장 다음; 코덱은 프리스탠딩에서 사용 가능*
 17. [**HTTP/2와 HTTP/3**: HPACK, 프레임, 연결 엔진, 이벤트 구동 서버와 클라이언트의 HTTP/2와 HTTP/3, 시험한 것](manual-17-http2-ko.md) — *V부; 10장과 15장 다음*
 18. [**달력**: 하루와, 열여섯 달력에서 그 하루가 갖는 날짜](manual-18-calendars-ko.md) — *V부; 5장 다음*
+19. [**로케일**: 지역마다 다르게 쓰는 숫자·돈·날짜·시각, 여러 지역을 동시에](manual-19-locales-ko.md) — *V부; 18장 다음*
 
 **3장과 8장은 둘 다 포매터와 스캐너를 다루며, 이 분담은 의도적입니다.** 3장은 문자열과 나란히 이들을
 소개하며, 일상적인 경우와 생산성을 내기에 충분한 만큼을 담습니다. 8장은 완전한 레퍼런스입니다. 전체
@@ -984,6 +985,7 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | `float_math.h` | binary64·binary32 `exp`, `exp2`, `exp10`, `expm1`, `log`, `log2`, `log10`, `log1p`, `pow`, `cbrt`, `hypot`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `tgamma`, `lgamma`, `sinpi`, `cospi`, `tanpi`, `rsqrt`, `pown`, `rootn`, `compoundn`, 올바른 반올림: 모든 타깃에서 같은 비트 | 챕터 8 |
 | `complex.h` | 두 값의 쌍인 복소수, binary64·binary32: 사칙연산, `abs`, `arg`, `exp`, `log`, `pow`, `sqrt`, 삼각함수와 쌍곡선함수, 그 역함수, Annex G의 분지 절단과 특수값; 모든 타깃에서 같은 비트 | 챕터 8 |
 | `calendar.h` | 달력: 하루가 열여섯 달력에서 갖는 날짜와 그 반대 | 챕터 18 |
+| `locale.h`, `locale_ready.h` | 숫자·돈·날짜·시각을 지역마다 쓰는 방식을, 넘겨주는 객체로 | 챕터 19 |
 | `float_config.h` | Float 엔진 튜닝 (`PROVEN_FLOAT_BIGINT_LIMBS`, 정밀도 상한) | 챕터 6, 8 |
 | `array.h` | 제네릭 growable 벡터 | 챕터 4 |
 | `list.h` | 침입형(intrusive) 이중 연결 리스트 | 챕터 4 |
@@ -1056,6 +1058,7 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | `strtod` | `proven_parse_f64_ascii` | 올바르게 반올림하고, 로케일에 영향받지 않으며, `errno`를 쓰지 않습니다. [챕터 8](manual-08-fmt-scan-ko.md) |
 | `sqrt`, `floor`, `fmod`, `fma`, `+ - * /` | `proven_float_sqrt`, `_floor`, `_fmod`, `_fma`, `_add` ... (`float_ops.h`) | FPU가 있든 없든, 어떤 타깃과 컴파일러 플래그에서든 같은 비트를 냅니다. [챕터 8](manual-08-fmt-scan-ko.md) |
 | `remainder`, `nextafter`, `modf`, `ilogb`, `fdim`, `llround` ... | `proven_float_remainder`, `_nextafter`, `_modf`, `_ilogb`, `_fdim`, `_round_to_i64` ... (`float_ops.h`) | 정확하고 어디서나 같은 비트이며, 범위 밖 정수는 오류입니다. [챕터 8](manual-08-fmt-scan-ko.md) |
+| `setlocale`, `strftime`, `localeconv` | `proven_locale_t`와 `proven_locale_date`, `_money`, ... (`locale.h`) | 호출에 넘기는 객체이며 여럿을 동시에 쓴다. [19장](manual-19-locales-ko.md) |
 | `setlocale`, `localeconv`(수에 대해) | `proven_numfmt_t`와 `proven_numfmt_f64`, `_parse_f64` ... (`numfmt.h`) | 표기는 프로세스 상태가 아니라 호출 하나에 넘기는 값입니다. [챕터 8](manual-08-fmt-scan-ko.md) |
 | `fesetround`, `fetestexcept` | `proven_float_env_t`와 `proven_float_env_add` ... (`float_env.h`) | 방향과 플래그는 프로세서의 상태가 아니라 넘기는 값입니다. [챕터 8](manual-08-fmt-scan-ko.md) |
 | `exp`, `exp2`, `exp10`, `expm1`, `log`, `log2`, `log10`, `log1p`, `pow`, `cbrt`, `hypot`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `tgamma`, `lgamma`, `sinpi`, `cospi`, `tanpi`, `rsqrt`, `pown`, `rootn`, `compoundn` | `proven_float_exp` ... (`float_math.h`), `float`에는 `proven_float32_*` | 올바르게 반올림하므로 모든 빌드가 같은 비트를 내며, `errno`를 쓰지 않습니다. [챕터 8](manual-08-fmt-scan-ko.md) |
@@ -1085,7 +1088,7 @@ Freestanding 모드는 OS 기반 서비스를 제거한 축소된 서브셋을 �
 | **II** | [1](manual-01-foundation-ko.md) → [2](manual-02-allocation-ko.md) → [3](manual-03-strings-text-ko.md) | 에러, 메모리, 텍스트: 모든 프로그램이 쓰는 것 |
 | **III** | [4](manual-04-containers-algorithms-ko.md) → [16](manual-16-compression-ko.md) | 배열, 맵, 리스트, 링, 정렬, 해싱, 인코딩. 그다음 압축 |
 | **IV** | [8](manual-08-fmt-scan-ko.md) | 챕터 3이 소개한 뒤의, 형식화와 파싱 전체 |
-| **V** | [5](manual-05-hosted-services-ko.md) → [9](manual-09-networking-ko.md) → [10](manual-10-http-ko.md) → [11](manual-11-http-client-server-ko.md) → [12](manual-12-websocket-ko.md) → [13](manual-13-certificates-ko.md) → [14](manual-14-tls-ko.md) → [15](manual-15-event-loop-ko.md) → [17](manual-17-http2-ko.md) → [18](manual-18-calendars-ko.md) | 파일, 스트림, 표준 I/O, 시간, 난수, 매핑. 그다음 소켓. 그다음 URL과 HTTP. 그다음 클라이언트와 서버. 그다음 WebSocket. 그다음 인증서. 그다음 TLS. 그다음 이벤트 루프. 그다음 HTTP/2와 HTTP/3 |
+| **V** | [5](manual-05-hosted-services-ko.md) → [9](manual-09-networking-ko.md) → [10](manual-10-http-ko.md) → [11](manual-11-http-client-server-ko.md) → [12](manual-12-websocket-ko.md) → [13](manual-13-certificates-ko.md) → [14](manual-14-tls-ko.md) → [15](manual-15-event-loop-ko.md) → [17](manual-17-http2-ko.md) → [18](manual-18-calendars-ko.md) → [19](manual-19-locales-ko.md) | 파일, 스트림, 표준 I/O, 시간, 난수, 매핑. 그다음 소켓. 그다음 URL과 HTTP. 그다음 클라이언트와 서버. 그다음 WebSocket. 그다음 인증서. 그다음 TLS. 그다음 이벤트 루프. 그다음 HTTP/2와 HTTP/3 |
 | **VI** | [6](manual-06-execution-and-platform-ko.md) → [freestanding](manual-freestanding-ko.md) | 코루틴, job, 스레드 안전성, 베어메탈, 크로스 빌드 |
 | **부록** | [A: alias 인덱스](manual-07-alias-xcv-index-ko.md), 위의 B와 D | 찾아보기 |
 

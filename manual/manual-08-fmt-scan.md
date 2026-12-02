@@ -1,4 +1,4 @@
-# Chapter 8: Formatting and Scanning (v0.127.0)
+# Chapter 8: Formatting and Scanning (v0.128.0)
 
 **Part IV - Text in and out. Prerequisite: [Chapter 3](manual-03-strings-text.md) section 3-section 4.**
 **After this chapter** you can format any value, teach the formatter a type of your own, parse
@@ -793,7 +793,8 @@ call, never as process state (C's `setlocale` changes every `printf` of the prog
 | `proven_numfmt_parse_i64`, `_parse_f64` | read them back: separators only between digits, one mark |
 
 A `proven_numfmt_t` is the decimal mark, the group separator (any UTF-8), the group sizes from
-the right (`{3}`, or India's `{3, 2}`), and the minus sign. Presets: `proven_numfmt_c`, `_en`,
+the right (`{3}`, or India's `{3, 2}`), the minus sign, and, zero where they are ASCII's and one, the
+ten digits and how many must stand before the first separator. Presets: `proven_numfmt_c`, `_en`,
 `_de`, `_fr` (a narrow no-break space), `_ch` (a right single quotation mark) and `_in`. Writing
 refuses rather than truncates. Dates have their own value, `proven_time_locale_t` (chapter 5).
 
@@ -838,7 +839,7 @@ int main(void) {
                     "the number at the front of a line");
 
     /* A convention of your own: groups of four, a space, and the minus sign U+2212. */
-    const proven_numfmt_t wan = { PROVEN_LIT("."), PROVEN_LIT(" "), { 4 }, PROVEN_LIT("\xe2\x88\x92") };
+    const proven_numfmt_t wan = { .decimal = PROVEN_LIT("."), .group = PROVEN_LIT(" "), .grouping = { 4 }, .minus = PROVEN_LIT("\xe2\x88\x92") };
     EXAMPLE_REQUIRE(proven_numfmt_i64(&wan, -123456789, (proven_mem_mut_t){ buf, sizeof buf }, &n) == PROVEN_OK
                     && proven_u8str_view_eq(proven_u8str_view_from_bytes(buf, n), PROVEN_LIT("\xe2\x88\x92" "1 2345 6789")), "grouped by ten thousands");
 

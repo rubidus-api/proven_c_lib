@@ -1049,6 +1049,7 @@ static bool check_manual_code_blocks(const char *compiler, const char *standard_
         "manual/manual-16-compression.md",
         "manual/manual-17-http2.md",
         "manual/manual-18-calendars.md",
+        "manual/manual-19-locales.md",
         "manual/manual-freestanding.md",
     };
 
@@ -1654,7 +1655,7 @@ int main(int argc, char **argv)
     if (!mkdir_p_safe(build_dir)) return 1;
 
     // Subdirs
-    static const char *subdirs[] = {"src", "src/proven", "platform", "crypto", "crypto/src", "crypto/platform", "codec", "codec/src", "codec/platform", "net", "net/src", "net/platform", "math", "math/src", "math/src/cm", "locale", "locale/src", "tests", "manual", "manual/examples",
+    static const char *subdirs[] = {"src", "src/proven", "platform", "crypto", "crypto/src", "crypto/platform", "codec", "codec/src", "codec/platform", "net", "net/src", "net/platform", "math", "math/src", "math/src/cm", "locale", "locale/src", "locale/src/data", "locale/src/names", "tests", "manual", "manual/examples",
                                     "manual/examples/en", "manual/examples/ko"};
     for (size_t i = 0; i < NOB_ARRAY_LEN(subdirs); ++i) {
         char buf[256];

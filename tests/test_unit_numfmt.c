@@ -41,7 +41,7 @@ int main(void) {
         ok &= proven_numfmt_f64(&proven_numfmt_en, 0.125, 2, out, &n) == PROVEN_OK && eq(buf, n, "0.12");     /* a tie, to even */
         ok &= proven_numfmt_f64(&proven_numfmt_de, -0.5, 0, out, &n) == PROVEN_OK && eq(buf, n, "-0");
         ok &= proven_numfmt_f64(&proven_numfmt_en, 1.0 / 0.0, 2, out, &n) == PROVEN_OK && eq(buf, n, "inf");
-        const proven_numfmt_t mine = { PROVEN_LIT("."), PROVEN_LIT(" "), { 4 }, PROVEN_LIT("\xe2\x88\x92") };     /* U+2212 minus */
+        const proven_numfmt_t mine = { .decimal = PROVEN_LIT("."), .group = PROVEN_LIT(" "), .grouping = { 4 }, .minus = PROVEN_LIT("\xe2\x88\x92") };     /* U+2212 minus */
         ok &= proven_numfmt_i64(&mine, -123456789, out, &n) == PROVEN_OK && eq(buf, n, "\xe2\x88\x92" "1 2345 6789");
         PROVEN_TEST_ASSERT(ok, "every preset, grouping of 3 and 3-then-2 and 4, a UTF-8 minus, ties, inf", "");
         proven_byte_t small[5];

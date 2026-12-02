@@ -1,4 +1,4 @@
-# Proven Freestanding Mode (v0.127.0)
+# Proven Freestanding Mode (v0.128.0)
 
 **Part VI - Going further. Prerequisites: Parts II-V, and
 [Chapter 6](manual-06-execution-and-platform.md).**
@@ -224,6 +224,7 @@ on every release, not asserted in this table.
 | `float_math.h` | Available | the 35 functions of chapter 8 - `exp` ... `atanh`, `erf` ... `lgamma`, `sinpi` ... `compoundn` (RFC-0056, RFC-0058) - correctly rounded: the integer path in a freestanding build (no FPU, no soft-float runtime; up to about 8.8 KiB of stack, measured on Cortex-M3 with clang -O2, and about 79 KB of code and tables in `float_math.o`, less what the link drops), or the CORE-MATH FPU path on AArch64, on WebAssembly (with the 128-bit helpers it needs, weak) and on x86-64 built for FMA and AVX2; the same bits either way. `PROVEN_FLOAT_MATH_SMALL=1` leaves the FPU path's code and tables out. |
 | `complex.h` | Available | complex numbers (RFC-0058): pure computation on `float_ops.h` and `float_math.h`, so the same bits as a hosted build; no `_Complex` type needed. |
 | `calendar.h` | Available | sixteen calendars (chapter 18): pure computation and tables, no allocation |
+| `locale.h` | Available | chapter 19: pure computation and tables; the factory and the file reader allocate through the caller's allocator |
 | `time.h` | Limited | Core datetime formatting can compile; real PAL time is excluded. |
 | `heap.h` | Stub | `proven_heap_allocator()` returns an invalid allocator. |
 | `fs.h`, `thread.h`, `stream.h`, `net.h`, `http_client.h`, `http_server.h`, `loop.h`, `stop.h`, `http_event.h`, `ws_event.h`, `http_event_client.h`, `ws_conn.h`, `mmap.h`, `sysio.h`, `job.h` | Excluded | Require hosted PAL services. |

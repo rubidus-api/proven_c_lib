@@ -39,7 +39,7 @@ int main(void) {
                     "the number at the front of a line");
 
     /* 직접 정한 표기: 네 자리씩, 공백, 그리고 빼기 기호 U+2212. */
-    const proven_numfmt_t wan = { PROVEN_LIT("."), PROVEN_LIT(" "), { 4 }, PROVEN_LIT("\xe2\x88\x92") };
+    const proven_numfmt_t wan = { .decimal = PROVEN_LIT("."), .group = PROVEN_LIT(" "), .grouping = { 4 }, .minus = PROVEN_LIT("\xe2\x88\x92") };
     EXAMPLE_REQUIRE(proven_numfmt_i64(&wan, -123456789, (proven_mem_mut_t){ buf, sizeof buf }, &n) == PROVEN_OK
                     && proven_u8str_view_eq(proven_u8str_view_from_bytes(buf, n), PROVEN_LIT("\xe2\x88\x92" "1 2345 6789")), "grouped by ten thousands");
 

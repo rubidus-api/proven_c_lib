@@ -1,4 +1,4 @@
-# Proven C Library Complete Manual (v0.127.0)
+# Proven C Library Complete Manual (v0.128.0)
 
 The manual of `proven`, an attempt to rebuild the C library from the bottom up in a modern style for C23 and after (chapter 0, section 6). Every chapter is one file under `manual/`;
 the Korean edition mirrors it under [`manual-ko/`](../manual-ko/manual-ko.md).
@@ -23,6 +23,7 @@ the Korean edition mirrors it under [`manual-ko/`](../manual-ko/manual-ko.md).
 - [Chapter 16 - Compression](manual-16-compression.md)
 - [Chapter 17 - HTTP/2 and HTTP/3: frames, header compression, the event-driven drivers](manual-17-http2.md)
 - [Chapter 18 - Calendars](manual-18-calendars.md)
+- [Chapter 19 - Locales](manual-19-locales.md)
 - [Chapter 6 - Execution and platform](manual-06-execution-and-platform.md)
 - [Freestanding](manual-freestanding.md)
 - [Appendix A - Alias index](manual-07-alias-xcv-index.md)
@@ -31,7 +32,7 @@ the Korean edition mirrors it under [`manual-ko/`](../manual-ko/manual-ko.md).
 
 - Author: rubidus - [rubidus@gmail.com](mailto:rubidus@gmail.com)
 - Repository: [github.com/rubidus-api/proven_c_lib](https://github.com/rubidus-api/proven_c_lib)
-- Edition: v0.127.0
+- Edition: v0.128.0
 - License: MIT - Copyright (c) 2026 rubidus-api. The library and this manual are under the same
   license; the text is in `LICENSE` at the repository root.
 - Every code example in this manual is compiled, and the quoted ones are run, by the build.

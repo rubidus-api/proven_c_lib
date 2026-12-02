@@ -1,4 +1,4 @@
-# Chapter 8: Formatting and Scanning (v0.127.0)
+# Chapter 8: Formatting and Scanning (v0.128.0)
 
 이 장은 `fmt.h`와 `scan.h`에 대한 상세 레퍼런스다.
 Chapter 3은 더 짧은 개요와 일상적인 예제를 제공한다.
@@ -762,7 +762,8 @@ int main(void) {
 | `proven_numfmt_parse_i64`, `_parse_f64` | 다시 읽기: 구분 기호는 숫자 사이에만, 소수점은 하나 |
 
 `proven_numfmt_t`는 소수점, 자릿수 구분 기호(UTF-8 무엇이든), 오른쪽부터의 묶음 크기(`{3}`, 또는 인도식
-`{3, 2}`), 빼기 기호로 이루어진다. 미리 정한 값은 `proven_numfmt_c`, `_en`, `_de`, `_fr`(좁은 줄바꿈 없는
+`{3, 2}`), 빼기 기호, 그리고 열 개의 숫자와 첫 구분 기호 앞에 있어야 할 자릿수(0이면 ASCII 숫자와 1)로
+이루어진다. 미리 정한 값은 `proven_numfmt_c`, `_en`, `_de`, `_fr`(좁은 줄바꿈 없는
 공백), `_ch`(오른쪽 작은따옴표), `_in`이다. 쓸 때는 자르지 않고 거부한다. 날짜에는 따로 값
 `proven_time_locale_t`가 있다(5장).
 
@@ -807,7 +808,7 @@ int main(void) {
                     "the number at the front of a line");
 
     /* 직접 정한 표기: 네 자리씩, 공백, 그리고 빼기 기호 U+2212. */
-    const proven_numfmt_t wan = { PROVEN_LIT("."), PROVEN_LIT(" "), { 4 }, PROVEN_LIT("\xe2\x88\x92") };
+    const proven_numfmt_t wan = { .decimal = PROVEN_LIT("."), .group = PROVEN_LIT(" "), .grouping = { 4 }, .minus = PROVEN_LIT("\xe2\x88\x92") };
     EXAMPLE_REQUIRE(proven_numfmt_i64(&wan, -123456789, (proven_mem_mut_t){ buf, sizeof buf }, &n) == PROVEN_OK
                     && proven_u8str_view_eq(proven_u8str_view_from_bytes(buf, n), PROVEN_LIT("\xe2\x88\x92" "1 2345 6789")), "grouped by ten thousands");
 

@@ -96,6 +96,13 @@ hard-to-round cases (the same project and licence); their expected results were 
 GNU MPFR. The integer path in `math/src/float_math.c` and its constants
 (`scripts/generate_float_math_consts.py`) are this repository's own.
 
+## Unicode CLDR
+
+`locale/src/data/`, `locale/src/names/`, `locale/src/locale_list_ready.h`, `locale/src/locale_tables.h` and
+`locale/include/proven/locale_ready.h` are generated (`scripts/generate_locale_data.py`) from the Unicode Common
+Locale Data Repository 49.0.0 (the cldr-json packages), (c) Unicode, Inc., under the Unicode License V3 given below.
+The packages themselves are not included.
+
 ## Umm al-Qura month lengths (ICU)
 
 `hi_umalqura` in `locale/src/calendar_hijri_tables.h` is ICU's UMALQURA_MONTHLENGTH

@@ -18,6 +18,18 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.128.0] - 2026-12-02
+
+### Added
+
+- `locale.h` in proven_locale: places' ways of writing dates, times, numbers, percent and money as objects that are
+  passed, all 657 of CLDR 49. There is no current locale: several are alive at once, in threads and in one line.
+  Ready ones are `const` and need no allocation; `proven_locale_create` makes one from a source by its tag and the
+  caller's options, in one block that depends on nothing. Sources: a list, all, a chain, a file, or the program's own.
+  The words of eleven other calendars, where they are named.
+- `proven_numfmt_t` gains `digits` and `min_grouping` at its end; zero is what it was. Reading takes its digits too. A
+  positional initializer of it still compiles, with a warning under `-Wextra`: name its fields.
+
 ## [0.127.0] - 2026-12-01
 
 ### Added

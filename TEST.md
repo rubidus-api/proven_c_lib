@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.127.0)
+# proven Test Matrix (v0.128.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 156 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 157 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -345,12 +345,12 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
-Last run, 2026-12-01, Windows 11 test VM (v0.127.0): x86-64 436 PASS, 0 FAIL, 11 SKIP; i686 436 PASS, 0 FAIL, 11 SKIP. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
+Last run, 2026-12-03, Windows 11 test VM (v0.128.0): x86-64 439 PASS, 0 FAIL, 11 SKIP; i686 439 PASS, 0 FAIL, 11 SKIP. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
 ## Test catalog
 
 
-The hosted full run builds and executes 229 registered tests plus the 218 runnable manual examples - 447 executables in all. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 242 test files: the 229 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 230 registered tests plus the 220 runnable manual examples - 450 executables in all. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 243 test files: the 230 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -1187,6 +1187,22 @@ Sub-checks:
 - A child of `fork` does not reach this loop (POSIX); a `read` the signal came into goes on.
 
 Failure tip: inspect `net/src/stop.c` and `net/platform/proven_sys_stop.c`.
+
+### `tests/test_unit_locale` - locales
+
+RFC-0065's `locale.h`. Run under TSan too. What all 657 locales write was compared with ICU outside the suite, on the data of the CLDR ICU has.
+
+Sub-checks:
+
+- Ready locales: dates, times, money, percent, digits read back, names, weeks, hours, currencies.
+- Refusals: every room too small, arguments, a calendar's day without an answer.
+- Sources and tags: a list, all, one and then the other; case, parents, scripts, default regions, `exact`, what is no tag.
+- The factory: options, the tag's `-u-` part, what cannot be had, no memory, and an object whose source is wiped.
+- Other calendars in their languages: Hebrew leap years and numerals, Chinese and Korean leap months and days, eras; every month in eight languages.
+- A file: read, outlived, cut at every byte, every byte changed to five values and what is taken used.
+- In a line of text, two places; four threads with two locales; a digest of what every locale writes, ready and made.
+
+Failure tip: inspect `locale/src/locale*.c`; the data is `scripts/generate_locale_data.py`'s.
 
 ### `tests/test_unit_loop` - the event loop
 

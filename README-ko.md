@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) — **Proven C library v0.127.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.127.0/proven_c_lib-v0.127.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.127.0/proven_c_lib-v0.127.0-en-manual.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.127.0/proven_c_lib-v0.127.0-ko-manual.pdf)
+**한국어** | [English](README.md) — **Proven C library v0.128.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.128.0/proven_c_lib-v0.128.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.128.0/proven_c_lib-v0.128.0-en-manual.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.128.0/proven_c_lib-v0.128.0-ko-manual.pdf)
 
 # Proven C library
 
@@ -35,7 +35,7 @@ C 책을 한 권 뗐다고 해 봅시다. 포인터도, `malloc`도, `printf`도
 짧은 프로그램 아홉 개가 출력, 길이를 아는 문자열, 값으로 오는 오류, allocator, arena, 컨테이너, 파일을
 하나씩 더해 갑니다. 다 읽은 뒤에는 0장으로 가면 됩니다.
 
-- 버전: proven_c_lib-v0.127.0 · 표준: C23 · 라이선스: MIT
+- 버전: proven_c_lib-v0.128.0 · 표준: C23 · 라이선스: MIT
 - 버전은 시맨틱 버전 `MAJOR.MINOR.PATCH`이며 v0.0.1(2026-09-04)부터 시작합니다. 그 이전 릴리스는
   날짜 기반 번호(`v26.MM.DDx`)이고, 발표된 그대로 둡니다.
 - `*_internal`이나 `*_impl`로 끝나는 함수 일곱 개는 매크로가 호출하기 때문에 공개 헤더에 있습니다.
@@ -702,7 +702,7 @@ HTTP/1.1, HTTP/2, QUIC 위의 HTTP/3, WebSocket, server-sent events입니다. **
 `log10`, `log1p`, `pow`, `cbrt`, `hypot`, 삼각함수와 쌍곡선함수, 그 역함수), 값으로 다루는 부동소수점 환경
 (`float_env.h`), 복소수(`complex.h`)로, 모든 타깃에서 같은
 비트를 내며 FPU가 없어도 됩니다(십진 파싱과 출력은 base에 남습니다). **proven_locale** - `locale/` - 은 호출에 넘기는
-객체로서의 달력 열여섯 개(`calendar.h`)이며, 지역에 따라 달라지는 나머지는 앞으로 더해집니다.
+객체로서의 달력 열여섯 개(`calendar.h`)와, 숫자·돈·날짜·시각을 지역마다 쓰는 방식(`locale.h`: CLDR의 로케일 657개)입니다. 현재 로케일은 없습니다.
 각 라이브러리는 아래쪽 라이브러리의 공개 헤더 말고는 아무것도 쓰지 않습니다(테스트가 그 선을 지킵니다).
 crypto, codec, math, locale은 base 위에만 서고, 네트워크 라이브러리는 base, crypto, codec 위에 서며, base는
 어느 쪽도 모릅니다.

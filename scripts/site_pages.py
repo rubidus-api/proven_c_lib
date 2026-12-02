@@ -48,6 +48,7 @@ TITLES = {
         'manual-16-compression': '16 · Compression',
         'manual-17-http2': '17 · HTTP/2 and HTTP/3',
         'manual-18-calendars': '18 · Calendars',
+        'manual-19-locales': '19 · Locales',
         'manual-freestanding': 'Freestanding',
     },
     'ko': {
@@ -72,6 +73,7 @@ TITLES = {
         'manual-16-compression': '16 · 압축',
         'manual-17-http2': '17 · HTTP/2와 HTTP/3',
         'manual-18-calendars': '18 · 달력',
+        'manual-19-locales': '19 · 로케일',
         'manual-freestanding': '프리스탠딩',
     },
 }
@@ -80,7 +82,7 @@ TITLES = {
 # alias index last, because it is a lookup table rather than something anyone reads through.
 ORDER = ['index', 'manual-t-tutorial', 'manual-00-start-here', 'manual-01-foundation', 'manual-02-allocation',
          'manual-03-strings-text', 'manual-04-containers-algorithms', 'manual-08-fmt-scan',
-         'manual-05-hosted-services', 'manual-09-networking', 'manual-10-http', 'manual-11-http-client-server', 'manual-12-websocket', 'manual-13-certificates', 'manual-14-tls', 'manual-15-event-loop', 'manual-16-compression', 'manual-17-http2', 'manual-18-calendars',
+         'manual-05-hosted-services', 'manual-09-networking', 'manual-10-http', 'manual-11-http-client-server', 'manual-12-websocket', 'manual-13-certificates', 'manual-14-tls', 'manual-15-event-loop', 'manual-16-compression', 'manual-17-http2', 'manual-18-calendars', 'manual-19-locales',
          'manual-06-execution-and-platform',
          'manual-freestanding', 'manual-07-alias-xcv-index']
 

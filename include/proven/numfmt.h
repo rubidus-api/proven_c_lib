@@ -18,7 +18,7 @@
  * proven_time_locale_t (time.h).
  *
  * Writing refuses rather than truncates: PROVEN_ERR_OUT_OF_BOUNDS when `out` is too small, and
- * then nothing in it is to be used. Reading takes the sign, digits with group separators between
+ * then nothing in it is to be used. Reading takes the sign, digits (its own, or ASCII's) with group separators between
  * them in the integer part, and one decimal mark; no whitespace is skipped.
  */
 
@@ -29,6 +29,8 @@ typedef struct {
      *  the list and the last size repeats; {0} groups nothing. */
     proven_u8 grouping[4];
     proven_u8str_view_t minus;     /**< the minus sign: "-", or U+2212 */
+    proven_u8str_view_t digits;    /**< the ten digits 0 to 9, UTF-8, each as long as the first; empty for ASCII's */
+    proven_u8 min_grouping;        /**< digits that must stand before the first separator: 2 leaves 1234 whole; 0 is 1 */
 } proven_numfmt_t;
 
 /** @brief No grouping, "." and "-": what `{}` writes. */
