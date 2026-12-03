@@ -1,4 +1,4 @@
-[한국어](README-ko.md) | **English** - **Proven C library v0.128.0** - [Pages](https://rubidus-api.github.io/proven_c_lib/) - [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.128.0/proven_c_lib-v0.128.0.zip) | [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.128.0/proven_c_lib-v0.128.0-en-manual.pdf) | [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.128.0/proven_c_lib-v0.128.0-ko-manual.pdf)
+[한국어](README-ko.md) | **English** - **Proven C library v0.129.0** - [Pages](https://rubidus-api.github.io/proven_c_lib/) - [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.129.0/proven_c_lib-v0.129.0.zip) | [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.129.0/proven_c_lib-v0.129.0-en-manual.pdf) | [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.129.0/proven_c_lib-v0.129.0-ko-manual.pdf)
 
 # Proven C library
 
@@ -39,7 +39,7 @@ than looked up.
 programs, each adding one idea: printing, text with a length, errors as values, allocators, arenas,
 a container and a file. Chapter 0 is the place to go after it.
 
-- Version: proven_c_lib-v0.128.0 | Standard: C23 | License: MIT
+- Version: proven_c_lib-v0.129.0 | Standard: C23 | License: MIT
 - Versions are semantic, `MAJOR.MINOR.PATCH`, from v0.0.1 (2026-09-04); the releases before it carry
   date-based numbers (`v26.MM.DDx`) and stay as they were published.
 - Seven functions named `*_internal` or `*_impl` sit in public headers because macros call them;
@@ -736,8 +736,9 @@ math.h's transcendental functions correctly rounded (`float_math.h`: `exp`, `exp
 hyperbolic functions and their inverses), the floating-point environment as a value
 (`float_env.h`) and complex numbers (`complex.h`), with the same
 bits on every target and no FPU needed (decimal parsing and formatting stay in the base). **proven_locale** - `locale/` - is calendars
-(`calendar.h`: sixteen of them) and places' ways of writing numbers, money, dates and times (`locale.h`: CLDR's 657
-locales) as objects that are passed, with no current one. Each uses nothing of the ones below it but their public headers
+(`calendar.h`: sixteen of them) and places' ways of writing numbers, money, dates and times, plural forms, ICU
+MessageFormat messages, lists and times from now (`locale.h`: CLDR's 657 locales) as objects that are passed, with no
+current one. Each uses nothing of the ones below it but their public headers
 (tests hold those lines): crypto, codec, math and locale stand on the base alone, the network library on
 the base, crypto and codec, and the base knows nothing of any of them.
 

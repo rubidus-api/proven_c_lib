@@ -1,7 +1,7 @@
 #include "proven_internal_locale.h"
 #include "proven/utf.h"
 
-/* "PVLOCALE", then little-endian: format (1), how many locales, how many bytes of them. Each: the tag's length (1
+/* "PVLOCALE", then little-endian: format (1, or 2 with strings LOC_PLURALS to LOC_RELATIVE), how many locales, how many bytes of them. Each: the tag's length (1
  * byte), its parent's number (2; 0xffff: none), how many strings (2), how many bytes of text (4); the tag, the
  * strings' numbers (1 each, rising), where each begins (2 each), the text, each string ended by 0. A parent comes
  * before its children, so there is no circle. */
@@ -36,8 +36,8 @@ static bool read_one(in_t *in, one_t *o) {
     return !in->bad;
 }
 
-static bool one_ok(const one_t *o, proven_u32 before) {
-    if (o->tag_n < 2 || o->tag_n > 63 || o->count > LOC_COUNT || o->text_n > 65536) return false;
+static bool one_ok(const one_t *o, proven_u32 before, proven_u32 ids) {
+    if (o->tag_n < 2 || o->tag_n > 63 || o->count > ids || o->text_n > 65536) return false;
     if (o->parent != 0xffff && o->parent >= before) return false;
     for (proven_u32 i = 0; i < o->tag_n; ++i) {
         const proven_byte_t c = o->tag[i];
@@ -47,7 +47,7 @@ static bool one_ok(const one_t *o, proven_u32 before) {
     if (o->text_n == 0 || o->text[o->text_n - 1] != 0) return false;
     for (proven_u32 i = 0; i < o->count; ++i) {
         const proven_u32 at = o->at[2 * i] | (proven_u32)o->at[2 * i + 1] << 8;
-        if (o->ids[i] >= LOC_COUNT || (i > 0 && o->ids[i] <= o->ids[i - 1]) || at >= o->text_n) return false;
+        if (o->ids[i] >= ids || (i > 0 && o->ids[i] <= o->ids[i - 1]) || at >= o->text_n) return false;
         if (at > 0 && o->text[at - 1] != 0) return false;
     }
     proven_size_t bad = 0;
@@ -63,13 +63,14 @@ proven_err_t proven_locale_file_open(proven_allocator_t alloc, proven_mem_view_t
     for (int i = 0; m && i < 8; ++i) if (m[i] != magic[i]) in.bad = true;
     const proven_u32 format = number(&in, 4), count = number(&in, 4), size = number(&in, 4);
     if (in.bad) return PROVEN_ERR_INVALID_FORMAT;
-    if (format != 1) return PROVEN_ERR_UNSUPPORTED;
+    if (format != 1 && format != 2) return PROVEN_ERR_UNSUPPORTED;
+    const proven_u32 ids = format == 1 ? LOC_PLURALS : LOC_COUNT;
     if (size != in.n - in.i || count == 0 || count > 0xffff) return PROVEN_ERR_INVALID_FORMAT;
     const proven_size_t from = in.i;
     proven_size_t tags = 0, offsets = 0, text = 0;
     one_t o;
     for (proven_u32 i = 0; i < count; ++i) {
-        if (!read_one(&in, &o) || !one_ok(&o, i)) return PROVEN_ERR_INVALID_FORMAT;
+        if (!read_one(&in, &o) || !one_ok(&o, i, ids)) return PROVEN_ERR_INVALID_FORMAT;
         tags += o.tag_n + o.count;
         offsets += o.count;
         text += o.text_n;

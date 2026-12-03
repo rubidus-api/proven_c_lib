@@ -18,6 +18,10 @@ enum {
     LOC_LATN_DECIMAL, LOC_LATN_GROUP, LOC_LATN_MINUS, LOC_LATN_PERCENT,
     LOC_MONEY_DECIMAL, LOC_MONEY_GROUP, LOC_PERIODS,      /* 24 names, each ended by 1; mostly empty */
     LOC_CURRENCY, LOC_FIRST_DAY, LOC_HOURS, LOC_REGION, LOC_SCRIPT, LOC_SYMBOLS,
+    /* RFC-0066, fields each ended by 1. Plurals: the cardinal program, the ordinal program, ranges (start, end,
+     * result: one of "zotfmx" each). Lists: [and, and short, and narrow, or ..., unit ...][start, middle, end, two].
+     * Relative: [year, quarter, month, week, day, hour, minute, second][-2..2 words, future by form, past by form]. */
+    LOC_PLURALS, LOC_LISTS, LOC_RELATIVE,
     LOC_COUNT,
     /* Of another calendar, in a made locale: proven_locale_names_t's. */
     LOC_X_MONTHS = 180,        /* [format, stand-alone][wide, abbreviated][14]: by number; the 14th is Adar of a leap year */
@@ -26,6 +30,8 @@ enum {
     LOC_TOTAL = 255
 };
 
+static_assert(LOC_COUNT == LOC_X_MONTHS, "a locale's own strings end where another calendar's begin");
+
 /* A string of a locale's, its own or the nearest parent's; empty when there is none. */
 proven_u8str_view_t loc_get(const proven_locale_t *l, int id);
 
@@ -33,5 +39,9 @@ typedef struct { proven_byte_t *p; proven_size_t cap, n; bool over; } loc_out_t;
 void loc_put(loc_out_t *o, proven_u8str_view_t v);
 /* A number of at least `width` digits, in the locale's. */
 void loc_put_number(loc_out_t *o, const proven_numfmt_t *f, proven_u32 v, int width);
+/* The k-th field, each ended by 1, of a string; empty when there are fewer. */
+proven_u8str_view_t loc_field(proven_u8str_view_t s, proven_size_t k);
+/* What loc_out_t ended as: PROVEN_ERR_OUT_OF_BOUNDS if it ran over. */
+proven_err_t loc_done(const loc_out_t *o, proven_size_t *written);
 
 #endif

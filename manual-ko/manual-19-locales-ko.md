@@ -2,8 +2,8 @@
 
 **5부 — 운영체제와 대화하기. 선행 조건: 로케일을 만들 때 쓰는 할당자(allocator)는
 [2장](manual-02-allocation-ko.md), 달력은 [18장](manual-18-calendars-ko.md).**
-**이 장을 마치면** 숫자와 돈, 날짜와 시각을 그 지역이 쓰는 대로, 여러 지역을 동시에 쓸 수 있고, 자료가 어디서
-오는지 말할 수 있다.
+**이 장을 마치면** 숫자와 돈, 날짜와 시각을 그 지역이 쓰는 대로, 여러 지역을 동시에 쓸 수 있고, 수에 붙는 말과
+문장을 지역마다의 방식으로 쓸 수 있으며, 자료가 어디서 오는지 말할 수 있다.
 
 이 장은 **proven_locale**의 `locale.h`와 `locale_ready.h`를 다룬다.
 
@@ -15,6 +15,7 @@
 4. [쓰기](#4-쓰기)
 5. [다른 달력](#5-다른-달력)
 6. [자료가 오는 곳](#6-자료가-오는-곳)
+7. [복수형, 메시지, 목록, 지금부터의 시간](#7-복수형-메시지-목록-지금부터의-시간)
 
 ## 1. 현재 로케일은 없다
 
@@ -36,7 +37,7 @@ C에는 프로세스마다 로케일이 하나다. `setlocale`은 묻지도 않�
 
 `locale_ready.h`에는 CLDR의 로케일 657개가 저마다 객체로 있고(`proven_locale_ko`, `proven_locale_en_GB`,
 `proven_locale_zh_Hant_HK`), 언어에 기본 지역을 붙인 이름도 있다(`proven_locale_ko_KR`은 `proven_locale_ko`다).
-`const`이고 할당이 필요 없으며, 프로그램은 이름을 부른 언어만 링크한다. 한국어와 루트는 합쳐 약 2.4 KB다.
+`const`이고 할당이 필요 없으며, 프로그램은 이름을 부른 언어만 링크한다. 한국어와 루트는 합쳐 약 4.1 KB다.
 
 <!-- example: manual/examples/ko/ex_19_locale.c -->
 ```c
@@ -110,7 +111,7 @@ int main(void) {
 | | |
 |---|---|
 | `proven_locale_source_list(&list)` | 프로그램이 이름을 부른 준비된 로케일들. |
-| `proven_locale_source_all()` | 전부. 약 370 KB가 링크된다. |
+| `proven_locale_source_all()` | 전부. 약 680 KB가 링크된다. |
 | `proven_locale_source_file(file)` | 파일의 것들(6절). |
 | `proven_locale_source_chain(&pair)` | 한 소스, 그리고 거기 없는 것은 다른 소스에서. |
 | `proven_locale_create(alloc, source, &options, &l)` | `NOT_FOUND`, 태그나 옵션이 아니면 `INVALID_ARG`, `UNSUPPORTED`, `NOMEM`. |
@@ -166,10 +167,104 @@ const char *tag = getenv("LANG");      /* 틀림: 한 사용자에게 줄 답이
 표는 CLDR의 것(`PROVEN_LOCALE_CLDR_VERSION`)이며 `scripts/generate_locale_data.py`가 만든다. 이 스크립트는 같은 것을
 파일로도 쓴다. `proven_locale_file_open(alloc, bytes, &file)`이 그것을 읽으므로, 새 CLDR을 쓰려고 프로그램을 다시
 만들 필요가 없다. 열 때 전부 검사하고(파일은 어디서든 올 수 있다) 블록 하나에 복사한다: `INVALID_FORMAT`, 뒤의
-형식이면 `UNSUPPORTED`, `NOMEM`. `proven_locale_file_close`가 해제하며, 거기서 만든 로케일은 남는다.
+형식이면 `UNSUPPORTED`, `NOMEM`. `proven_locale_file_close`가 해제하며, 거기서 만든 로케일은 남는다. 생성기는
+7절의 자료를 담은 형식 2를 쓴다. 형식 1의 파일(v0.128.0의 것)도 여전히 읽으며, 그 로케일에 대해 7절의 호출은
+`UNSUPPORTED`로 답한다.
 
 모든 로케일의 날짜, 시각, 숫자, 퍼센트, 돈을 같은 CLDR 자료로 ICU와 대조했다: 로케일 628개의 글 약 134,000개와, 열한
 달력의 날짜 141,000개. ICU에 내장된 자료가 CLDR이 발표한 것과 다른 곳(25개 로케일의 돈, 두 로케일의 시간제)과
 패턴의 실수가 알려진 곳에서만 다르다.
 
-**여기 없는 것:** 복수형과 메시지, 정렬, 통화와 시간대의 이름, 날짜 읽기.
+**여기 없는 것:** 정렬, 통화와 시간대의 이름, 날짜 읽기.
+
+## 7. 복수형, 메시지, 목록, 지금부터의 시간
+
+"1 file", "2 files": 영어는 수에 따라 낱말의 형태가 둘이고, 러시아어는 넷, 아랍어는 여섯, 한국어는 하나다. 프랑스어는
+영어가 1만 따로 두는 자리에 0과 1을 함께 둔다. 수와 낱말을 손으로 잇는 프로그램은 한 언어에서만 맞다. 여기서는 지역이
+어떤 형태인지 말해 주고, 메시지로 번역자가 문장 전체를 쓴다.
+
+<!-- example: manual/examples/ko/ex_19_messages.c -->
+```c
+#include "proven/locale.h"
+#include "proven/locale_ready.h"
+
+/*
+ * 수를 따르는 말을 지역마다의 방식으로: 복수형, 메시지, 목록, 지금부터의 시간.
+ */
+
+static void say(const proven_locale_t *l, proven_u8str_view_t pattern, const proven_locale_msg_arg_t *args, proven_size_t n) {
+    proven_byte_t buf[256];
+    proven_size_t used = 0;
+    EXAMPLE_REQUIRE(proven_locale_message(l, pattern, args, n, (proven_mem_mut_t){ .ptr = buf, .size = sizeof buf }, &used) == PROVEN_OK, "a message");
+    proven_println("{}", PROVEN_ARG(((proven_u8str_view_t){ .ptr = buf, .size = used })));
+}
+
+int main(void) {
+    /* 수가 갖는 형태는 보이는 대로의 수에 따른다: 1 file이지만 1.0 files. */
+    proven_locale_plural_t form = PROVEN_LOCALE_PLURAL_OTHER;
+    EXAMPLE_REQUIRE(proven_locale_plural(&proven_locale_en, PROVEN_LIT("1"), false, &form) == PROVEN_OK && form == PROVEN_LOCALE_PLURAL_ONE, "1 is one");
+    EXAMPLE_REQUIRE(proven_locale_plural(&proven_locale_en, PROVEN_LIT("1.0"), false, &form) == PROVEN_OK && form == PROVEN_LOCALE_PLURAL_OTHER, "1.0 is not");
+    EXAMPLE_REQUIRE(proven_locale_plural_int(&proven_locale_ru, 22, false) == PROVEN_LOCALE_PLURAL_FEW, "Russian has more forms");
+    EXAMPLE_REQUIRE(proven_locale_plural_int(&proven_locale_en, 3, true) == PROVEN_LOCALE_PLURAL_FEW, "and ordinals: 3rd");
+    EXAMPLE_REQUIRE(proven_locale_plural_forms(&proven_locale_ar, false) == 0x3f, "what an Arabic translator must write: all six");
+    EXAMPLE_REQUIRE(proven_locale_plural_range(&proven_locale_ru, PROVEN_LOCALE_PLURAL_ONE, PROVEN_LOCALE_PLURAL_FEW) == PROVEN_LOCALE_PLURAL_FEW, "1-3 takes the form of its end in Russian");
+
+    /* 메시지: 번역자가 문장 전체를 쓴다. 형태와 어순까지. */
+    const proven_u8str_view_t files = PROVEN_LIT("{count, plural, =0 {No files} one {# file} other {# files}} in {folder}");
+    proven_locale_msg_arg_t args[] = {
+        { .name = PROVEN_LIT("count"), .kind = PROVEN_LOCALE_MSG_INT, .v.i = 1234 },
+        { .name = PROVEN_LIT("folder"), .kind = PROVEN_LOCALE_MSG_TEXT, .v.text = PROVEN_LIT("Documents") },
+    };
+    say(&proven_locale_en, files, args, 2);
+    say(&proven_locale_de, files, args, 2);
+    const proven_locale_msg_arg_t place[] = { { .kind = PROVEN_LOCALE_MSG_INT, .v.i = 23 } };
+    say(&proven_locale_en, PROVEN_LIT("{0, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place"), place, 1);
+
+    /* 패턴은 내보내기 전에 검사한다. 어디가 틀렸는지 알려 준다. */
+    proven_size_t at = 0;
+    EXAMPLE_REQUIRE(proven_locale_message_check(PROVEN_LIT("{count, plural, one {# file}}"), &at) == PROVEN_ERR_INVALID_FORMAT && at == 28, "plural needs other");
+    EXAMPLE_REQUIRE(proven_locale_message(&proven_locale_en, PROVEN_LIT("{nobody}"), args, 2, (proven_mem_mut_t){ 0 }, &at) == PROVEN_ERR_NOT_FOUND, "an argument not given");
+
+    /* 목록과 지금부터의 시간. */
+    const proven_u8str_view_t cities[] = { PROVEN_LIT("Seoul"), PROVEN_LIT("Busan"), PROVEN_LIT("Incheon") };
+    proven_byte_t buf[128];
+    proven_size_t n = 0;
+    const proven_mem_mut_t out = { .ptr = buf, .size = sizeof buf };
+    EXAMPLE_REQUIRE(proven_locale_list(&proven_locale_es, PROVEN_LOCALE_LIST_AND, PROVEN_LOCALE_WIDE, cities, 3, out, &n) == PROVEN_OK, "Seoul, Busan e Incheon");
+    proven_println("{}", PROVEN_ARG(((proven_u8str_view_t){ .ptr = buf, .size = n })));
+    EXAMPLE_REQUIRE(proven_locale_relative(&proven_locale_ko, -1, PROVEN_LOCALE_UNIT_DAY, true, out, &n) == PROVEN_OK, "a word where there is one");
+    proven_println("{}", PROVEN_ARG(((proven_u8str_view_t){ .ptr = buf, .size = n })));
+    EXAMPLE_REQUIRE(proven_locale_relative(&proven_locale_en, 3, PROVEN_LOCALE_UNIT_HOUR, true, out, &n) == PROVEN_OK, "in 3 hours");
+    proven_println("{}", PROVEN_ARG(((proven_u8str_view_t){ .ptr = buf, .size = n })));
+    return EXAMPLE_OK();
+}
+```
+
+| 함수 | 하는 일 |
+|---|---|
+| `proven_locale_plural(l, number, ordinal, &form)` | 쓰인 그대로 ASCII로 준 수의 형태: `"1"`, `"1.50"`, `"1.2e6"`. 그런 수가 아닌 글이면 `INVALID_ARG`. |
+| `proven_locale_plural_int(l, n, ordinal)` | 정수에 대해 같은 것. |
+| `proven_locale_plural_range(l, start, end)` | "1-3일"의 형태를 양 끝의 형태로부터. |
+| `proven_locale_plural_forms(l, ordinal)` | 그 언어에 있는 형태들, 하나에 한 비트: 번역자가 써야 할 것. |
+| `proven_locale_message(l, pattern, args, n, out, &n)` | ICU MessageFormat 패턴으로 만든 메시지. |
+| `proven_locale_message_check(pattern, &at)` | 패턴이 바른지, 아니면 어디가 틀렸는지. 로케일이 필요 없다. |
+| `proven_locale_list(l, kind, width, items, n, out, &n)` | "A, B, and C": `AND`, `OR`, `UNIT`, 세 가지 너비. |
+| `proven_locale_relative(l, amount, unit, words, out, &n)` | "3일 전", "2시간 후". `words`이면 그 지역에 낱말이 있는 곳에서 "어제". |
+
+- **형태는 보이는 대로의 수의 것이다.** 영어에서 1은 `ONE`이고 1.0은 `OTHER`다. 쓰일 글을 주거나, 메시지에서는
+  `DEC` 인자를 주라. 그 `#`과 형태가 같은 숫자에서 나온다.
+- **패턴**은 ICU MessageFormat의 것이다: `{x}`, `integer`나 `percent`를 붙인 `{x, number}`, `short`부터 `full`까지의
+  `{x, date, short}`, `short`나 `medium`의 `{x, time, short}`, `{x, money}`, `offset:`과 `=n`을 쓰는 `plural`,
+  `selectordinal`, `select`. `#`은 plural의 수에서 offset을 뺀 것이며, 그 지역의 숫자로 쓴다. `''`는 아포스트로피이고,
+  중괄호 앞의 하나는 인용을 시작한다. 스켈레톤(`::`), `choice`, `spellout`은 그냥 넘기지 않고 거절한다.
+- **인자**에는 종류가 있다: `INT`, `DEC`(숫자와 소수 자릿수: 150과 2는 1.50), `TEXT`, `DATE`, `MONEY`. `{0}`은 처음
+  준 것, `{count}`는 그 이름의 것이다. 틀린 패턴은 인자와 상관없이 `INVALID_FORMAT`, 주지 않은 인자는 `NOT_FOUND`,
+  종류가 맞지 않는 인자는 `INVALID_ARG`다.
+- **패턴을 어디에 두는지**는 프로그램의 몫이다. 표든, 자기 파일이든, gettext의 것이든. 여기에는 카탈로그가 없다.
+- **목록**은 그 지역이 잇는 대로 잇되, ICU의 두 예외를 따른다. 스페인어 "y"는 "i" 소리 앞에서 "e"가, "o"는 "o" 소리
+  앞에서 "u"가 된다. 히브리어 vav(U+05D5)는 히브리 문자가 아닌 낱말 앞에서 하이픈을 붙인다.
+- **어느 단위로 말할지**("59분 전"인지 "1시간 전"인지)는 호출자가 정한다.
+
+모두 CLDR 48.2의 자료로 ICU 78과 대조했다. 로케일 563개에서, 0부터 200까지와 소수 17개의 복수형(기수와 서수)
+245,000건, 범위 7,900건, 아홉 종류의 목록 88,000건, 지금부터의 시간 108,000건이며, 다른 것은 없다. 메시지는 이
+부분들로 이루어지며, 메시지 자체의 규칙은 시험이 확인한다.

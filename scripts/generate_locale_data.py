@@ -3,8 +3,8 @@
 
     python3 -I scripts/generate_locale_data.py CLDR_DIR ROOT
 
-CLDR_DIR holds the npm packages cldr-core, cldr-dates-full and cldr-numbers-full of one version, unpacked each in a
-directory of its name. One file is written per language: each of its locales holds what differs from its parent.
+CLDR_DIR holds the npm packages cldr-core, cldr-dates-full, cldr-numbers-full, cldr-misc-full and cldr-cal-*-full of
+one version, unpacked each in a directory of its name. One file is written per language: each of its locales holds what differs from its parent.
 """
 import json, os, re, sys
 C, OUT = sys.argv[1:3]
@@ -91,6 +91,61 @@ def fields(l):
     sym = {k: (v.get('symbol', k), v.get('symbol-alt-narrow', '')) for k, v in c.items()}
     return f, {k: v[0] for k, v in sym.items() if v[0] != k}
 
+# Plural rules (RFC-0066), as a program read by locale_plural.c: for each form but other, its letter, its condition
+# and ';'. A condition is relations joined by '&' (and) and '|' (or, lower); a relation is an operand letter, '%' and a
+# modulus if any, '=' or '!', and values and ranges (a~b) joined by ','. e is CLDR's e and c.
+FORMS = 'zotfmx'                      # zero one two few many other
+FORM = {k: FORMS[i] for i, k in enumerate(('zero', 'one', 'two', 'few', 'many', 'other'))}
+
+def rule(text):
+    out = []
+    for alt in text.split(' or '):
+        rel = []
+        for r in alt.split(' and '):
+            m = re.fullmatch(r'\s*([nivwftce])\s*(?:%\s*(\d+))?\s*(!=|=)\s*([\d., ]+)\s*', r)
+            assert m, (text, r)
+            vals = ','.join(x.strip().replace('..', '~') for x in m[4].split(','))
+            rel.append(m[1].replace('c', 'e') + ('%' + m[2] if m[2] else '') + ('!' if m[3] == '!=' else '=') + vals)
+        out.append('&'.join(rel))
+    return '|'.join(out)
+
+def rules(d):
+    return ''.join(FORM[k.rsplit('-', 1)[1]] + rule(v.split('@')[0]) + ';' for k, v in sorted(d.items(), key=lambda kv: FORMS.index(FORM[kv[0].rsplit('-', 1)[1]]))
+                   if not k.endswith('-other'))
+
+CARD = SUP('plurals')['plurals-type-cardinal']; ORD = SUP('ordinals')['plurals-type-ordinal']; RANGE = SUP('pluralRanges')['plurals']
+
+def by_truncation(t, table):
+    """As ICU looks plural data up: the tag, then cut from its end; the root is und."""
+    while True:
+        if t in table: return table[t]
+        if '-' not in t: return table.get('und', {})
+        t = t.rsplit('-', 1)[0]
+
+def ranges(d):
+    return ''.join(FORM[m[1]] + FORM[m[2]] + FORM[v] for k, v in sorted(d.items()) for m in [re.fullmatch(r'pluralRange-start-(\w+)-end-(\w+)', k)])
+
+LISTS = ['standard', 'standard-short', 'standard-narrow', 'or', 'or-short', 'or-narrow', 'unit', 'unit-short', 'unit-narrow']
+UNITS = ['year', 'quarter', 'month', 'week', 'day', 'hour', 'minute', 'second']
+
+def p2(l):
+    """Strings 177 to 179: plurals (cardinal, ordinal, ranges), lists (9 kinds x start, middle, end, two),
+    relative times (8 units x the words for -2..2, the future by form, the past by form); fields ended by 1."""
+    pl = rules(by_truncation(l, CARD)) + '\x01' + rules(by_truncation(l, ORD)) + '\x01' + ranges(by_truncation(l, RANGE)) + '\x01'
+    lp = load('cldr-misc-full/package/main/%s/listPatterns.json' % l)['main'][l]['listPatterns']
+    li = ''.join(lp['listPattern-type-' + k][x] + '\x01' for k in LISTS for x in ('start', 'middle', 'end', '2'))
+    df = load('cldr-dates-full/package/main/%s/dateFields.json' % l)['main'][l]['dates']['fields']
+    rt = ''
+    for u in UNITS:
+        f = df[u]
+        rt += ''.join(f.get('relative-type-%d' % k, '') + '\x01' for k in (-2, -1, 0, 1, 2))
+        for side in ('future', 'past'):
+            ps = f.get('relativeTime-type-' + side, {})
+            rt += ''.join(ps.get('relativeTimePattern-count-' + k, '') + '\x01' for k in ('zero', 'one', 'two', 'few', 'many', 'other'))
+    return [pl, li, rt]
+
+P2 = {l: p2(l) for l in ALL}
+
 DEF = load('cldr-core/package/defaultContent.json')['defaultContent']
 DATA = {l: fields(l) for l in ALL}
 
@@ -141,6 +196,8 @@ for lang, ls in sorted(by.items()):
         dc = {k: v for k, v in cur.items() if pc.get(k) != v}
         dc.update({k: k for k in pc if k not in cur})
         if dc: own[176] = ''.join(k + v + '\x01' for k, v in sorted(dc.items()))
+        for k, v in enumerate(P2[l]):
+            if v != (P2[p][k] if p else ''): own[177 + k] = v
         ids, offs, text, n = pack(own)
         OWN[l] = (ids, offs, text.encode())
         size += n + 3 * len(ids) + 48
@@ -252,5 +309,5 @@ if len(sys.argv) > 3:
     for l in order:
         ids, offs, text = OWN[l]; t = l.encode(); p = parent(l)
         blob += struct.pack('<BHHI', len(t), index[p] if p else 0xffff, len(ids), len(text)) + t + bytes(ids) + struct.pack('<%dH' % len(offs), *offs) + text
-    open(sys.argv[3], 'wb').write(b'PVLOCALE' + struct.pack('<III', 1, len(order), len(blob)) + blob)
+    open(sys.argv[3], 'wb').write(b'PVLOCALE' + struct.pack('<III', 2, len(order), len(blob)) + blob)
 print(VERSION, len(ALL), 'locales', len(by), 'files', size, 'bytes of data')

@@ -226,6 +226,122 @@ int proven_locale_first_weekday(const proven_locale_t *l);
 int proven_locale_hours(const proven_locale_t *l);
 
 // -------------------------------------------------------------
+// Plurals (RFC-0066)
+// -------------------------------------------------------------
+
+/** @brief The forms a word takes by number, as CLDR names them. A language has `OTHER` and some of the rest. */
+typedef enum {
+    PROVEN_LOCALE_PLURAL_ZERO = 0,
+    PROVEN_LOCALE_PLURAL_ONE,
+    PROVEN_LOCALE_PLURAL_TWO,
+    PROVEN_LOCALE_PLURAL_FEW,
+    PROVEN_LOCALE_PLURAL_MANY,
+    PROVEN_LOCALE_PLURAL_OTHER
+} proven_locale_plural_t;
+
+/**
+ * @brief Which form a number takes: "1 file", "2 files"; with `ordinal`, "1st", "2nd".
+ *
+ * The number is given as it is written, in ASCII: "1", "-2", "1.50", "1.2e6". What is shown counts: in
+ * English 1 is ONE and 1.0 is OTHER. At most 18 digits on each side of the point.
+ * @return PROVEN_ERR_INVALID_ARG for text that is not such a number; PROVEN_ERR_UNSUPPORTED for a locale
+ *         without plural rules (from a file of format 1).
+ */
+[[nodiscard]]
+proven_err_t proven_locale_plural(const proven_locale_t *l, proven_u8str_view_t number, bool ordinal, proven_locale_plural_t *out);
+
+/** @brief The form of a whole number; OTHER for a locale without rules. */
+[[nodiscard]]
+proven_locale_plural_t proven_locale_plural_int(const proven_locale_t *l, proven_i64 n, bool ordinal);
+
+/** @brief The form of a range, "1-3 days", from the forms of its ends; OTHER for a pair CLDR does not list. */
+[[nodiscard]]
+proven_locale_plural_t proven_locale_plural_range(const proven_locale_t *l, proven_locale_plural_t start, proven_locale_plural_t end);
+
+/** @brief Which forms the language has: bit k for form k. OTHER's is always set. */
+[[nodiscard]]
+unsigned proven_locale_plural_forms(const proven_locale_t *l, bool ordinal);
+
+// -------------------------------------------------------------
+// Lists and relative times
+// -------------------------------------------------------------
+
+typedef enum {
+    PROVEN_LOCALE_LIST_AND = 0,            /**< A, B, and C */
+    PROVEN_LOCALE_LIST_OR,                 /**< A, B, or C */
+    PROVEN_LOCALE_LIST_UNIT                /**< 3 feet, 7 inches */
+} proven_locale_list_kind_t;
+
+/** @brief Items joined as the place joins them. `width` is WIDE (long), ABBREVIATED (short) or NARROW. */
+[[nodiscard]]
+proven_err_t proven_locale_list(const proven_locale_t *l, proven_locale_list_kind_t kind, proven_locale_width_t width,
+                                const proven_u8str_view_t *items, proven_size_t n, proven_mem_mut_t out, proven_size_t *written);
+
+typedef enum {
+    PROVEN_LOCALE_UNIT_YEAR = 0, PROVEN_LOCALE_UNIT_QUARTER, PROVEN_LOCALE_UNIT_MONTH, PROVEN_LOCALE_UNIT_WEEK,
+    PROVEN_LOCALE_UNIT_DAY, PROVEN_LOCALE_UNIT_HOUR, PROVEN_LOCALE_UNIT_MINUTE, PROVEN_LOCALE_UNIT_SECOND
+} proven_locale_unit_t;
+
+/**
+ * @brief A time from now: -3 DAY is "3 days ago", 2 HOUR "in 2 hours". With `words`, an amount the place
+ *        has a word for is written so: -1 DAY "yesterday", 0 SECOND "now". Which unit to say is the caller's.
+ * @return PROVEN_ERR_UNSUPPORTED for a locale without relative times (from a file of format 1).
+ */
+[[nodiscard]]
+proven_err_t proven_locale_relative(const proven_locale_t *l, proven_i64 amount, proven_locale_unit_t unit, bool words,
+                                    proven_mem_mut_t out, proven_size_t *written);
+
+// -------------------------------------------------------------
+// Messages: ICU MessageFormat's patterns
+// -------------------------------------------------------------
+
+typedef enum {
+    PROVEN_LOCALE_MSG_INT = 0,             /**< `i` */
+    PROVEN_LOCALE_MSG_DEC,                 /**< `dec.digits` / 10^`dec.scale`: 150 and 2 is 1.50; scale 0 to 18 */
+    PROVEN_LOCALE_MSG_TEXT,                /**< `text`, as it is */
+    PROVEN_LOCALE_MSG_DATE,                /**< `date`, a Gregorian date and time */
+    PROVEN_LOCALE_MSG_MONEY                /**< `money.minor` of `money.code`'s smallest unit; code empty: the place's */
+} proven_locale_msg_kind_t;
+
+/** @brief An argument of a message: by its place ({0}) when `name` is empty, else by its name. */
+typedef struct {
+    proven_u8str_view_t name;
+    proven_locale_msg_kind_t kind;
+    union {
+        proven_i64 i;
+        struct { proven_i64 digits; int scale; } dec;
+        proven_u8str_view_t text;
+        proven_datetime_t date;
+        struct { proven_i64 minor; proven_u8str_view_t code; } money;
+    } v;
+} proven_locale_msg_arg_t;
+
+/**
+ * @brief A message from a pattern in ICU MessageFormat's form, its parts in the place's way.
+ *
+ *     {count, plural, =0 {No files} one {# file} other {# files}} in {folder}
+ *     {n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}
+ *     {who, select, female {her} male {his} other {their}}
+ *     {n, number}  {n, number, integer}  {n, number, percent}  {sum, money}
+ *     {d, date, short|medium|long|full}  {d, time, short|medium}
+ *
+ * `{x}` alone writes an argument as its kind does: a number in the place's digits, a date and time short.
+ * plural's `offset:n` is taken; `#` is the number less the offset. `''` is an apostrophe, and one before
+ * `{`, `}`, `#` or `|` quotes until the next. Nesting goes 8 deep. Skeletons (`::`), choice, spellout and
+ * the rest are refused, not passed through.
+ * @return PROVEN_ERR_INVALID_FORMAT for a pattern that is not one; PROVEN_ERR_NOT_FOUND for an argument not
+ *         given; PROVEN_ERR_INVALID_ARG for one of a kind that does not fit; PROVEN_ERR_OUT_OF_BOUNDS for
+ *         too little room.
+ */
+[[nodiscard]]
+proven_err_t proven_locale_message(const proven_locale_t *l, proven_u8str_view_t pattern, const proven_locale_msg_arg_t *args, proven_size_t n,
+                                   proven_mem_mut_t out, proven_size_t *written);
+
+/** @brief Whether a pattern is well formed, for a translator's check; *error_at is where it is not. No locale needed. */
+[[nodiscard]]
+proven_err_t proven_locale_message_check(proven_u8str_view_t pattern, proven_size_t *error_at);
+
+// -------------------------------------------------------------
 // In a line of text: an argument carries its locale
 // -------------------------------------------------------------
 

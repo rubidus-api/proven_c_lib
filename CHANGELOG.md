@@ -18,6 +18,24 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.129.0] - 2026-12-03
+
+### Added
+
+- proven_locale, RFC-0066: plurals, messages, lists and times from now, on the same locale object.
+  `proven_locale_plural` (a number as written: 1 and 1.0 differ), `_plural_int`, `_plural_range` and `_plural_forms`,
+  cardinal and ordinal, by CLDR's rules held as data; `proven_locale_message` writes an ICU MessageFormat pattern
+  (plural with offset and `=n`, selectordinal, select, number, date, time, money) and `proven_locale_message_check`
+  says where one is malformed; `proven_locale_list` (and, or, unit; three widths; Spanish y/e and o/u, Hebrew vav as
+  ICU); `proven_locale_relative` ("3 days ago", "yesterday"). Compared with ICU 78 over CLDR 48.2 in 563 locales:
+  no difference. Manual chapter 19 section 7, example `ex_19_messages`.
+
+### Changed
+
+- The locale data grows by these strings: all 657 locales link to about 680 KB (370 KB before), Korean with the root
+  to 4.1 KB. `scripts/generate_locale_data.py` reads `cldr-misc-full` too and writes locale files of format 2; files
+  of format 1 are still read, and the new calls answer `PROVEN_ERR_UNSUPPORTED` for their locales.
+
 ## [0.128.0] - 2026-12-02
 
 ### Added

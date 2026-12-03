@@ -41,6 +41,21 @@ void loc_put(loc_out_t *o, proven_u8str_view_t v) {
     o->n += v.size;
 }
 
+proven_u8str_view_t loc_field(proven_u8str_view_t s, proven_size_t k) {
+    proven_size_t i = 0;
+    for (; k && i < s.size; ++i) if (s.ptr[i] == 1) k--;
+    proven_size_t e = i;
+    while (e < s.size && s.ptr[e] != 1) e++;
+    if (k || e == s.size) return (proven_u8str_view_t){ 0 };
+    return (proven_u8str_view_t){ .ptr = s.ptr + i, .size = e - i };
+}
+
+proven_err_t loc_done(const loc_out_t *o, proven_size_t *written) {
+    if (o->over) return PROVEN_ERR_OUT_OF_BOUNDS;
+    if (written) *written = o->n;
+    return PROVEN_OK;
+}
+
 void loc_put_number(loc_out_t *o, const proven_numfmt_t *f, proven_u32 v, int width) {
     proven_byte_t d[10];
     int n = 0;
