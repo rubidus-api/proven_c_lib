@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_crypto.h"
 #ifndef PROVEN_FREESTANDING
 #include "../platform/proven_sys_chacha.h"
@@ -267,7 +268,7 @@ void proven_crypto_poly1305_final(proven_crypto_poly1305_t *st, proven_byte_t ta
     proven_u64 g0 = h0 + 5; c = g0 >> 44; g0 &= M44;
     proven_u64 g1 = h1 + c; c = g1 >> 44; g1 &= M44;
     proven_u64 g2 = h2 + c - (1ull << 42);
-    proven_u64 mask = (g2 >> 63) - 1u;           /* all ones when g2 did not go negative */
+    proven_u64 mask = PROVEN_CT_OPAQUE((proven_u64)((g2 >> 63) - 1u));           /* all ones when g2 did not go negative */
     g0 &= mask; g1 &= mask; g2 &= mask;
     mask = ~mask;
     h0 = (h0 & mask) | g0; h1 = (h1 & mask) | g1; h2 = (h2 & mask) | g2;
@@ -293,7 +294,7 @@ void proven_crypto_poly1305_final(proven_crypto_poly1305_t *st, proven_byte_t ta
     proven_u32 g2 = h2 + c; c = g2 >> 26; g2 &= 0x3ffffffu;
     proven_u32 g3 = h3 + c; c = g3 >> 26; g3 &= 0x3ffffffu;
     proven_u32 g4 = h4 + c - (1u << 26);
-    proven_u32 mask = (g4 >> 31) - 1u;          /* all ones when g4 did not go negative */
+    proven_u32 mask = PROVEN_CT_OPAQUE((proven_u32)((g4 >> 31) - 1u));          /* all ones when g4 did not go negative */
     g0 &= mask; g1 &= mask; g2 &= mask; g3 &= mask; g4 &= mask;
     mask = ~mask;
     h0 = (h0 & mask) | g0; h1 = (h1 & mask) | g1; h2 = (h2 & mask) | g2; h3 = (h3 & mask) | g3; h4 = (h4 & mask) | g4;

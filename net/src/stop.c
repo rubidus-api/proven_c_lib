@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/stop.h"
 
 #if !defined(PROVEN_FREESTANDING) && !defined(PROVEN_NO_NET)

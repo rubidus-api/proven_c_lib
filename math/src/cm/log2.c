@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly rounded base-2 logarithm of binary64 values.
 
 Copyright (c) 2023-2026 Alexei Sibidanov <sibid@uvic.ca>.

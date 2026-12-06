@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded true gamma function for binary64 value.
 
 Copyright (c) 2024 Alexei Sibidanov <sibid@uvic.ca>.

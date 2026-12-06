@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded cosine function for binary64 value.
 
 Copyright (c) 2026 Paul Zimmermann

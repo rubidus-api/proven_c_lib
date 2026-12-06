@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* East Asian years 1899 to 2201. _days: thirteen bits of month lengths, the low bit the first, set: 30 days. _year:
  * the place of the leap month from bit 6 up (0: none), and the new year in days after 20 January. Generated; the
  * tables are reteclock's (MIT, the same owner), made from the new moons and solar terms at each country's meridian,

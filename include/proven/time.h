@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_TIME_H
 #define PROVEN_TIME_H
 

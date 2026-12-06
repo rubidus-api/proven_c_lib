@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_WS_CONN_H
 #define PROVEN_WS_CONN_H
 

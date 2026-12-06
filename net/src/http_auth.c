@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/http_auth.h"
 #include "proven/encode.h"
 #include "proven/hash.h"

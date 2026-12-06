@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_CODEC_UMBRELLA_H
 #define PROVEN_CODEC_UMBRELLA_H
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_sys_cpu.h"
 
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))

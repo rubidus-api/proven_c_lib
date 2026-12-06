@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded error function for binary64 value.
 
 Copyright (c) 2023-2025 Paul Zimmermann

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded Euclidean distance function (hypot) for binary32 values.
 
 Copyright (c) 2022-2025 Alexei Sibidanov.

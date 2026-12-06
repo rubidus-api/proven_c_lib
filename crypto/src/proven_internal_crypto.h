@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_INTERNAL_CRYPTO_H
 #define PROVEN_INTERNAL_CRYPTO_H
 
@@ -21,6 +22,19 @@
 #else
 #define PROVEN_CT_PUBLIC(p, n) ((void)(p), (void)(n))
 #endif
+
+/* RFC-0068 A-5: a value the compiler cannot see through. Given a mask it can tell is 0 or all ones
+ * (made from one secret bit), clang at -O2 turned a selection by it into a choice of address
+ * (cmov on two pointers, then a load) - a memory access that depends on the secret. A mask passed
+ * through this keeps its AND and OR as written. Every mask made from SECRET data goes through it. */
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__) || defined(__aarch64__) || defined(__arm__) || defined(__riscv))
+static inline proven_u64 proven_ct_opaque64_(proven_u64 x) { __asm__("" : "+r"(x)); return x; }
+static inline proven_u32 proven_ct_opaque32_(proven_u32 x) { __asm__("" : "+r"(x)); return x; }
+#else
+static inline proven_u64 proven_ct_opaque64_(proven_u64 x) { volatile proven_u64 v = x; return v; }
+static inline proven_u32 proven_ct_opaque32_(proven_u32 x) { volatile proven_u32 v = x; return v; }
+#endif
+#define PROVEN_CT_OPAQUE(x) _Generic((x), proven_u64: proven_ct_opaque64_, default: proven_ct_opaque32_)(x)
 
 #define PROVEN_CRYPTO_AEAD_KEY_MAX 32
 #define PROVEN_CRYPTO_AEAD_NONCE   12

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_locale.h"
 
 /* Every locale, sorted by tag. An object of its own: only a program that asks for all links them. */

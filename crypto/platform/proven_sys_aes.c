@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_sys_aes.h"
 
 /* Hardware AES and carry-less multiplication. Only the instruction sequences live here; the

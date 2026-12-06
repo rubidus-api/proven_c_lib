@@ -1,4 +1,4 @@
-[한국어](README-ko.md) | **English** - **Proven C library v0.129.0** - [Pages](https://rubidus-api.github.io/proven_c_lib/) - [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.129.0/proven_c_lib-v0.129.0.zip) | [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.129.0/proven_c_lib-v0.129.0-en-manual.pdf) | [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.129.0/proven_c_lib-v0.129.0-ko-manual.pdf)
+[한국어](README.ko.md) | **English** — **Proven C library v0.130.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.130.0/proven_c_lib-v0.130.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.130.0/proven_c_lib-manual-v0.130.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.130.0/proven_c_lib-manual-v0.130.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.130.0/proven_c_lib-manual-v0.130.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.130.0/proven_c_lib-manual-v0.130.0-ko-html.zip)
 
 # Proven C library
 
@@ -28,18 +28,18 @@ pass in, strings that carry their own length, containers, formatting and scannin
 hashing, randomness), but more and more of what the C library itself provides, with ownership
 and failure visible in every signature.
 
-**New here? Start with [Chapter 0](manual/manual-00-start-here.md)** - or read it
+**New here? Start with [Chapter 0](https://rubidus-api.github.io/proven_c_lib/en/manual-00-start-here.html)** - or read it
 [on the web](https://rubidus-api.github.io/proven_c_lib/en/manual-00-start-here.html), where the
 manual is published with a searchable index of every public function. It assumes nothing beyond
 one introductory C book, and it is the only document in this repository written to be read rather
 than looked up.
 
-**Rather learn by typing?** The [tutorial](manual/manual-t-tutorial.md)
+**Rather learn by typing?** The [tutorial](https://rubidus-api.github.io/proven_c_lib/en/manual-t-tutorial.html)
 ([on the web](https://rubidus-api.github.io/proven_c_lib/en/manual-t-tutorial.html)) is nine short
 programs, each adding one idea: printing, text with a length, errors as values, allocators, arenas,
 a container and a file. Chapter 0 is the place to go after it.
 
-- Version: proven_c_lib-v0.129.0 | Standard: C23 | License: MIT
+- Version: proven_c_lib-v0.130.0 | Standard: C23 | License: MIT
 - Versions are semantic, `MAJOR.MINOR.PATCH`, from v0.0.1 (2026-09-04); the releases before it carry
   date-based numbers (`v26.MM.DDx`) and stay as they were published.
 - Seven functions named `*_internal` or `*_impl` sit in public headers because macros call them;
@@ -399,7 +399,7 @@ result was mostly a list of things already done and one genuine gap.
 **To redesign the C library, from the bottom up, in a modern style.** `strcpy`, `strtok`,
 `sprintf`, `errno`, `qsort`, `rand`, `atoi`, `strtod`, `fopen`, `exp`: each is answered here by
 something sized, checked, and explicit, and the set keeps growing toward the whole library.
-[Appendix D](manual/manual-00-start-here.md#15-appendix-d-the-libc-map) maps the libc call you
+[Appendix D](https://rubidus-api.github.io/proven_c_lib/en/manual-00-start-here.html#15-appendix-d-the-libc-map) maps the libc call you
 know to what to use instead - and why it differs.
 
 Earlier versions described `proven` as "not a libc replacement", and for a library of helpers
@@ -738,7 +738,8 @@ hyperbolic functions and their inverses), the floating-point environment as a va
 bits on every target and no FPU needed (decimal parsing and formatting stay in the base). **proven_locale** - `locale/` - is calendars
 (`calendar.h`: sixteen of them) and places' ways of writing numbers, money, dates and times, plural forms, ICU
 MessageFormat messages, lists and times from now (`locale.h`: CLDR's 657 locales) as objects that are passed, with no
-current one. Each uses nothing of the ones below it but their public headers
+current one, and text sorted in a language's order (`collation.h`: the Unicode Collation Algorithm over CLDR's root and
+its 108 tailorings). Each uses nothing of the ones below it but their public headers
 (tests hold those lines): crypto, codec, math and locale stand on the base alone, the network library on
 the base, crypto and codec, and the base knows nothing of any of them.
 
@@ -799,13 +800,14 @@ What you accept, and should not expect:
 
 ## Documentation
 
-- User manual: `manual/manual.md` (the contents page; the chapters are the files beside it under `manual/`)
-- Tutorial: [`manual/manual-t-tutorial.md`](manual/manual-t-tutorial.md) (nine short programs, one new idea each)
-- Korean manual (한국어 매뉴얼): `manual-ko/manual-ko.md`
-- Freestanding guide: `manual/manual-freestanding.md`
-- Web and PDF editions: `docs/en/`, `docs/ko/`, built from the Markdown above by
-  `scripts/build-site.sh`. The Markdown is the source; everything under `docs/en` and
-  `docs/ko` is generated and should never be edited by hand.
+- User manual on the web: [English](https://rubidus-api.github.io/proven_c_lib/en/index.html), [Korean](https://rubidus-api.github.io/proven_c_lib/ko/index.html), with a
+  search over every public function
+- Tutorial: [nine short programs, one new idea each](https://rubidus-api.github.io/proven_c_lib/en/manual-t-tutorial.html)
+- Freestanding guide: [https://rubidus-api.github.io/proven_c_lib/en/manual-freestanding.html](https://rubidus-api.github.io/proven_c_lib/en/manual-freestanding.html)
+- With each [release](https://github.com/rubidus-api/proven_c_lib/releases): the manual as a PDF and as a package of its web edition with every
+  example program (`proven_c_lib-manual-<version>-<lang>.pdf`, `...-<lang>-html.zip`), in English
+  and Korean. Every example in the package is compiled and run by the maintainers' build before
+  a release.
 - Float correctness and performance: `docs/float-correctness-and-performance.md`
 - Primitive throughput (hash/encode/random): `./nob bench-float` runs `tests/test_bench_primitives.c`
 - Test matrix: `TEST.md`

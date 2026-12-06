@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded natural exponential function for binary32 value.
 
 Copyright (c) 2023-2025 Alexei Sibidanov.

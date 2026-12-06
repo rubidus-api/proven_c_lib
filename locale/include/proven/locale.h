@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_LOCALE_H
 #define PROVEN_LOCALE_H
 

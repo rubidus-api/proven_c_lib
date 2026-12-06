@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_calendar.h"
 #include "calendar_lunisolar_tables.h"
 

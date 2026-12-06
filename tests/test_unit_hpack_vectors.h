@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Generated from the published text of RFC 7541 (Appendix C) by a private program; do not
  * edit. Each example: the encoded bytes, the header list they decode to, and the dynamic
  * table afterwards (newest first) with its size. Examples C.3 to C.6 are sequences: each

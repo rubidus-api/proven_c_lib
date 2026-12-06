@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_INTERNAL_HTTP_CODING_H
 #define PROVEN_INTERNAL_HTTP_CODING_H
 

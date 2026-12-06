@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/algorithm.h"
 #include "proven/array.h"
 #include "proven/heap.h"

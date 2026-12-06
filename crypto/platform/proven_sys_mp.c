@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_sys_mp.h"
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(PROVEN_SYS_MP_DISABLE)

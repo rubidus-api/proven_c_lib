@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
 Regression tests are not general feature tests.
 They encode specific bugs that were previously found and fixed.

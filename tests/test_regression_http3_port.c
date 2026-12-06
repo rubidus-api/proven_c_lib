@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Port 0 with HTTP/3 where the system denies UDP a run of the numbers it hands to TCP in order (Windows does,
  * 200 at a time). Linux only: the test has a bind() of its own, which does that. */
 #if defined(__linux__) && !defined(PROVEN_NO_HTTP3)

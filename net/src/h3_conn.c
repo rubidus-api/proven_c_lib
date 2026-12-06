@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_h3.h"
 #include "../platform/proven_sys_net_mem.h"
 

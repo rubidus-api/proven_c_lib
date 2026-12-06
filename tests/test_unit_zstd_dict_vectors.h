@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Written by a private program (RFC-0039's gen.c): a dictionary libzstd 1.5.7 trained on the
  * first 2,000 of zd_record's records, and frames libzstd made with it. */
 #include <stdio.h>

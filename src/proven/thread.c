@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/thread.h"
 #include "proven/panic.h"
 #include "../../platform/proven_sys_lock.h"

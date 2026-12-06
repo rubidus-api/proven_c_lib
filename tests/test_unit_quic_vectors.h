@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* RFC 9001 appendix A, "Sample Packet Protection": every value as the RFC prints it.
  * Written by a private generator from the RFC's text; do not edit by hand. */
 #ifndef TEST_UNIT_QUIC_VECTORS_H

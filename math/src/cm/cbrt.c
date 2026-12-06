@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded cubic root of binary64 value.
 
 Copyright (c) 2021-2022 Alexei Sibidanov.

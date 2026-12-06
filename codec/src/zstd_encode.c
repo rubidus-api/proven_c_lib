@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/zstd.h"
 #include "proven_internal_zstd.h"
 #if !defined(PROVEN_FREESTANDING) && (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))

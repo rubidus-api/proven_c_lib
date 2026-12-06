@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_INTERNAL_TLS_H
 #define PROVEN_INTERNAL_TLS_H
 
@@ -167,7 +168,8 @@ proven_size_t proven_tls13_seal(proven_tls_keys_t *keys, proven_byte_t type, pro
 
 /* Open one protected record in place: `record` is the header and `body_len` bytes after it.
  * On success `*type` is the inner content type and `content` views the plaintext inside
- * `record`, padding removed. False when the tag does not verify or the record is malformed. */
+ * `record`, padding removed; a record of zeros only opens with type 0. False when the tag does
+ * not verify or the inner plaintext would be over 2^14 + 1 bytes (RFC 8446 5.4). */
 [[nodiscard]] bool proven_tls13_open(proven_tls_keys_t *keys, proven_byte_t *record, proven_size_t body_len,
                                      proven_byte_t *type, proven_mem_mut_t *content);
 

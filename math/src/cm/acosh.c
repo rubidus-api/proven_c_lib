@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded inverse hyperbolic cosine function for the
    binary64 floating point format.
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_locale.h"
 
 proven_u8str_view_t proven_locale_month_name(const proven_locale_t *l, int month, proven_locale_width_t width, bool alone) {

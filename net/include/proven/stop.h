@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_STOP_H
 #define PROVEN_STOP_H
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_BROTLI_H
 #define PROVEN_BROTLI_H
 

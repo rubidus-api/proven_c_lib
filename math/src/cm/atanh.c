@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded inverse hyperbolic tangent function for binary64.
 
 Copyright (c) 2023-2025 Alexei Sibidanov <sibid@uvic.ca>.

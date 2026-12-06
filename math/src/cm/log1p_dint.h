@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded power function for two binary64 values.
 
 Copyright (c) 2022 CERN.

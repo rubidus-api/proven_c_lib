@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/unicode.h"
 #define UNI_CLASSES
 #include "unicode_tables.h"

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded tangent function for binary64 half-revolution arguments
 
 Copyright (c) 2023-2025 Alexei Sibidanov.

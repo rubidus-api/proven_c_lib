@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_TLS_H
 #define PROVEN_TLS_H
 

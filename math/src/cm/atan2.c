@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded atan2 function for two binary64 values.
 
 Copyright (c) 2024-2025 Paul Zimmermann and Alexei Sibidanov

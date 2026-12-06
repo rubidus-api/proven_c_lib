@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/time.h"
 #include "proven/utf.h"
 #include "proven/u8str.h"

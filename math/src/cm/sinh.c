@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly rounded hyperbolic sine for binary64 values.
 
 Copyright (c) 2023-2026 Alexei Sibidanov and Paul Zimmermann.

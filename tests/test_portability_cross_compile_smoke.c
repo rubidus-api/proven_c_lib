@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <proven.h>
 
 _Static_assert(PROVEN_VERSION_NUM >= PROVEN_VERSION_ENCODE(0, 0, 1), "version macro must be available");

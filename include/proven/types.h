@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_TYPES_H
 #define PROVEN_TYPES_H
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/ws.h"
 #include "proven_internal_ws.h"
 #include "proven/hash_legacy.h"

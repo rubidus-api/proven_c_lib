@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_HMAC_H
 #define PROVEN_HMAC_H
 

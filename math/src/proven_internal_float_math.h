@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_INTERNAL_FLOAT_MATH_H
 #define PROVEN_INTERNAL_FLOAT_MATH_H
 

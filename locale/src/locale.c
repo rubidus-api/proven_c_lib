@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_locale.h"
 #include "proven/align.h"
 #include "locale_tables.h"

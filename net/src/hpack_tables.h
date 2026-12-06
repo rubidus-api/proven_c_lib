@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Generated from the published text of RFC 7541 (Appendix A and Appendix B) by a private
  * program; do not edit. The program stops unless there are 61 static entries and 257
  * Huffman codes that are prefix-free and fill the code space exactly. */

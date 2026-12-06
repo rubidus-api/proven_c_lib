@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/cert.h"
 #include "proven/hash.h"
 #include "proven/hmac.h"

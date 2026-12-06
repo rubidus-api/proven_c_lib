@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded complementary error function for the binary32 format
 
 Copyright (c) 2023-2025 Alexei Sibidanov.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_KEX_H
 #define PROVEN_KEX_H
 

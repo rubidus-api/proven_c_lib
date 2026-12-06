@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/arena.h"
 #include "proven_test.h"
 #include <stdlib.h>

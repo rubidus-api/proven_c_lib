@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Written by the private generator gen_vectors.py (fmt-printf). Expected strings: C17 7.21.6.1 as Python's %-formatting writes them, which equals glibc 2.41 for
  * every row here (glibc differs only on %#g whose rounding carries into a new digit). */
 static const struct { const char *spec; double value; const char *want; } GEN_ROWS[] = {

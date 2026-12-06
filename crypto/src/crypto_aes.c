@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_crypto.h"
 #ifndef PROVEN_FREESTANDING
 #include "../platform/proven_sys_aes.h"
@@ -215,9 +216,9 @@ static void ghash_portable(proven_byte_t y[16], const proven_byte_t h[16], const
         proven_u64 z_hi = 0, z_lo = 0, v_hi = h_hi, v_lo = h_lo;
         for (int i = 0; i < 128; ++i) {
             proven_u64 bit = i < 64 ? (x_hi >> (63 - i)) & 1u : (x_lo >> (127 - i)) & 1u;
-            proven_u64 mask = (proven_u64)0 - bit;
+            proven_u64 mask = PROVEN_CT_OPAQUE((proven_u64)0 - bit);
             z_hi ^= v_hi & mask; z_lo ^= v_lo & mask;
-            proven_u64 carry = (proven_u64)0 - (v_lo & 1u);
+            proven_u64 carry = PROVEN_CT_OPAQUE((proven_u64)0 - (v_lo & 1u));
             v_lo = (v_lo >> 1) | (v_hi << 63);
             v_hi = (v_hi >> 1) ^ (0xe100000000000000ull & carry);
         }

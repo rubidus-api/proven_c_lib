@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_crypto.h"
 #include "proven/hash.h"
 #include "proven/sha2.h"
@@ -298,7 +299,7 @@ static void fe_pow22523(fe_t out, const fe_t z) {
 
 /* Swap f and g when bit is 1, by mask. */
 static void fe_cswap(fe_t f, fe_t g, proven_u32 bit) {
-    fe_limb_t mask = (fe_limb_t)0 - (fe_limb_t)bit;
+    fe_limb_t mask = (fe_limb_t)PROVEN_CT_OPAQUE((fe_limb_t)((fe_limb_t)0 - (fe_limb_t)bit));
     for (int i = 0; i < FE_LIMBS; ++i) { fe_limb_t x = (f[i] ^ g[i]) & mask; f[i] ^= x; g[i] ^= x; }
 }
 
@@ -395,7 +396,7 @@ static void ge_mul(proven_ge_t *r, const proven_byte_t k[32], const proven_ge_t 
         for (proven_size_t j = 0; j < GE_LIMBS; ++j) dst[j] = 0;
         for (proven_u32 t = 0; t < 16; ++t) {
             proven_u32 x = t ^ nib;
-            fe_limb_t mask = (fe_limb_t)0 - (fe_limb_t)((((x | ((proven_u32)0 - x)) >> 31) ^ 1u));  /* all ones when t == nib */
+            fe_limb_t mask = (fe_limb_t)PROVEN_CT_OPAQUE((fe_limb_t)((fe_limb_t)0 - (fe_limb_t)((((x | ((proven_u32)0 - x)) >> 31) ^ 1u))));  /* all ones when t == nib */
             const fe_limb_t *src = (const fe_limb_t *)&table[t];
             for (proven_size_t j = 0; j < GE_LIMBS; ++j) dst[j] |= src[j] & mask;
         }
@@ -627,7 +628,7 @@ static void ge_mul_base(proven_ge_t *r, const proven_crypto_limb_t k[SC_LIMBS], 
     fe_t zero, neg;
     proven_ge_t acc;
     for (proven_size_t j = 0; j < ED_GTAB_POINTS; ++j) ge_niels_load(&table[j], ED_GTAB[j]);
-    const proven_crypto_limb_t even = (proven_crypto_limb_t)0 - ((k[0] & 1u) ^ 1u);
+    const proven_crypto_limb_t even = (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)((proven_crypto_limb_t)0 - ((k[0] & 1u) ^ 1u)));
     sc_comb_digits(t, k, l, even);
     fe_zero(zero);
     ge_identity(&acc);
@@ -636,13 +637,13 @@ static void ge_mul_base(proven_ge_t *r, const proven_crypto_limb_t k[SC_LIMBS], 
         proven_u32 low = 0;
         for (proven_size_t b = 0; b < ED_COMB_TEETH - 1; ++b) low |= sc_bit(t, j + b * ED_COMB_D) << b;
         const proven_u32 plus = sc_bit(t, j + (ED_COMB_TEETH - 1) * ED_COMB_D);
-        const proven_u32 pm = (proven_u32)0 - plus;                       /* all ones when the top digit is +1 */
+        const proven_u32 pm = PROVEN_CT_OPAQUE((proven_u32)((proven_u32)0 - plus));                       /* all ones when the top digit is +1 */
         const proven_u32 want = (low & pm) | ((low ^ 15u) & ~pm);
         fe_limb_t *dst = (fe_limb_t *)&pick;
         for (proven_size_t i = 0; i < 3 * FE_LIMBS; ++i) dst[i] = 0;
         for (proven_u32 e = 0; e < ED_GTAB_POINTS; ++e) {
             const proven_u32 x = e ^ want;
-            const fe_limb_t mask = (fe_limb_t)0 - (fe_limb_t)(((x | ((proven_u32)0 - x)) >> 31) ^ 1u);     /* all ones when e == want */
+            const fe_limb_t mask = (fe_limb_t)PROVEN_CT_OPAQUE((fe_limb_t)((fe_limb_t)0 - (fe_limb_t)(((x | ((proven_u32)0 - x)) >> 31) ^ 1u)));     /* all ones when e == want */
             const fe_limb_t *src = (const fe_limb_t *)&table[e];
             for (proven_size_t i = 0; i < 3 * FE_LIMBS; ++i) dst[i] |= src[i] & mask;
         }
@@ -822,7 +823,13 @@ void proven_crypto_ed25519_sign(proven_byte_t sig[64], const proven_byte_t seed[
     proven_crypto_limb_t r[SC_LIMBS], k[SC_LIMBS], a[SC_LIMBS], s[SC_LIMBS];
     proven_sha512_t ctx;
     proven_ge_t rp;
+    proven_byte_t own[32];
     (void)proven_crypto_mp_mod_init(&l, ED_L, sizeof ED_L);      /* a fixed odd modulus: cannot fail */
+    /* The public key hashed into k is the seed's own, made here, never the caller's: two
+     * signatures of one message under two public keys share r and give the private scalar
+     * away (RFC-0068 A-2). `pub` is kept in the interface and no longer read. */
+    (void)pub;
+    proven_crypto_ed25519_public(own, seed);
     ed_expand(h, seed);
     /* r = H(prefix | M) mod L */
     proven_sha512_init(&ctx);
@@ -836,7 +843,7 @@ void proven_crypto_ed25519_sign(proven_byte_t sig[64], const proven_byte_t seed[
     /* k = H(R | A | M) mod L; S = r + k a mod L */
     proven_sha512_init(&ctx);
     proven_sha512_update(&ctx, (proven_mem_view_t){ .ptr = sig, .size = 32 });
-    proven_sha512_update(&ctx, (proven_mem_view_t){ .ptr = pub, .size = 32 });
+    proven_sha512_update(&ctx, (proven_mem_view_t){ .ptr = own, .size = 32 });
     proven_sha512_update(&ctx, msg);
     proven_sha512_final(&ctx, digest);
     sc_reduce(&l, k, digest, 64);

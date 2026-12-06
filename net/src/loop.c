@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/loop.h"
 #include "proven_internal_loop.h"
 

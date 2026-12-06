@@ -103,6 +103,14 @@ GNU MPFR. The integer path in `math/src/float_math.c` and its constants
 Locale Data Repository 49.0.0 (the cldr-json packages), (c) Unicode, Inc., under the Unicode License V3 given below.
 The packages themselves are not included.
 
+`locale/src/collation_tables.h`, `locale/src/coll/` and `locale/include/proven/collation_ready.h` are generated
+(`scripts/generate_collation_data.py`) from CLDR 49's root collation and collation rules (cldr-common-49.zip:
+`common/uca/allkeys_CLDR.txt`, `FractionalUCA.txt`, `common/collation/`, `common/supplemental/supplementalData.xml`),
+UCA 18.0.0's allkeys.txt (its implicit weight ranges) and UnicodeData.txt and PropList.txt of UCD 18.0.0;
+`tests/collation_conformance.h` holds every 200th line of CLDR 49's `CollationTest_CLDR_NON_IGNORABLE.txt` and
+`CollationTest_CLDR_SHIFTED.txt`. All (c) Unicode, Inc., under the Unicode License V3 given below; the files
+themselves are not included.
+
 ## Umm al-Qura month lengths (ICU)
 
 `hi_umalqura` in `locale/src/calendar_hijri_tables.h` is ICU's UMALQURA_MONTHLENGTH

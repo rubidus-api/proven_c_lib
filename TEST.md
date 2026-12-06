@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.129.0)
+# proven Test Matrix (v0.130.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,13 +18,13 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 157 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 158 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
 | `portability` | Does it compile, link, and keep its platform branches intact where we cannot run it? | 17 |
 | `stress` | Does it survive concurrency, under a sanitizer, long enough for a race to be likely? | 1 |
-| `docs` | Are the claims the documentation makes still true? | 14 |
+| `docs` | Are the claims the documentation makes still true? | 5 |
 | `bench` | How fast is it? (Not a correctness gate.) | 5 |
 
 ## Table of contents
@@ -272,7 +272,7 @@ What it checks:
 - Signed integer overflow, invalid shifts, misaligned access, invalid casts in instrumented code, and other UB classes supported by the compiler.
 - C23 checked arithmetic wrappers are not bypassed in overflow-prone paths.
 - A report stops the program (`-fno-sanitize-recover=undefined`, since v0.112.1), so it fails the test that ran it; before, UBSan only printed and the run passed.
-- Run it with clang too - `./nob ubsan -cc clang -build-root build/clang-ubsan`, as `scripts/release.sh` does: gcc's UBSan does not report an offset applied to a null pointer (`{NULL, 0} + 0`), clang's does.
+- Run it with clang too - `./nob ubsan -cc clang -build-root build/clang-ubsan`, as the release script does: gcc's UBSan does not report an offset applied to a null pointer (`{NULL, 0} + 0`), clang's does.
 
 Failure tip: the failing expression is usually the bug. Do not paper over it with casts unless the conversion is explicitly proven and guarded.
 
@@ -345,12 +345,12 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
-Last run, 2026-12-03, Windows 11 test VM (v0.129.0): x86-64 441 PASS, 0 FAIL, 11 SKIP; i686 441 PASS, 0 FAIL, 11 SKIP. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
+Last run, 2026-12-07, Windows 11 test VM (v0.130.0): x86-64 444 PASS, 0 FAIL, 11 SKIP; i686 443 PASS, 0 FAIL, 11 SKIP and one NOCODE (`test_unit_buffer_u8str_basics`: its own output said it passed, no exit code could be read; it passed 5 of 5 when run again). The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
 ## Test catalog
 
 
-The hosted full run builds and executes 230 registered tests plus the 222 runnable manual examples - 452 executables in all. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 243 test files: the 230 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 222 registered tests - 222 executables in all. The manual's 224 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 235 test files: the 222 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -655,6 +655,7 @@ Sub-checks:
 - ECDSA from a scalar: the same bytes as `proven_pkey_sign` with the same key (RFC 6979), verified; a 20-byte digest signed and verified.
 - Finite-field DH over ffdhe2048: both sides agree; another prime `PROVEN_ERR_UNSUPPORTED`, peer values 1 and p-1 `PROVEN_ERR_INVALID_FORMAT`.
 - Compression functions: one hand-padded block of "abc" from each initial state gives SHA-256's, SHA-512's, SHA-1's and MD5's own digest.
+- RFC-0068: an AES-GCM or ChaCha20-Poly1305 open past the block counter's limit `PROVEN_ERR_INVALID_ARG` (64-bit hosts); a raw ChaCha20 stream that would wrap panics, its last block does not; Ed25519 signing with a wrong public key passed gives the seed's own signature.
 
 Failure tip: inspect `crypto/src/aead.c`, `crypto/src/kex.c`, `crypto/src/dh.c` and the v0.111.0 functions at the end of `crypto/src/sign.c`; the arithmetic itself is `test_unit_crypto`'s business.
 
@@ -944,7 +945,7 @@ Sub-checks:
 - RFC 8448 section 3 (a simple 1-RTT handshake) replayed in the RFC's order with the test's own transcript: the early, handshake and master extractions; every `Derive-Secret`, with its context required to equal the transcript hash at that point; both Finished values; the resumption secret; each traffic key and IV; and each protected record sealed to the printed bytes, opened again, refused with one bit changed and refused under the next sequence number.
 - Section 4 (resumption): the pre-shared key as the early secret, the binder over the truncated ClientHello, the early traffic secrets, EndOfEarlyData in the transcript.
 - Section 5 (HelloRetryRequest): the first ClientHello replaced in the transcript by a `message_hash` message. Section 6 (client authentication): the client's Certificate and CertificateVerify before its Finished. Section 7 (compatibility mode): ChangeCipherSpec records outside the transcript.
-- Beyond the traces: `TLS_AES_256_GCM_SHA384` and `TLS_CHACHA20_POLY1305_SHA256` seal and open records from empty to 2^14 bytes; padding is stripped; a record of only zeros, a body shorter than a tag and a type, and one over the limit are refused.
+- Beyond the traces: `TLS_AES_256_GCM_SHA384` and `TLS_CHACHA20_POLY1305_SHA256` seal and open records from empty to 2^14 bytes; padding is stripped; a record of only zeros opens with type 0 (which the engine refuses with unexpected_message); a body shorter than a tag and a type, one over the limit, and an inner plaintext over 2^14 + 1 bytes with its padding are refused, one of exactly 2^14 + 1 taken.
 
 Failure tip: inspect `net/src/tls_keys.c`. The step letter printed on failure names the operation (the test's header comment lists them). `tests/test_unit_tls_vectors.h` is written by a private generator from the RFC's text. Not covered: the traces are all `TLS_AES_128_GCM_SHA256`, so no published value checks the SHA-384 schedule; and this is not a handshake - no state machine is exercised.
 
@@ -1111,7 +1112,7 @@ Sub-checks:
 - Resumption: a first handshake leaves a ticket; the second resumes on both sides with the original server key reported; through a HelloRetryRequest; not under a suite with another hash; not for another server name; a damaged ticket falls back to a full handshake; a good ticket with a wrong key behind it is a fatal `decrypt_error`; one second inside and one past the lifetime; a ticket under a key replaced twice; a server set to issue none.
 - TLS 1.2: three ciphers by three kinds of server key (P-256, Ed25519, RSA), each established as TLS 1.2 with the suite for that key and data of 1 to 150,000 bytes each way, `proven_tls_key_update` unsupported; the key exchange on P-256 a byte at a time; which version each pairing of default, 1.2-only and 1.3-only configurations agrees on, the two that agree on none ending with `protocol_version`, and a reversed or unknown version range refused as `PROVEN_ERR_INVALID_ARG`; a server that answers 1.2 although it could speak 1.3 refused by a client that offered 1.3 (`illegal_parameter`) and accepted by one that did not; a peer without the extended master secret refused by each side (`handshake_failure`); a 1.2 hello carrying the fallback signal refused by a server that speaks 1.3 (`inappropriate_fallback`) and accepted by one that does not; a ChangeCipherSpec before the client's key exchange, and one in place of the server's certificate, refused (`unexpected_message`); a HelloRequest and a second ClientHello declined with the connection carrying on, and a peer that keeps asking given up on; client certificates required and given (P-256, RSA), required and absent, requested and absent, and an Ed25519 client key presenting none; tickets - resumed with the server's key remembered, a 1.2 session not used by a 1.3 handshake nor the reverse, not for another name, not past its lifetime, not from a server with resumption off, not under another server's keys; and a single-bit change at every fifth byte of each direction of a 1.2 handshake, with at most the unauthenticated record-version bytes going unnoticed (none did in the run recorded here).
 - The legacy set: a server over a configuration with RSA key exchange refused (`PROVEN_ERR_INVALID_ARG`, an RSA and a P-256 one) and a client made over one (v0.78.0); then, against servers that allow everything else, the fifteen legacy suites without RSA key exchange in TLS 1.2 and the six of them with a SHA-1 MAC in 1.1 and 1.0, the CBC ones with and without encrypt_then_mac (51 handshakes; the client's RSA key exchange has no server in this library and is run against other implementations'), each agreed with data of 1 to 20,000 bytes each way; an Ed25519 server key with a CBC suite in 1.2 and refused to a 1.1 client; a minimum below 1.2 without the CBC bit, an unknown legacy bit and SSL 3.0 refused as `PROVEN_ERR_INVALID_ARG`; a default server refusing each of the twenty-one (`handshake_failure`) and a default client refusing a server that picks one of the fifteen (`illegal_parameter`); one bit not standing for another; two sides that allow everything still agreeing on an ECDHE suite with an AEAD; a hundred pairs of version ranges, each giving the newest version both allow or `protocol_version`; a server that answers 1.0 though it speaks 1.2 refused by a client that offered 1.2, and a fallback signal in a 1.1 hello refused; a peer without the extended master secret refused by each side unless that side's configuration allows it, then connected with no session kept, a required client certificate making the server refuse outright and a requested one not asked for or not shown; P-256 and RSA client certificates in 1.1 and 1.0, and none or an Ed25519 one refused; a 1.1 and a 1.0 session each resumed in its own version, not honoured where 1.2 is agreed and not offered by a client that no longer allows its version, a 1.2 CBC session resumed under its suite with and without encrypt_then_mac and not offered by a default client; a bit changed in six places of a CBC record in each version and both MAC orders always answered `bad_record_mac`; a hundred bytes written as one record in 1.2 and 1.1 and two in 1.0; a Diffie-Hellman prime that is not known (`insufficient_security`) and a value of 1 from either side (`illegal_parameter`); what an idle TLS 1.0 CBC pair holds (at most 2,900 bytes, printed; a pair with no CBC suite holds what it did before the legacy set existed); and a single-bit change at every fifth byte of a TLS 1.0 handshake, with the record-version bytes the only ones that go unnoticed (three, printed).
-- Early data over TCP, passed over (RFC 8446 section 4.2.10): a client that offers early data (with a ticket that allows it) to a server whose owner did not ask to take it, followed by records of type application_data the server cannot open. Three records are passed over, the client is told its early data was refused, and the handshake resumes and carries data; with a ticket the server cannot open (another server's), a full handshake; through a HelloRetryRequest; three records of the largest size are within the 64 KiB bound and four are not (`bad_record_mac`; `unexpected_message` after a HelloRetryRequest); 1,000 empty records pass and 14,000 do not, each record charged its header; after a hello that did not offer early data one such record ends the connection, with and without a HelloRetryRequest.
+- Early data over TCP, passed over (RFC 8446 section 4.2.10): a client that offers early data (with a ticket that allows it) to a server whose owner did not ask to take it, followed by records of type application_data the server cannot open. Three records are passed over, the client is told its early data was refused, and the handshake resumes and carries data; with a ticket the server cannot open (another server's), a full handshake; through a HelloRetryRequest; three records of the largest size are within the 64 KiB bound and four are not (`record_overflow`, the length being over RFC 8446 section 5.4's inner limit; `unexpected_message` after a HelloRetryRequest); 1,000 empty records pass and 14,000 do not, each record charged its header; after a hello that did not offer early data one such record ends the connection, with and without a HelloRetryRequest.
 - Early data over TCP, taken (RFC-0027): a server that takes early data issues a ticket allowing 16,384 bytes; the next connection's request, written before the handshake, is read by the server as early data, whole, both sides report it accepted, the server answers before the client's Finished (0.5-RTT), EndOfEarlyData and Finished complete the handshake, the client reads the answer, and 30,000 bytes each way follow with nothing marked early. Refused, the handshake still completing and nothing read early: the same ticket again (the register), a server whose owner did not ask, a hello read 12 s after it was made (the 10 s window), a HelloRetryRequest (the second hello in the clear). 20,000 bytes against the 16,384 allowed: `unexpected_message`. A client configuration without `early_data`, or a client not made to offer it, offers none; one that is offers it with 16,384 bytes of room. A server without `early_data` issues tickets that allow none. Five planted breaks (no EndOfEarlyData, no limit, no owner opt-in, early keys kept through a retry, no 0.5-RTT write) each fail one of these.
 - Memory: an idle client and server together hold at most 2,600 bytes (measured and printed), a TLS 1.2 pair exactly the same, and a destroyed pair has freed everything.
 - A quiet connection gives its keys back (RFC-0025 step 3, `proven_tls_compact_`): a connection with no keys yet refuses; for the three TLS 1.3 suites and three TLS 1.2 AEAD suites, both sides compacted (and a second compaction refused), data both ways remakes the keys and frees nothing more, compacted again a key update (1.3) and data both ways, and a pair destroyed while compact leaves nothing; each connection gives back its two expanded contexts less the seeds it keeps (over 600 bytes; printed).
@@ -1208,6 +1209,19 @@ Sub-checks:
 - In a line of text, two places; four threads with two locales; a digest of what every locale writes, ready and made, and one of RFC-0066's outputs apart.
 
 Failure tip: inspect `locale/src/locale*.c`; the data is `scripts/generate_locale_data.py`'s.
+
+### `tests/test_unit_collation` - collation
+
+RFC-0067's `collation.h`: text in a language's order. CLDR's conformance files (about 420,000 lines) and every tailoring CLDR and ICU have, under each option, were compared outside the suite: with ICU on the data of the CLDR ICU has.
+
+Sub-checks:
+
+- The root: every 200th line of CLDR's `CollationTest_CLDR_NON_IGNORABLE.txt` and `_SHIFTED.txt`, each against the one before by the weights the file states, keys too; letters, then accents, then case; canonically equivalent text (decomposed, marks in another order, Hangul syllables and jamo) equal; a NULL collator.
+- Tailorings: Swedish, Spanish, Lithuanian, Korean (hanja by reading, Hangul first), Japanese (kana equal at three levels, Latin, kana, kanji), Chinese by pinyin and in Taiwan by strokes, Danish (upper case first), French in Canada (accents from the end), Thai (punctuation passed over, and not when told); `NOT_FOUND` for a language whose tailoring was not given, `nb` taking `no`'s, a script and region, extensions, an unknown tag.
+- Options: the four strengths, punctuation passed over, numbers by value (leading zeros, digits of other scripts), case first over the language's; options out of range refused.
+- Keys and text that is not: a key ends in 0; every room too small gives the size needed; measuring with no buffer; malformed UTF-8 as U+FFFD per maximal subpart; empty, NULL and what weighs nothing; ten thousand combining marks; the sign of `memcmp` of keys equal to every comparison of 17 strings under six options and three collators.
+
+Failure tip: inspect `locale/src/collation.c`; the tables are `scripts/generate_collation_data.py`'s.
 
 ### `tests/test_unit_loop` - the event loop
 
@@ -3407,22 +3421,6 @@ Failure tip: inspect `clean_build_root`, `build_root_path_is_safe` and `remove_t
 
 The documentation is checked by the build, not by eye: every public function has an alias, every example the manual prints is a program that compiles and runs, and no example drifts from its chapter.
 
-### `tests/test_docs_manual_depth` - every module section is documented to depth, not merely mentioned
-
-Intent: a **gate on the shape of a section**. The symbol checks prove a module is *mentioned*; they cannot prove it is *documented*, and that is exactly where the manual failed - the five modules added in the v26.07.13 line each had an intent paragraph and a table, and **not one had a counter-example**. They passed every check that existed and were still half-written.
-
-For each module section registered in the test, it must carry:
-
-- **real prose** - enough words outside the tables and the code fences to actually explain *why* this exists, not just *what* the calls are. Why is the half a reader cannot reconstruct from the header file.
-- **a reference table** - what each call does, what it returns, and which one can *fail*.
-- **the structures the caller declares** - a `text` listing with the role of each field (and, for caller-owned state, the rule that it must not be copied).
-- **a runnable example** - an `<!-- example: -->` marker, so the build compiles and runs it.
-- **at least one counter-example** - a `text` block showing the code a reader would actually write and should not.
-
-A section that is legitimately exempt from *structures* or *an example* declares that **in the test, in code, with a reason**. A gate that cannot be argued with is a gate people route around; an exemption that has to be written down is one that has to survive being written down.
-
-Failure tip: the section and the missing element are named. This is `DOCUMENTING.md` section 3 turned from advice into a gate.
-
 ### `tests/test_docs_manual_claims` - every factual claim the new chapters make is true
 
 Intent: the manual makes **claims**, and each is a proposition that is either true or false. Prose cannot be test-driven; a claim can be *tested*. You write the assertion the sentence implies, and the build decides whether the sentence is still true.
@@ -3435,93 +3433,11 @@ Sub-checks (each quotes the claim it tests): the CRC-32 check value the chapter'
 
 Failure tip: the claim is named. Either the code changed and the manual did not, or the manual was wrong when it was written - decide which before changing either.
 
-### `tests/test_docs_manual_symbols` - the manual and the headers name the same functions
-
-Intent: verify the two agree in **both** directions, because each direction fails differently and each has already happened here.
-
-Sub-checks:
-
-- **Headers -> manual:** every public function is named somewhere in `manual/`. A function nothing documents is a feature nobody can find - `proven_fs_dir_open/_next/_close`, the streaming directory API and the answer to `proven_fs_list` reading a 50,000-entry directory into 4.2 MB before you see any of it, went undocumented for months and nothing noticed. (The PAL, `proven_sys_*`, is exempt: it is an internal layer for porting, not the API a caller programs against.)
-- **Manual -> headers:** the manual does not document a function that does not exist. This is the worse direction - the reader writes the call and the *linker* tells them, which is the moment they stop trusting the manual. Two were live: `proven_sysio_flush`, deleted while the manual went on declaring it as public API in the present tense; and `proven_pool_free`, which never existed at all (the real symbol is a static `proven_pool_free_trait`, and freeing a pool slot goes through the allocator trait).
-- Writing a name as a **call** - `proven_x(...)` - is what counts as claiming it exists. A family wildcard (`proven_fs_*`) is not a claim, and a past-tense historical note about a deleted function is not one either.
-
-Failure tip: the name is printed. It is either a function you added without documenting, or one the manual promises and the linker will refuse. See `DOCUMENTING.md`.
-
-### `tests/test_docs_manual_usage` - every public function is shown in working code
-
-Intent: verify the manual **demonstrates** every public function, not merely that it names one.
-
-`tests/test_docs_manual_symbols` is satisfied by a reference-table row, which gives a reader the spelling of a call and nothing else: not when to reach for it, not what its arguments have to be true of, not what its failure means. That is how half the API was documented - 86 of 279 public functions had a table row and no line of code anywhere that used them, `proven_fs_sync_dir` among them, without which the atomic-replace recipe the chapter describes is not actually durable.
-
-Sub-checks:
-
-- Every public function appears in a `manual/examples/*.c` program - each of which the build **compiles and runs** - or in a ```` ```c ```` block, all of which `check_manual_code_blocks` compiles.
-- A ```` ```text ```` block does not count. Those are the signature listings and the deliberate counter-examples, and neither demonstrates anything.
-- A **macro wrapper counts for the function it expands to**: `PROVEN_ARRAY_PUSH` is how a caller is meant to write `proven_array_push`. The macro bodies are read out of the public headers and followed.
-- A **`_Generic` dispatch table does not count**. `PROVEN_ARG` names every argument constructor there is, so following it would mark twenty-one functions as demonstrated by an example that formats one integer. It lists alternatives rather than calling them.
-- The PAL (`proven_sys_*`) is exempt, as it is for the naming gate: it is the porting layer, not the API a caller programs against.
-
-Failure tip: the unshown function is named. Put the call in an example where it belongs - or write one - next to the sentence saying why a reader would want it.
-
-### `tests/test_docs_manual_ko` - the Korean edition mirrors the English one
-
-Intent: verify the translation has not quietly fallen behind, and that it keeps the vocabulary promise chapter 0 makes.
-
-`manual-ko/` was checked by nothing. Six gates guard the English chapters - their examples are compiled and run, their symbols matched against the headers, their claims asserted - and the translation beside them was guarded by nobody. So a chapter could gain a whole worked example on one side and not the other and the build would still pass, which is exactly what happened: eleven examples existed in English and in no Korean chapter.
-
-Sub-checks:
-
-- **Structure:** every `manual/x.md` has a `manual-ko/x-ko.md`.
-- **Coverage:** every `<!-- example: -->` marker appears in both editions, in either direction. The bodies themselves are checked verbatim by `test_docs_manual_examples`, which reads both directories.
-- **Vocabulary:** a Korean chapter that uses an English term must write it at least once paired with its Korean word - `할당자(allocator)`, or the reverse order the glossary rows use. The pairing is required once per chapter, not per occurrence: after the introduction, the bare word is the ordinary way to write it.
-
-Failure tip: the failure names the missing chapter, the example only one edition prints, or the chapter and the exact pair to write. `scripts/sync-manual-examples.py` copies example bodies into both editions.
-
-### `tests/test_docs_tls_example_engine` - chapter 14's engine example, given an identity
-
-Intent: keep `manual/examples/en/ex_14_tls_engine.c` run by the suite now that it takes its certificate and key as PEM files (v0.78.0, when `proven_tls_self_signed` left the public API). The suite runs every other example with no arguments; this one would only print how to make the files.
-
-Sub-checks:
-
-- With no files the example prints the OpenSSL command and exits 0.
-- An Ed25519 identity for `example.test` and `127.0.0.1`, an hour either side of now, issued with the internal `proven_tls_self_signed_` and written to two files in the test's own directory (`tests/test_docs_tls_identity.h`); given them, every check of the example passes; the files are removed.
-- The Korean edition's code is the same (`scripts/check-example-parity.py`). The OpenSSL recipe itself was run against the examples by hand for Ed25519, P-256 and RSA-2048 keys (OpenSSL 3.5.7); that is not a gate.
-
-Failure tip: check the example first; if it fails only here, the identity helper.
-
-### `tests/test_docs_tls_example_https` - chapter 14's HTTPS example, given an identity
-
-Intent: the same for `manual/examples/en/ex_14_tls_https.c`, which serves HTTPS on 127.0.0.1 and reaches it with the HTTP client.
-
-Sub-checks:
-
-- With no files it prints the OpenSSL command and exits 0; given the identity of the engine test's helper, every check passes.
-
-Failure tip: as for `test_docs_tls_example_engine`.
-
-### `tests/test_docs_tls_example_early` - chapter 14's early-data example, given an identity
-
-Intent: the same for `manual/examples/en/ex_14_tls_early.c`, which serves HTTPS with `early_data` on 127.0.0.1 and reaches it twice with the HTTP client.
-
-Sub-checks:
-
-- With no files it prints the OpenSSL command and exits 0; given the identity of the engine test's helper, every check passes - the first request is answered "after the handshake", the second, sent with the next connection's ClientHello, "early".
-
-Failure tip: check the example first; if it fails only here, `tests/test_docs_tls_identity.h`.
-
 ### `tests/test_docs_test_catalog` - the test catalog matches the build
 
 Intent: verify every test registered in `nob.c` has one entry in this file, every registry contains unique paths, `regression_tests[]` is a hosted subset with exactly the membership listed above, and all published suite, tree, and filename-class counts match the registries and test files.
 
 Failure tip: a failure names the missing test, duplicate path, stale subset member, or stale count. Reconcile this catalog with every registry array and `tests/test_*.c`; do not update a list or total independently. Ten registered tests once had no entry, three full-suite entries were duplicated, the regression list omitted twenty members, and the headline and class counts had drifted because the old gate ignored those values.
-
-### `tests/test_docs_version_sync` - the version string agrees with itself everywhere
-
-Intent: verify `PROVEN_VERSION_STRING` - the source of truth - is `proven_c_lib-v<MAJOR>.<MINOR>.<PATCH>` built from the three number macros, and matches the README (both language halves), TEST.md, the manual headings, chapter 1's `version.h` excerpt (string and all three numbers), and the CHANGELOG's newest `## [x.y.z]` entry. Versions are semantic from v0.0.1 (2026-09-04); the date-based numbers before it are history.
-
-The maintainers' checklist (since retired) required these to be updated together, and nothing checked: `version.h` once sat five releases behind the CHANGELOG while the README claimed a third value that matched neither. That is not cosmetic - it is the number a downstream project pins, the number a bug report quotes, and the number that decides whether a fix is in the copy someone is holding.
-
-Failure tip: bump the version in every place the test names.
 
 ### `tests/test_docs_alias_completeness` - alias layer completeness
 
@@ -3555,13 +3471,7 @@ Intent: verify every behaviour manual chapter 8 states as fact about the scanner
 
 Note: prose is where a contract goes to drift. Chapter 8 makes 18 factual claims about the scanner; this test makes each one executable. A false claim fails the build and names itself.
 
-Failure tip: find the named claim in `manual/manual-08-fmt-scan.md` and decide which side is wrong before changing either.
-
-### `tests/test_docs_manual_examples` - manual examples match the manual
-
-Intent: verify every example the manual prints exists in manual/examples/, matches it verbatim, and that no example file is left unquoted.
-
-Failure tip: the example file is the source of truth: it is compiled and run. Copy its body into the chapter rather than hand-editing the chapter to look right.
+Failure tip: find the named claim in the manual's chapter 8 (Formatting and scanning) and decide which side is wrong before changing either.
 
 ## Differential tests
 

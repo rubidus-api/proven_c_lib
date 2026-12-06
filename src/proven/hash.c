@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/hash.h"
 #include "proven/config.h"
 #include "proven_internal_crc.h"

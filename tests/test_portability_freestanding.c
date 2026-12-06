@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/memory.h"
 #include "proven/arena.h"
 #include "proven/array.h"

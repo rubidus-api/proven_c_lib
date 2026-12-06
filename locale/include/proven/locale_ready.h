@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT AND Unicode-3.0 */
 #ifndef PROVEN_LOCALE_READY_H
 #define PROVEN_LOCALE_READY_H
 

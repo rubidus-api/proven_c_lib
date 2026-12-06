@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_tls.h"
 #include "../platform/proven_sys_net_mem.h"
 
@@ -136,7 +137,8 @@ proven_size_t proven_tls13_seal(proven_tls_keys_t *keys, proven_byte_t type, pro
 
 bool proven_tls13_open(proven_tls_keys_t *keys, proven_byte_t *record, proven_size_t body_len,
                        proven_byte_t *type, proven_mem_mut_t *content) {
-    if (body_len < 17 || body_len > PROVEN_TLS_MAX_CIPHERTEXT) return false;
+    /* RFC 8446 5.4: the inner plaintext - content, type and padding - is at most 2^14 + 1 bytes. */
+    if (body_len < 17 || body_len > PROVEN_TLS_MAX_PLAINTEXT + 1 + 16) return false;
     proven_byte_t nonce[12];
     proven_byte_t *p = record + PROVEN_TLS_RECORD_HEADER;
     proven_size_t inner = body_len - 16;
@@ -150,9 +152,15 @@ bool proven_tls13_open(proven_tls_keys_t *keys, proven_byte_t *record, proven_si
     /* From here the record's content is data for the layer above, which reads and branches on
      * it as any parser does. What stays secret is the keys. */
     PROVEN_CT_PUBLIC(p, inner);
-    /* The content type is the last byte that is not zero; a record of nothing but zeros has none. */
+    /* The content type is the last byte that is not zero. A record of nothing but zeros has none:
+     * it opened, and its type is 0, which no layer takes (unexpected_message, RFC 8446 5.4). */
     while (inner > 0 && p[inner - 1] == 0) inner--;
-    if (inner == 0) return false;
+    if (inner == 0) {
+        *type = 0;
+        content->ptr = p;
+        content->size = 0;
+        return true;
+    }
     *type = p[inner - 1];
     content->ptr = p;
     content->size = inner - 1;

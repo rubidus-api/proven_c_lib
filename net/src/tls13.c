@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_tls.h"
 #include "proven_internal_quic.h"
 #include "../platform/proven_sys_net_mem.h"
@@ -2346,6 +2347,12 @@ static proven_err_t record_process(proven_tls_conn_t *c) {
     }
     if (c->live->read.active) {
         if (type != PROVEN_TLS_CT_APPLICATION) return tls_unexpected(c);
+        /* RFC 8446 5.4: content, type and padding together at most 2^14 + 1 bytes (RFC-0068 A-3). Early
+         * data a server passes over unread is held to the record limit alone: it is not opened. */
+        if (len > PROVEN_TLS_MAX_PLAINTEXT + 1 + 16) {
+            if (early_skipped(c, len, true)) return PROVEN_OK;
+            return tls_fail(c, AL_RECORD_OVERFLOW, PROVEN_ERR_PROTOCOL);
+        }
         if (!proven_tls13_open(&c->live->read, c->in.ptr, len, &type, &content)) {
             if (early_skipped(c, len, true)) return PROVEN_OK;
             return tls_fail(c, AL_BAD_RECORD_MAC, PROVEN_ERR_PROTOCOL);

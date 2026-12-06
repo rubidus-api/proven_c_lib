@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/hpack.h"
 #include "hpack_tables.h"
 

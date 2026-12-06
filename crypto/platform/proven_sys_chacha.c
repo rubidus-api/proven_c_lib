@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_sys_chacha.h"
 
 /* ChaCha20 across vector lanes. Vector j holds word j of four (SSE2) or eight (AVX2) consecutive

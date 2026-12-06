@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/brotli.h"
 
 #ifndef PROVEN_NO_BROTLI

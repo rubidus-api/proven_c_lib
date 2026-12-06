@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_test.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -279,8 +280,10 @@ int main(void) {
 
     const int hosted_test_count =
         registry_count_prefix(all_tests, ARRAY_LEN(all_tests), "tests/test_");
-    const int manual_example_count =
-        registry_count_prefix(all_tests, ARRAY_LEN(all_tests), "manual/examples/");
+    /* The manual's examples and documentation checks join all_tests only in the maintainers' tree
+     * (build_tests.inc); TEST.md counts what every clone builds. */
+    const int doc_entry_count =
+        registry_count_prefix(all_tests, ARRAY_LEN(all_tests), "ops/doc-src/");
     const int regression_test_count =
         registry_count_prefix(regression_tests, ARRAY_LEN(regression_tests),
                               "tests/test_");
@@ -300,7 +303,7 @@ int main(void) {
         registry_count_prefix(freestanding_link_tests, ARRAY_LEN(freestanding_link_tests),
                               "tests/test_");
     PROVEN_TEST_ASSERT(
-        hosted_test_count + manual_example_count == (int)ARRAY_LEN(all_tests) &&
+        hosted_test_count + doc_entry_count == (int)ARRAY_LEN(all_tests) &&
         freestanding_link_test_count == (int)ARRAY_LEN(freestanding_link_tests) &&
         regression_test_count == (int)ARRAY_LEN(regression_tests) &&
         freestanding_test_count == (int)ARRAY_LEN(freestanding_tests) &&
@@ -308,7 +311,7 @@ int main(void) {
         cross_compile_test_count == (int)ARRAY_LEN(cross_compile_tests) &&
         cross_link_test_count == (int)ARRAY_LEN(cross_link_tests),
         "a registry contains an executable outside its documented path classes",
-        "Use tests/test_* paths for test registries and tests/test_* or manual/examples/* in all_tests[].");
+        "Use tests/test_* paths for test registries; all_tests[] also takes the maintainers' documentation entries.");
     PROVEN_TEST_ASSERT(
         registry_contains(freestanding_tests, ARRAY_LEN(freestanding_tests),
                           PROVEN_FREESTANDING_CROSS_SMOKE_PATH),
@@ -550,13 +553,13 @@ int main(void) {
         {
             char expected[256];
             snprintf(expected, sizeof expected,
-                "builds and executes %d registered tests plus the %d runnable manual examples",
-                hosted_test_count, manual_example_count);
+                "builds and executes %d registered tests",
+                hosted_test_count);
             PROVEN_TEST_ASSERT(strstr(test_md, expected) != NULL,
-                "TEST.md's hosted test or manual example count is stale",
+                "TEST.md's hosted test count is stale",
                 "Update the Test catalog headline from all_tests[].");
             snprintf(expected, sizeof expected, "%d executables in all",
-                hosted_test_count + manual_example_count);
+                hosted_test_count);
             PROVEN_TEST_ASSERT(strstr(test_md, expected) != NULL,
                 "TEST.md's full executable total is stale",
                 "Update the Test catalog headline from all_tests[].");

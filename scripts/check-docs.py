@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Mechanical documentation checks for proven_c_lib."""
 
 from __future__ import annotations

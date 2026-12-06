@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly rounded log(1+x) for binary64 values.
 
 Copyright (c) 2024-2026 Alexei Sibidanov <sibid@uvic.ca>.

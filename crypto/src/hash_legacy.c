@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/hash_legacy.h"
 
 /*

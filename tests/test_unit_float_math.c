@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/float_math.h"
 #include "proven/float_ops.h"
 #include "proven/math_config.h"

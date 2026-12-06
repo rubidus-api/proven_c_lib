@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_THREAD_H
 #define PROVEN_THREAD_H
 

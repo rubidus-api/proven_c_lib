@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded hyperbolic cosine function for binary32 value.
 
 Copyright (c) 2022-2023 Alexei Sibidanov.

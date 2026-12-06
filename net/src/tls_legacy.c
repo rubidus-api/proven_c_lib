@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_tls.h"
 
 /* The legacy set below the state machine (RFC-0011 decision T-8): HMAC with the two old
@@ -194,6 +195,19 @@ static void cbc_mac(const proven_tls_cbc_t *cbc, const proven_byte_t h[13], cons
  * every block is assembled under masks - a message byte, the 0x80 that ends the message, zero,
  * or the length - and compressed, and the state after the block that really is the last is
  * kept by a masked copy. The count of compressions depends on max_len alone. */
+/* RFC-0068 A-5: a value the compiler cannot see through. clang at -O3 turned the masked block
+ * building below into a choice by the secret length; the length and the masks made from it pass
+ * through this. Used here alone: in the record's own masked scan further down, gcc did worse with it. */
+static proven_u32 ct_hide(proven_u32 x) {
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__) || defined(__aarch64__) || defined(__arm__) || defined(__riscv))
+    __asm__("" : "+r"(x));
+    return x;
+#else
+    volatile proven_u32 v = x;
+    return v;
+#endif
+}
+
 static void cbc_mac_ct(const proven_tls_cbc_t *cbc, const proven_byte_t h[13], const proven_byte_t *data,
                        proven_u32 len, proven_u32 min_len, proven_u32 max_len, proven_byte_t *out) {
     const proven_tls_lh_t kind = (proven_tls_lh_t)cbc->mac;
@@ -204,10 +218,10 @@ static void cbc_mac_ct(const proven_tls_cbc_t *cbc, const proven_byte_t h[13], c
     for (int i = 0; i < 64; ++i) block[i] = (proven_byte_t)((i < cbc->mac_len ? cbc->mac_key[i] : 0) ^ 0x36);
     lh_compress(kind, state, block);
 
-    const proven_u32 mlen = 13 + len;                                 /* SECRET: header and content */
+    const proven_u32 mlen = ct_hide(13 + len);                        /* SECRET: header and content */
     const proven_u32 sure = (13 + min_len) / 64;                      /* blocks that are message for any len */
     const proven_u32 last = (13 + max_len + 8) / 64;                  /* the last block the longest message ends in */
-    const proven_u32 final_block = (mlen + 8) >> 6;                   /* SECRET: where this message ends */
+    const proven_u32 final_block = ct_hide((mlen + 8) >> 6);          /* SECRET: where this message ends */
     lh_length(kind, (proven_u64)64 + mlen, bits);                     /* SECRET */
     for (int i = 0; i < 8; ++i) result[i] = 0;
     for (proven_u32 b = 0; b <= last; ++b) {
@@ -215,12 +229,12 @@ static void cbc_mac_ct(const proven_tls_cbc_t *cbc, const proven_byte_t h[13], c
             const proven_u32 o = b * 64 + j;
             const proven_byte_t v = o < 13 ? h[o] : o - 13 < max_len ? data[o - 13] : 0;
             if (b < sure) { block[j] = v; continue; }
-            proven_u32 byte = (v & ct_lt(o, mlen)) | (0x80u & ct_eq(o, mlen));
-            if (j >= 56) byte |= bits[j - 56] & ct_eq(b, final_block);
+            proven_u32 byte = (v & ct_hide(ct_lt(o, mlen))) | (0x80u & ct_hide(ct_eq(o, mlen)));
+            if (j >= 56) byte |= bits[j - 56] & ct_hide(ct_eq(b, final_block));
             block[j] = (proven_byte_t)byte;
         }
         lh_compress(kind, state, block);
-        const proven_u32 keep = ct_eq(b, final_block);
+        const proven_u32 keep = ct_hide(ct_eq(b, final_block));
         for (int i = 0; i < 8; ++i) result[i] |= state[i] & keep;
     }
     proven_byte_t inner[PROVEN_TLS_LH_MAX_SIZE];
@@ -250,10 +264,10 @@ static void cbc_mac_ct_384(const proven_tls_cbc_t *cbc, const proven_byte_t h[13
     for (int i = 0; i < 128; ++i) block[i] = (proven_byte_t)((i < cbc->mac_len ? cbc->mac_key[i] : 0) ^ 0x36);
     proven_sha512_compress(state, block);
 
-    const proven_u32 mlen = 13 + len;                                 /* SECRET */
+    const proven_u32 mlen = ct_hide(13 + len);                        /* SECRET */
     const proven_u32 sure = (13 + min_len) / 128;
     const proven_u32 last = (13 + max_len + 16) / 128;
-    const proven_u32 final_block = (mlen + 16) >> 7;                  /* SECRET */
+    const proven_u32 final_block = ct_hide((mlen + 16) >> 7);         /* SECRET */
     const proven_u64 bitlen = ((proven_u64)128 + mlen) * 8u;          /* SECRET; the upper eight bytes of the length are zero */
     for (int i = 0; i < 8; ++i) bits[i] = (proven_byte_t)(bitlen >> (8 * (7 - i)));
     for (proven_u32 b = 0; b <= last; ++b) {
@@ -261,12 +275,12 @@ static void cbc_mac_ct_384(const proven_tls_cbc_t *cbc, const proven_byte_t h[13
             const proven_u32 o = b * 128 + j;
             const proven_byte_t v = o < 13 ? h[o] : o - 13 < max_len ? data[o - 13] : 0;
             if (b < sure) { block[j] = v; continue; }
-            proven_u32 byte = (v & ct_lt(o, mlen)) | (0x80u & ct_eq(o, mlen));
-            if (j >= 120) byte |= bits[j - 120] & ct_eq(b, final_block);
+            proven_u32 byte = (v & ct_hide(ct_lt(o, mlen))) | (0x80u & ct_hide(ct_eq(o, mlen)));
+            if (j >= 120) byte |= bits[j - 120] & ct_hide(ct_eq(b, final_block));
             block[j] = (proven_byte_t)byte;
         }
         proven_sha512_compress(state, block);
-        const proven_u64 keep = (proven_u64)0 - (proven_u64)(ct_eq(b, final_block) & 1u);
+        const proven_u64 keep = (proven_u64)0 - (proven_u64)(ct_hide(ct_eq(b, final_block)) & 1u);
         for (int i = 0; i < 8; ++i) result[i] |= state[i] & keep;
     }
     proven_byte_t inner[48];

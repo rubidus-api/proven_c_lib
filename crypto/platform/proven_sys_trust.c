@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_sys_trust.h"
 
 #if defined(_WIN32)

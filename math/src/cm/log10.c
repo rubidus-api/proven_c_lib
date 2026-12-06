@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly rounded base-10 logarithm of binary64 values.
 
 Copyright (c) 2022-2025 INRIA and CERN.

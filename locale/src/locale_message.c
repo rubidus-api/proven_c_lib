@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_locale.h"
 
 /* Messages in ICU MessageFormat's form (RFC-0066): one pass over the pattern, every branch read, the chosen one

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MIT
 
 if ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then
     echo "arm-none-eabi-gcc not found. Skipping freestanding cross-compile check."

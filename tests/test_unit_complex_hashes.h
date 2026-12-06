@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Hashes for tests/test_unit_complex.c (RFC-0058 D-20), taken on x86-64 with -DCX_PRINT_HASHES:
  * the 15 functions, then mul, div, pow, abs, arg; binary64, then binary32. */
     { 0x3570e3c74bb8f26fu, 0x045904943495e983u, 0xfea309b091c913b2u, 0xbe65290e0b79ca93u, 0xccd56c302e0c541eu, 0x7c96b562a6b13db6u, 0x6f905eb0b10a937du, 0x133a8352c5e44c41u, 0xc47b2958b7ae4c17u, 0x5573b30eb5fa9ef0u, 0xe7205956ff39de3bu, 0x848fb6ef8e7dc95au, 0xad3e8702e6527246u, 0xc949073371853f0du, 0xa43707c91bc02b30u, 0x598dd4824b6a1184u, 0x73f8b7988dedea9au, 0xc03640b348f74b38u, 0xd750cb044e1f633au, 0xf15f91d740b54fa5u, },

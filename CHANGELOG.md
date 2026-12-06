@@ -18,6 +18,76 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.130.0] - 2026-12-06
+
+### Added
+
+- **Collation (RFC-0067): text in a language's order.** `collation.h` in proven_locale:
+  `proven_collator_init(c, locale, options)`, `proven_collate(c, a, b)` and
+  `proven_collate_key(c, s, out, &n)`, a key that `memcmp` orders as the strings.
+  - The Unicode Collation Algorithm over CLDR 49's root collation (UCA 18), with canonical
+    decomposition inside: text need not be normalized.
+  - Each language's tailoring is a constant of its own (`collation_ready.h`: 108 of them,
+    `proven_collation_all` for every one), compiled from CLDR's rules by
+    `scripts/generate_collation_data.py` and linked only when named. A locale whose language CLDR
+    tailors and whose tailoring was not given is `PROVEN_ERR_NOT_FOUND`.
+  - `Intl.Collator`'s options: strength (base, accent, case, variant), punctuation passed over,
+    numbers by value, case first; zero is the language's own way.
+  - No allocation and no state. The root's tables are about 200 KB; Korean's 60 KB, Japanese's
+    64 KB, Chinese's 181 KB (pinyin) and 204 KB (strokes, Taiwan).
+  - Checked against every line of CLDR's conformance files and against ICU 78 for every tailoring
+    it has (`tests/test_unit_collation` holds a sample). Chapter 19 of the manual, section 8.
+
+### Security
+
+From the audit of the cryptography under TLS (2026-12-04):
+
+- **Constant time under clang.** clang at `-O2` compiled the masked selections of the big-number,
+  P-256/P-384 and Ed25519/X25519 code - the final subtraction of every Montgomery multiplication,
+  the table look-ups of RSA and Diffie-Hellman exponentiation and of the scalar multiplications -
+  into a choice of address by the secret bit (a conditional move of two pointers, then a load):
+  memory accesses that depended on keys. Every mask made from secret data now passes through an
+  optimization barrier, and the constant-time check runs with gcc and clang, at `-O0`, `-O2` and
+  `-O3`, with 64- and 32-bit limbs. gcc's code was not affected.
+- **AEAD length limits.** `proven_aes_gcm_seal` and `proven_chacha20_poly1305_seal` given more
+  than one call's limit (`PROVEN_AES_GCM_MAX_BYTES`, about 64 GiB; `PROVEN_CHACHA20_POLY1305_MAX_BYTES`,
+  about 256 GiB) wrapped their 32-bit block counter onto the block that protects the tag; they now
+  call `proven_panic`, the opens return `PROVEN_ERR_INVALID_ARG`, and `proven_chacha20` panics when its
+  counter would wrap. TLS and QUIC records are far below the limits.
+- **Ed25519 signing** makes the signature with the public key computed from the seed, whatever is
+  passed as `pub`: a wrong one could give the private key away (two signatures of one message).
+- **TLS 1.3 records** whose inner plaintext with its padding is over 2^14 + 1 bytes are refused with
+  `record_overflow`, and one of zeros only with `unexpected_message` (RFC 8446 section 5.4).
+- **TLS 1.2's RSA key exchange** (legacy, off by default) no longer branches on the random padding
+  bytes or on a comparison of the premaster's encoding.
+
+### Changed
+
+- **The manual is published, not kept in the repository.** Its sources, its example programs and
+  the checks that read them now live with the maintainers (the workspace's document standard).
+  What readers get:
+  - the web edition on the project's Pages site, unchanged in address;
+  - with each release, per language, the PDF (`proven_c_lib-manual-<version>-<lang>.pdf`) and a
+    package of the web edition with every example program and the licence
+    (`proven_c_lib-manual-<version>-<lang>-html.zip`);
+  - the source archive (`proven_c_lib-<version>.zip`) holds the library, its headers and its tests.
+
+  Every example is still compiled and run, and every documentation gate still passes, before a
+  release. A public clone's `./nob build` runs the 222 library tests; it skips the manual's
+  checks and says so.
+- `README-ko.md` is now `README.ko.md`; the README's top line links the PDFs and HTML packages,
+  and its documentation section links the web manual.
+- The generated site is no longer committed: the Pages site is published from its own branch at
+  each release.
+- The home page carries the project's icon.
+- Every source file, header and script starts with an `SPDX-License-Identifier` line: `MIT`, or
+  `MIT AND Unicode-3.0` for the tables generated from CLDR and the UCD, `MIT AND BSD-3-Clause` for
+  the Brotli dictionary from RFC 7932 (THIRD_PARTY_NOTICES.md). The generators write it too.
+  `nob.h` keeps its own notice. LICENSE's copyright line names the holder with a contact address.
+- **Site:** the home pages link their stylesheets with a hash of their content
+  (`assets/home.css?v=...`), so a browser that kept an old stylesheet for a few minutes after a
+  publish fetches the new one.
+
 ## [0.129.0] - 2026-12-03
 
 ### Added

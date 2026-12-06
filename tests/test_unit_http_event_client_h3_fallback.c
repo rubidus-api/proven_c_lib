@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * The event client's HTTP/3 test again, with datagrams sent one a call and no GRO asked for
  * (RFC-0018 S-3): the way every platform but Linux and Windows sends, and the way those fall back

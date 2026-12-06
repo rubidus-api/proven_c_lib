@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/deflate.h"
 #include "proven/hash.h"
 

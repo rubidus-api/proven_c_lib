@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_locale.h"
 
 /* The shape of a number pattern: what stands before and after the number, and its groups. */

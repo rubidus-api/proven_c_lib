@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven.h"
 #include "../codec/src/proven_internal_brotli.h"
 #include "proven_test.h"

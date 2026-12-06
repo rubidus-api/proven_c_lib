@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_CORO_H
 #define PROVEN_CORO_H
 

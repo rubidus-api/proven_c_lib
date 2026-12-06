@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_HTTP_SERVER_H
 #define PROVEN_HTTP_SERVER_H
 

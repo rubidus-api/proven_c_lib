@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_calendar.h"
 
 /* What every calendar shares: a day to a date by finding its year and walking its months, and back. A

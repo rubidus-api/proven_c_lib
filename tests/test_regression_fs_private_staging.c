@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * RFC-0008 H-002: a staging file must never exist, even briefly, in a mode that lets
  * another local user open it.

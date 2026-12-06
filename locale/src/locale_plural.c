@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_locale.h"
 
 /* Plural rules (RFC-0066): a program per language, made by scripts/generate_locale_data.py from CLDR's rules.

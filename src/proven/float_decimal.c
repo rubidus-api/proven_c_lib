@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "float_decimal.h"
 #include "proven/float_config.h"
 #include "float_decimal_tables.h"

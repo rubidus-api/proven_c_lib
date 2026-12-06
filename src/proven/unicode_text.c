@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/unicode.h"
 #include "proven/utf.h"
 #include "proven/memory.h"

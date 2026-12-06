@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_LOOP_H
 #define PROVEN_LOOP_H
 

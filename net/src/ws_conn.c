@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/ws_conn.h"
 
 #if !defined(PROVEN_FREESTANDING) && !defined(PROVEN_NO_NET)

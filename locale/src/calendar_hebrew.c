@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_calendar.h"
 
 /* Hebrew: the mean new moon in parts (1,080 to the hour) of the Metonic cycle's months, and the four

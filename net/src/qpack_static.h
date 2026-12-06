@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Generated from the published text of RFC 9204 (appendix A) by a private program; do not
  * edit. The program stops unless there are 99 entries, numbered from 0. */
 #ifndef PROVEN_QPACK_STATIC_H

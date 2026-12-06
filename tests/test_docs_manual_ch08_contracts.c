@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven.h"
 #include "proven_test.h"
 #include <stdio.h>
@@ -29,7 +30,7 @@ int main(void){
 
   PROVEN_TEST_SECTION("the chapter's factual claims about scan behaviour",
       "Error codes, cursor restoration, decimal-only integers, the overflow/underflow asymmetry, and the non-transactional structural scan.",
-      "Find the claim named above in manual/manual-08-fmt-scan.md and decide which side is wrong before changing either.");
+      "Find the claim named above in the manual's chapter 8 (Formatting and scanning) and decide which side is wrong before changing either.");
   { proven_scan_t s=proven_scan_init(V("  42")); proven_result_i64_t r=proven_scan_i64(&s);
     CLAIM(proven_is_ok(r.err)&&r.val==42, "value scanners skip leading whitespace"); }
   { proven_scan_t s=proven_scan_init(V("12abc")); proven_result_i64_t r=proven_scan_i64(&s);

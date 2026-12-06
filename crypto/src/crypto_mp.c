@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_crypto.h"
 #if PROVEN_CRYPTO_MP_LIMB_BITS == 64 && !defined(PROVEN_FREESTANDING)
 #include "../platform/proven_sys_mp.h"
@@ -29,9 +30,9 @@ typedef proven_u64 wide_t;
 #endif
 #define LB PROVEN_CRYPTO_MP_LIMB_BYTES
 
-static proven_limb_t mp_mask_from_bit(proven_limb_t bit) { return (proven_limb_t)0 - (bit & 1u); }
+static proven_limb_t mp_mask_from_bit(proven_limb_t bit) { return (proven_limb_t)PROVEN_CT_OPAQUE((proven_limb_t)0 - (bit & 1u)); }
 /* All ones when x is zero. */
-static proven_limb_t mp_mask_zero(proven_limb_t x) { return ((x | ((proven_limb_t)0 - x)) >> (W - 1)) - 1u; }
+static proven_limb_t mp_mask_zero(proven_limb_t x) { return (proven_limb_t)PROVEN_CT_OPAQUE((proven_limb_t)(((x | ((proven_limb_t)0 - x)) >> (W - 1)) - 1u)); }
 
 bool proven_crypto_mp_load_be(proven_limb_t *out, proven_size_t limbs, const proven_byte_t *be, proven_size_t len) {
     for (proven_size_t i = 0; i < limbs; ++i) out[i] = 0;
@@ -95,6 +96,7 @@ proven_limb_t proven_crypto_mp_eq(const proven_limb_t *a, const proven_limb_t *b
 }
 
 void proven_crypto_mp_select(proven_limb_t *out, const proven_limb_t *a, const proven_limb_t *b, proven_limb_t mask, proven_size_t limbs) {
+    mask = (proven_limb_t)PROVEN_CT_OPAQUE(mask);
     for (proven_size_t i = 0; i < limbs; ++i) out[i] = (a[i] & mask) | (b[i] & ~mask);
 }
 

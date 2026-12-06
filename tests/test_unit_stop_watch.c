@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #if !defined(_WIN32) && !defined(_WIN64) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif

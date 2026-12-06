@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/hmac.h"
 
 /* HMAC (RFC 2104) and HKDF (RFC 5869). */

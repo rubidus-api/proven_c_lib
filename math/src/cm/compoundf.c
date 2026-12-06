@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded compound function for binary32 values.
 
 Copyright (c) 2022-2025 Alexei Sibidanov and Paul Zimmermann

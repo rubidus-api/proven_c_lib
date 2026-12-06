@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded natural logarithm of the gamma function for binary64 value.
 
 Copyright (c) 2025 Alexei Sibidanov <sibid@uvic.ca>

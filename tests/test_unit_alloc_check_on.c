@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Must come before the first proven header: alloc_check.h reads it when first included. */
 #define PROVEN_ALLOC_CHECK 1
 #include "proven.h"

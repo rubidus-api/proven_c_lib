@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_SHA2_H
 #define PROVEN_SHA2_H
 

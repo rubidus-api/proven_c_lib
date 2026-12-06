@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded arc-tangent of binary32 value.
 
 Copyright (c) 2022-2025 Alexei Sibidanov.

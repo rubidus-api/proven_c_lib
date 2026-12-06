@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_ERROR_H
 #define PROVEN_ERROR_H
 

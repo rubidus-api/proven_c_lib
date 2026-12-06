@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded arc-cosine function for binary32 value.
 
 Copyright (c) 2023 Alexei Sibidanov.

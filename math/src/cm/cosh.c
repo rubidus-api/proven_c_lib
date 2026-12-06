@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly rounded hyperbolic cosine for binary64 values.
 
 Copyright (c) 2023-2025 Alexei Sibidanov <sibid@uvic.ca>

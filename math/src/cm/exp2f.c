@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded 2^x function for binary32 value.
 
 Copyright (c) 2023-2025 Alexei Sibidanov.

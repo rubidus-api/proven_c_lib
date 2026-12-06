@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_DEFLATE_H
 #define PROVEN_DEFLATE_H
 

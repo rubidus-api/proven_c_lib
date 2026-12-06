@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #define NOB_IMPLEMENTATION
@@ -158,7 +159,9 @@ static void append_mode_cflags(Nob_Cmd *cmd, const char *mode, const char *stand
     else nob_cmd_append(cmd, "-g", "-O0");
     if (standard_flag) nob_cmd_append(cmd, standard_flag);
     if (sysroot && *sysroot) nob_cmd_append(cmd, "--sysroot", sysroot);
-    nob_cmd_append(cmd, "-I./include", "-I./platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include", "-I./manual/examples");
+    nob_cmd_append(cmd, "-I./include", "-I./platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include");
+    /* The manual's examples and documentation checks, in a tree that has them (build_tests.inc). */
+    if (nob_file_exists("ops/doc-src/doc_tests.inc")) nob_cmd_append(cmd, "-I./ops/doc-src/manual/examples", "-I./tests");
 }
 
 /* The one place a library object's compile command is built: the cache hash and the compile use
@@ -1028,29 +1031,34 @@ static bool cross_target_toolchain_usable(const char *build_root, const Proven_C
 // stopped being true.
 static bool check_manual_code_blocks(const char *compiler, const char *standard_flag, const char *build_dir)
 {
+#ifndef PROVEN_DOC_ROOT
+    (void)compiler; (void)standard_flag; (void)build_dir;
+    nob_log(NOB_INFO, "[PROVEN][DOCS][SKIP] the manual's sources are not in this tree; its code blocks are checked where they are");
+    return true;
+#else
     static const char *chapters[] = {
-        "manual/manual.md",
-        "manual/manual-00-start-here.md",
-        "manual/manual-01-foundation.md",
-        "manual/manual-02-allocation.md",
-        "manual/manual-03-strings-text.md",
-        "manual/manual-04-containers-algorithms.md",
-        "manual/manual-05-hosted-services.md",
-        "manual/manual-06-execution-and-platform.md",
-        "manual/manual-07-alias-xcv-index.md",
-        "manual/manual-08-fmt-scan.md",
-        "manual/manual-09-networking.md",
-        "manual/manual-10-http.md",
-        "manual/manual-11-http-client-server.md",
-        "manual/manual-12-websocket.md",
-        "manual/manual-13-certificates.md",
-        "manual/manual-14-tls.md",
-        "manual/manual-15-event-loop.md",
-        "manual/manual-16-compression.md",
-        "manual/manual-17-http2.md",
-        "manual/manual-18-calendars.md",
-        "manual/manual-19-locales.md",
-        "manual/manual-freestanding.md",
+        PROVEN_DOC_ROOT "/manual/manual.md",
+        PROVEN_DOC_ROOT "/manual/manual-00-start-here.md",
+        PROVEN_DOC_ROOT "/manual/manual-01-foundation.md",
+        PROVEN_DOC_ROOT "/manual/manual-02-allocation.md",
+        PROVEN_DOC_ROOT "/manual/manual-03-strings-text.md",
+        PROVEN_DOC_ROOT "/manual/manual-04-containers-algorithms.md",
+        PROVEN_DOC_ROOT "/manual/manual-05-hosted-services.md",
+        PROVEN_DOC_ROOT "/manual/manual-06-execution-and-platform.md",
+        PROVEN_DOC_ROOT "/manual/manual-07-alias-xcv-index.md",
+        PROVEN_DOC_ROOT "/manual/manual-08-fmt-scan.md",
+        PROVEN_DOC_ROOT "/manual/manual-09-networking.md",
+        PROVEN_DOC_ROOT "/manual/manual-10-http.md",
+        PROVEN_DOC_ROOT "/manual/manual-11-http-client-server.md",
+        PROVEN_DOC_ROOT "/manual/manual-12-websocket.md",
+        PROVEN_DOC_ROOT "/manual/manual-13-certificates.md",
+        PROVEN_DOC_ROOT "/manual/manual-14-tls.md",
+        PROVEN_DOC_ROOT "/manual/manual-15-event-loop.md",
+        PROVEN_DOC_ROOT "/manual/manual-16-compression.md",
+        PROVEN_DOC_ROOT "/manual/manual-17-http2.md",
+        PROVEN_DOC_ROOT "/manual/manual-18-calendars.md",
+        PROVEN_DOC_ROOT "/manual/manual-19-locales.md",
+        PROVEN_DOC_ROOT "/manual/manual-freestanding.md",
     };
 
     bool all_ok = true;
@@ -1147,6 +1155,7 @@ static bool check_manual_code_blocks(const char *compiler, const char *standard_
     }
 
     return all_ok;
+#endif
 }
 
 /* Build one cross target: its library objects, its smoke program, and whatever link that
@@ -1655,8 +1664,8 @@ int main(int argc, char **argv)
     if (!mkdir_p_safe(build_dir)) return 1;
 
     // Subdirs
-    static const char *subdirs[] = {"src", "src/proven", "platform", "crypto", "crypto/src", "crypto/platform", "codec", "codec/src", "codec/platform", "net", "net/src", "net/platform", "math", "math/src", "math/src/cm", "locale", "locale/src", "locale/src/data", "locale/src/names", "tests", "manual", "manual/examples",
-                                    "manual/examples/en", "manual/examples/ko"};
+    static const char *subdirs[] = {"src", "src/proven", "platform", "crypto", "crypto/src", "crypto/platform", "codec", "codec/src", "codec/platform", "net", "net/src", "net/platform", "math", "math/src", "math/src/cm", "locale", "locale/src", "locale/src/data", "locale/src/names", "locale/src/coll", "tests", "manual",
+                                    "ops/doc-src/tests", "ops/doc-src/manual/examples/en", "ops/doc-src/manual/examples/ko"};
     for (size_t i = 0; i < NOB_ARRAY_LEN(subdirs); ++i) {
         char buf[256];
         if (!format_path(buf, sizeof(buf), "%s/%s", build_dir, subdirs[i])) return 1;

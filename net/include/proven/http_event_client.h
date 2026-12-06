@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_HTTP_EVENT_CLIENT_H
 #define PROVEN_HTTP_EVENT_CLIENT_H
 

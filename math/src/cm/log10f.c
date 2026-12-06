@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded radix-10 logarithm function for binary32 value.
 
 Copyright (c) 2022-2026 Alexei Sibidanov <sibid@uvic.ca>.

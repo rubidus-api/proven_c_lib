@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Fast 192-bit arithmetic routines.
 
 Copyright (c) 2023-2024 Paul Zimmermann and Alexei Sibidanov

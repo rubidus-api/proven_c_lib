@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven.h"
 #include "proven_test.h"
 #include "../net/src/proven_internal_tls.h"
@@ -246,9 +247,20 @@ int main(void) {
             "padding after the content type is stripped", "");
         memset(inner, 0, sizeof inner);
         n = proven_tls13_seal(&w, 0, (proven_mem_view_t){ inner, 20 }, rec);
-        PROVEN_TEST_ASSERT(!proven_tls13_open(&r, rec, n - 5, &type, &content), "a record that decrypts to nothing but zeros has no content type and is refused", "");
+        PROVEN_TEST_ASSERT(proven_tls13_open(&r, rec, n - 5, &type, &content) && type == 0 && content.size == 0,
+                           "a record that decrypts to nothing but zeros has no content type: type 0, which the engine refuses with unexpected_message (RFC 8446 5.4)", "");
         PROVEN_TEST_ASSERT(!proven_tls13_open(&r, rec, 16, &type, &content) && !proven_tls13_open(&r, rec, PROVEN_TLS_MAX_CIPHERTEXT + 1, &type, &content),
             "a body shorter than a tag plus a type, or longer than the limit, is refused before any decryption", "");
+        /* RFC-0068 A-3: 2^14 bytes of content, its type and one byte of padding is 2^14 + 2 inside: over. */
+        static proven_byte_t big_in[PROVEN_TLS_MAX_PLAINTEXT + 2], big_rec[PROVEN_TLS_MAX_PLAINTEXT + 64];
+        memset(big_in, 'x', sizeof big_in);
+        big_in[PROVEN_TLS_MAX_PLAINTEXT] = PROVEN_TLS_CT_APPLICATION;
+        big_in[PROVEN_TLS_MAX_PLAINTEXT + 1] = 0;
+        n = proven_tls13_seal(&w, 0, (proven_mem_view_t){ big_in, sizeof big_in }, big_rec);
+        PROVEN_TEST_ASSERT(!proven_tls13_open(&r, big_rec, n - 5, &type, &content), "an inner plaintext over 2^14 + 1 bytes, padding included, is refused", "");
+        w.seq = r.seq;                                                           /* the refused record was not counted */
+        n = proven_tls13_seal(&w, PROVEN_TLS_CT_APPLICATION, (proven_mem_view_t){ big_in, PROVEN_TLS_MAX_PLAINTEXT }, big_rec);
+        PROVEN_TEST_ASSERT(proven_tls13_open(&r, big_rec, n - 5, &type, &content) && content.size == PROVEN_TLS_MAX_PLAINTEXT, "and one of exactly 2^14 + 1 is taken", "");
     }
 
     PROVEN_TEST_PASS("the key schedule and the record layer reproduce RFC 8448.");

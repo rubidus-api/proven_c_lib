@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded inverse hyperbolic sine function for binary32 format.
 
 Copyright (c) 2023 Alexei Sibidanov.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #if !defined(_WIN32) && !defined(_WIN64)
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_HASH_LEGACY_H
 #define PROVEN_HASH_LEGACY_H
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * RFC-0008 H-003: a durable write synced the wrong directory when the filename contained
  * a backslash.

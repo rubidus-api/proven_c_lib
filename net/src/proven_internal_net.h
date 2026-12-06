@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_INTERNAL_NET_H
 #define PROVEN_INTERNAL_NET_H
 

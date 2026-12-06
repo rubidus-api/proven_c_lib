@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_sys_crc.h"
 
 /* Folding by carry-less multiplication (Intel, "Fast CRC Computation for Generic Polynomials

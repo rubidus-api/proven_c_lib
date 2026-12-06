@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_AES_H
 #define PROVEN_AES_H
 

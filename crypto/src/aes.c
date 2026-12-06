@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/aes.h"
 #include "proven_internal_crypto.h"
 

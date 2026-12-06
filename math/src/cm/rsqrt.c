@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded reciprocal square root of binary64 value.
 
 Copyright (c) 2022-2026 Alexei Sibidanov <sibid@uvic.ca>.

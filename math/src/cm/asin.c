@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded binary64 arcsine function.
 
 Copyright (c) 2022-2026 Alexei Sibidanov <sibid@uvic.ca>.

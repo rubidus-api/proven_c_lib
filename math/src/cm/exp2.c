@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly rounded exp2 function for binary64 values.
 
 Copyright (c) 2023-2026 Alexei Sibidanov <sibid@uvic.ca>.

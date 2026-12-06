@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven.h"
 #include "proven_test.h"
 #include "test_unit_crypto_vectors.h"
@@ -59,6 +60,9 @@ static void abc_block(proven_byte_t *b, proven_size_t block, bool little) {
     b[3] = 0x80;
     if (little) b[block - 8] = 24; else b[block - 1] = 24;
 }
+
+static int g_panics;
+static void count_panic(const char *msg) { (void)msg; g_panics++; }
 
 int main(void) {
     PROVEN_TEST_SUITE("aead.h, kex.h and the v0.111.0 additions to sign.h and the hashes",
@@ -263,6 +267,37 @@ int main(void) {
         for (int i = 0; i < 4; ++i) for (int k = 0; k < 4; ++k) got[4 * i + k] = (proven_byte_t)(m5[i] >> (8 * k));
         proven_md5(mv("abc", 3), want);
         PROVEN_TEST_ASSERT(memcmp(got, want, 16) == 0, "MD5 (its words little-endian)", "");
+    }
+
+    PROVEN_TEST_SECTION("RFC-0068: limits and a key that is not passed", "A-1: past the 32-bit block counters an open is refused and a seal or a raw stream panics; A-2: Ed25519 signs with the seed's own public key whatever is passed.",
+        "crypto/src/aead.c (the limits), crypto/src/crypto_25519.c proven_crypto_ed25519_sign.");
+    {
+        static proven_byte_t key[32] = { 1 }, nonce[12] = { 2 }, tag[16], buf[130];
+        proven_aes_gcm_t gcm;
+        PROVEN_TEST_ASSERT(proven_aes_gcm_init(&gcm, mv(key, 16)) == PROVEN_OK, "a GCM key", "");
+        if (sizeof(proven_size_t) >= 8) {
+            /* The size is refused before a byte of the view is read: the views need not be that large. */
+            const proven_mem_view_t huge_gcm = { buf, (proven_size_t)(PROVEN_AES_GCM_MAX_BYTES + 1u) };
+            const proven_mem_view_t huge_cc = { buf, (proven_size_t)(PROVEN_CHACHA20_POLY1305_MAX_BYTES + 1u) };
+            PROVEN_TEST_ASSERT(proven_aes_gcm_open(&gcm, nonce, mv(NULL, 0), huge_gcm, tag, buf) == PROVEN_ERR_INVALID_ARG &&
+                               proven_chacha20_poly1305_open(key, nonce, mv(NULL, 0), huge_cc, tag, buf) == PROVEN_ERR_INVALID_ARG,
+                               "an open past the limit: PROVEN_ERR_INVALID_ARG", "");
+        }
+        proven_set_panic_handler(count_panic);
+        g_panics = 0;
+        proven_chacha20(key, 0xFFFFFFFFu, nonce, buf, buf, 64);          /* the last block: fine */
+        const int before = g_panics;
+        proven_chacha20(key, 0xFFFFFFFFu, nonce, buf, buf, 65);          /* one byte into a block past it */
+        proven_set_panic_handler(NULL);
+        PROVEN_TEST_ASSERT(before == 0 && g_panics == 1, "a raw stream that would wrap its counter panics, and the last block does not", "");
+        /* A-2: two "public keys" for one message gave the private scalar away; now both signatures are the seed's own. */
+        proven_byte_t seed[32], pub[32], wrong[32], s1[64], s2[64];
+        for (int i = 0; i < 32; ++i) { seed[i] = (proven_byte_t)(i * 3 + 1); wrong[i] = (proven_byte_t)(255 - i); }
+        proven_ed25519_public(pub, seed);
+        proven_ed25519_sign(s1, seed, pub, mv("message", 7));
+        proven_ed25519_sign(s2, seed, wrong, mv("message", 7));
+        PROVEN_TEST_ASSERT(memcmp(s1, s2, 64) == 0 && proven_ed25519_verify(pub, mv("message", 7), s2) == PROVEN_OK,
+                           "a wrong public key passed to the signer changes nothing", "");
     }
 
     PROVEN_TEST_PASS("The AEADs, ciphers, exchanges and block functions behave as documented.");

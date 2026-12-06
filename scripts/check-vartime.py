@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Variable-time code is reachable from verification alone.
 
 Signature verification handles nothing secret, and crypto/src/crypto_ec.c and

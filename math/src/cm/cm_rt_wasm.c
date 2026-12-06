@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * The three 128-bit integer helpers clang calls for CORE-MATH's __int128 arithmetic on wasm
  * (RFC-0056 D-14): multiply, logical shift right, shift left. A wasm toolchain's compiler-rt has

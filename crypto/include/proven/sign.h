@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_SIGN_H
 #define PROVEN_SIGN_H
 
@@ -183,8 +184,10 @@ proven_err_t proven_verify_spki(proven_mem_view_t spki, proven_sign_scheme_t sch
 /** @brief The Ed25519 public key (RFC 8032) of a 32-byte seed. */
 void proven_ed25519_public(proven_byte_t pub[32], const proven_byte_t seed[32]);
 
-/** @brief An Ed25519 signature of `msg` (the message itself, not a digest). `pub` is the seed's
- *         public key, as proven_ed25519_public made it. Deterministic. */
+/** @brief An Ed25519 signature of `msg` (the message itself, not a digest). Deterministic. `pub` is
+ *         the seed's public key, as proven_ed25519_public made it; since v0.130.0
+ *         the signature is made with the key computed from `seed` whatever `pub` holds, so a wrong
+ *         one cannot give the private key away. */
 void proven_ed25519_sign(proven_byte_t sig[64], const proven_byte_t seed[32], const proven_byte_t pub[32], proven_mem_view_t msg);
 
 /**

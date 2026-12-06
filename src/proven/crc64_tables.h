@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_CRC64_TABLES_H
 #define PROVEN_CRC64_TABLES_H
 

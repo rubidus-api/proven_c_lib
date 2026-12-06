@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_CALENDAR_H
 #define PROVEN_CALENDAR_H
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven.h"
 #include "proven_test.h"
 #include "../net/src/proven_internal_tls.h"
@@ -1648,8 +1649,8 @@ int main(void) {
         close_pair(&p);
         session = saved;
         p = early_pair(cc, sc, &session, 4, PROVEN_TLS_MAX_CIPHERTEXT);
-        PROVEN_TEST_ASSERT(g_err_s == PROVEN_ERR_PROTOCOL && proven_tls_alert_sent(p.s) == 20 && !proven_tls_is_established(p.s),
-            "four are not: the record past the bound is what it looks like, one that does not open (bad_record_mac)", "");
+        PROVEN_TEST_ASSERT(g_err_s == PROVEN_ERR_PROTOCOL && proven_tls_alert_sent(p.s) == 22 && !proven_tls_is_established(p.s),
+            "four are not: the record past the bound is read, and one this long is over RFC 8446 5.4's inner limit (record_overflow; RFC-0068 A-3)", "");
         close_pair(&p);
         session = saved;
         p = early_pair(cc, sc, &session, 1000, 0);

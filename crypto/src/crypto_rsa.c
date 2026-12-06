@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_crypto.h"
 #include "proven/hash.h"
 #include "proven/hmac.h"
@@ -33,7 +34,11 @@ static proven_size_t rsa_public(proven_mem_view_t n, proven_mem_view_t e, proven
     if ((ex[0] & 1u) == 0 || (e.size == 1 && e.ptr[0] < 3)) return 0;      /* e has no leading zero byte here */
     if (sig.size != n.size) return 0;
     if (!proven_crypto_mp_load_be(s, mod.limbs, sig.ptr, sig.size)) return 0;
-    if (!proven_crypto_mp_lt(s, mod.n, mod.limbs)) return 0;
+    /* Whether the input is below n is public: a signature is, and a message to encrypt is below
+     * n by its 00 02 front (RFC-0068 A-4: the comparison was a branch on the premaster's bits). */
+    proven_crypto_limb_t below = proven_crypto_mp_lt(s, mod.n, mod.limbs);
+    PROVEN_CT_PUBLIC(&below, sizeof below);
+    if (!below) return 0;
     proven_crypto_mp_to_mont(&mod, s, s);
     proven_crypto_mp_pow(&mod, s, s, ex, RSA_E_LIMBS);
     proven_crypto_mp_from_mont(&mod, s, s);
@@ -493,7 +498,11 @@ bool proven_crypto_rsa_encrypt_pkcs1(proven_mem_view_t n, proven_mem_view_t e, p
     /* 00 02 | at least eight bytes, none of them zero | 00 | the message */
     const proven_size_t ps = k - 3 - msg.size;
     em[0] = 0; em[1] = 2;
-    for (proven_size_t i = 0; i < ps; ++i) em[2 + i] = random[i] ? random[i] : (proven_byte_t)(0x80 | (i & 0x7f) | 1);
+    /* A zero random byte becomes one that is not, without a branch on the random bytes (RFC-0068 A-4). */
+    for (proven_size_t i = 0; i < ps; ++i) {
+        const proven_byte_t r = random[i], zero = (proven_byte_t)(((proven_u32)r - 1u) >> 8);   /* FF when r is 0 */
+        em[2 + i] = (proven_byte_t)(r | (zero & (proven_byte_t)(0x80 | (i & 0x7f) | 1)));
+    }
     em[2 + ps] = 0;
     for (proven_size_t i = 0; i < msg.size; ++i) em[3 + ps + i] = msg.ptr[i];
     const proven_size_t made = rsa_public(n, e, (proven_mem_view_t){ .ptr = em, .size = k }, out, &bits);

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * A refused directory, mode, link or lock call says which refusal it was.
  *

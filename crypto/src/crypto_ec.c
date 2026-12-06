@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_crypto.h"
 #include "proven/hmac.h"
 
@@ -401,7 +402,7 @@ static inline void p256_reduce8(proven_u64 o[4], proven_u64 t0, proven_u64 t1, p
     const proven_u64 d2 = (proven_u64)v;
     v = (ec_u128)t7 - P256_P3 - ((proven_u64)(v >> 64) & 1u);
     const proven_u64 d3 = (proven_u64)v, borrow = (proven_u64)(v >> 64) & 1u;
-    const proven_u64 keep = (proven_u64)0 - ((top | (borrow ^ 1u)) & 1u);       /* all ones: take d */
+    const proven_u64 keep = PROVEN_CT_OPAQUE((proven_u64)0 - ((top | (borrow ^ 1u)) & 1u));       /* all ones: take d */
     o[0] = (d0 & keep) | (t4 & ~keep);
     o[1] = (d1 & keep) | (t5 & ~keep);
     o[2] = (d2 & keep) | (t6 & ~keep);
@@ -470,7 +471,7 @@ static void p256_add(proven_u64 o[4], const proven_u64 a[4], const proven_u64 b[
     const proven_u64 d2 = (proven_u64)v;
     v = (ec_u128)r3 - P256_P3 - ((proven_u64)(v >> 64) & 1u);
     const proven_u64 d3 = (proven_u64)v, borrow = (proven_u64)(v >> 64) & 1u;
-    const proven_u64 keep = (proven_u64)0 - ((carry | (borrow ^ 1u)) & 1u);    /* all ones: take d */
+    const proven_u64 keep = PROVEN_CT_OPAQUE((proven_u64)0 - ((carry | (borrow ^ 1u)) & 1u));    /* all ones: take d */
     o[0] = (d0 & keep) | (r0 & ~keep);
     o[1] = (d1 & keep) | (r1 & ~keep);
     o[2] = (d2 & keep) | (r2 & ~keep);
@@ -485,7 +486,7 @@ static void p256_sub(proven_u64 o[4], const proven_u64 a[4], const proven_u64 b[
     v = (ec_u128)a[2] - b[2] - ((proven_u64)(v >> 64) & 1u);
     const proven_u64 r2 = (proven_u64)v;
     v = (ec_u128)a[3] - b[3] - ((proven_u64)(v >> 64) & 1u);
-    const proven_u64 r3 = (proven_u64)v, mask = (proven_u64)0 - ((proven_u64)(v >> 64) & 1u);  /* add p back when it borrowed */
+    const proven_u64 r3 = (proven_u64)v, mask = PROVEN_CT_OPAQUE((proven_u64)0 - ((proven_u64)(v >> 64) & 1u));  /* add p back when it borrowed */
     v = (ec_u128)r0 + (P256_P[0] & mask);
     o[0] = (proven_u64)v;
     v = (ec_u128)r1 + (P256_P[1] & mask) + (proven_u64)(v >> 64);
@@ -695,7 +696,7 @@ static void ec_mul(const proven_ec_curve_t *c, proven_ec_point_t *out, const pro
         for (proven_size_t j = 0; j < EC_LIMBS; ++j) { pick.x[j] = 0; pick.y[j] = 0; pick.z[j] = 0; }
         for (proven_crypto_limb_t t = 0; t < 16; ++t) {
             proven_crypto_limb_t x = t ^ nib;
-            proven_crypto_limb_t mask = ((x | ((proven_crypto_limb_t)0 - x)) >> (PROVEN_CRYPTO_MP_LIMB_BITS - 1)) - 1u;      /* all ones when t == nib */
+            proven_crypto_limb_t mask = (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)(((x | ((proven_crypto_limb_t)0 - x)) >> (PROVEN_CRYPTO_MP_LIMB_BITS - 1)) - 1u));      /* all ones when t == nib */
             for (proven_size_t j = 0; j < c->limbs; ++j) {
                 pick.x[j] |= table[t].x[j] & mask;
                 pick.y[j] |= table[t].y[j] & mask;
@@ -733,7 +734,7 @@ static void ec_mul_base(const proven_ec_curve_t *c, proven_ec_point_t *out, cons
         proven_crypto_mp_to_mont(&c->p, table[j][1], table[j][1]);
     }
     /* k, or n - k when k is even; then t = (that - 1) / 2 + 2^(L - 1), in s + 1 limbs. */
-    const proven_crypto_limb_t even = (proven_crypto_limb_t)0 - ((k[0] & 1u) ^ 1u);
+    const proven_crypto_limb_t even = (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)((proven_crypto_limb_t)0 - ((k[0] & 1u) ^ 1u)));
     for (proven_size_t i = 0; i < s; ++i) zero[i] = 0;
     (void)proven_crypto_mp_sub_raw(t, c->n.n, k, s);
     proven_crypto_mp_select(t, t, k, even, s);
@@ -750,12 +751,12 @@ static void ec_mul_base(const proven_ec_curve_t *c, proven_ec_point_t *out, cons
             low |= ((t[pos / w] >> (pos % w)) & 1u) << b;
         }
         const proven_size_t pos = j + (EC_COMB_TEETH - 1) * d;
-        const proven_crypto_limb_t plus = (proven_crypto_limb_t)0 - ((t[pos / w] >> (pos % w)) & 1u);   /* all ones when the top digit is +1 */
+        const proven_crypto_limb_t plus = (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)((proven_crypto_limb_t)0 - ((t[pos / w] >> (pos % w)) & 1u)));   /* all ones when the top digit is +1 */
         const proven_crypto_limb_t want = (low & plus) | ((low ^ 15u) & ~plus);
         for (proven_size_t i = 0; i < s; ++i) { px[i] = 0; py[i] = 0; }
         for (proven_crypto_limb_t e = 0; e < EC_GTAB_POINTS; ++e) {
             const proven_crypto_limb_t x = e ^ want;
-            const proven_crypto_limb_t mask = ((x | ((proven_crypto_limb_t)0 - x)) >> (w - 1)) - 1u;      /* all ones when e == want */
+            const proven_crypto_limb_t mask = (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)(((x | ((proven_crypto_limb_t)0 - x)) >> (w - 1)) - 1u));      /* all ones when e == want */
             for (proven_size_t i = 0; i < s; ++i) {
                 px[i] |= table[e][0][i] & mask;
                 py[i] |= table[e][1][i] & mask;

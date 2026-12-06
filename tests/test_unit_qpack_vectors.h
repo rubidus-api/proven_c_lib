@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Generated from the published text of RFC 9204 (appendix B) by a private program; do not
  * edit. Each example's streams in order: the section, the stream (a number is a request
  * stream's field section), and its bytes. */

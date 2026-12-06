@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_test.h"
 #include "proven/scan.h"
 #include <math.h>

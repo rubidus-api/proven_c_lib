@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT AND Unicode-3.0 */
 /* Hijri month lengths, twelve bits a year, the high bit the first month; set: 30 days. Generated from the
  * tables of reteclock (MIT, the same owner). The Umm al-Qura lengths are ICU's UMALQURA_MONTHLENGTH, (c) Unicode,
  * Inc., by the Unicode License (THIRD_PARTY_NOTICES.md); the MABIMS ones were computed from the published criteria. */

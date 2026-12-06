@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef PROVEN_BENCH_H
 #define PROVEN_BENCH_H
 

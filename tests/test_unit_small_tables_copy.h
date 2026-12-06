@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef TEST_UNIT_SMALL_TABLES_COPY_H
 #define TEST_UNIT_SMALL_TABLES_COPY_H
 

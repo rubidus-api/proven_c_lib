@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly rounded e^x-1 function for binary64 values.
 
 Copyright (c) 2024 Alexei Sibidanov.

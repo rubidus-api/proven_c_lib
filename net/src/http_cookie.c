@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven/http_cookie.h"
 #include "proven/http.h"
 

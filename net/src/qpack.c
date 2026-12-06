@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "proven_internal_h3.h"
 
 #ifndef PROVEN_NO_HTTP3

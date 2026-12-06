@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* Correctly-rounded sine of binary32 value for angles in half-revolutions
 
 Copyright (c) 2022-2025 Alexei Sibidanov.

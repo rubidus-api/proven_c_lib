@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* The size switches against the default build: this file compiles its own copy of the decimal
  * engine with PROVEN_FLOAT_DECIMAL_SMALL=1 and of the hashes with PROVEN_CRC32_SMALL=1, under other
  * names, and compares them with the library's. */
