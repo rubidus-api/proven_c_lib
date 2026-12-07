@@ -505,10 +505,23 @@ enum { QS_HANDSHAKE, QS_OPEN, QS_CLOSING, QS_DRAINING, QS_CLOSED };
  * long header and the 0-RTT key (RFC 9000 section 12.3). */
 #define QC_ZRTT 3
 
+/* RFC 9001 section 6.6. AES-GCM: a key protects at most 2^23 packets (its confidentiality
+ * limit) and the connection opens at most 2^52 forgeries (its integrity limit); ChaCha20-
+ * Poly1305: 2^36 forgeries and no confidentiality limit to meet. A key is updated after 2^22
+ * packets; an update needs one packet under the current key acknowledged, so a peer that
+ * acknowledges nothing could hold it - then the connection closes with AEAD_LIMIT_REACHED at
+ * 2^23 - 2^16, before the limit, as 6.6 recommends: past it only stateless resets may be sent
+ * (RFC-0068 A-9, D-60). The margin leaves room for the closes of the closing period. */
+#define QC_KEY_UPDATE_MAX ((proven_u32)1 << 22)
+#define QC_CONF_CLOSE (((proven_u64)1 << 23) - ((proven_u64)1 << 16))
+#define QC_INTEGRITY_GCM ((proven_u64)1 << 52)
+#define QC_INTEGRITY_CHACHA ((proven_u64)1 << 36)
+
 struct proven_quic_conn {
     proven_qmem_t mem;
     proven_quic_config_t cfg;
     bool server;
+    bool rand_failed;                   /* a draw failed: the connection closes with INTERNAL_ERROR (D-58) */
     proven_tls_conn_t *tls;
     const proven_tls_suite_t *suite;
     proven_qspace_t sp[PROVEN_QUIC_LEVELS];
@@ -529,6 +542,7 @@ struct proven_quic_conn {
     proven_u64 rx_prev_until, phase_first_pn, key_updates;
     proven_u64 phase_sent, phase_first_sent;    /* 1-RTT packets sent under the current key, and the first of them */
     bool phase_acked;                   /* one of them has been acknowledged: another update may follow */
+    proven_u64 auth_failed;             /* packets that did not open, across all keys (RFC 9001 section 6.6) */
 
     /* Connection IDs. */
     proven_quic_cid_t odcid;            /* the client's first Destination Connection ID */
@@ -671,8 +685,15 @@ static void push_event(proven_quic_conn_t *c, proven_quic_event_t e) {
     ++c->ev_n;
 }
 
-static void random_bytes(proven_quic_conn_t *c, proven_byte_t *out, proven_size_t n) {
-    proven_tls_config_random(c->cfg.tls, out, n);
+/* A draw from the TLS configuration's source. A failure ends the connection with INTERNAL_ERROR,
+ * or - while it is being made - its creation with PROVEN_ERR_IO (D-58); none of the wiped bytes
+ * is used. */
+static void conn_fail(proven_quic_conn_t *c, proven_u64 code, proven_u64 frame_type);
+[[nodiscard]] static bool random_bytes(proven_quic_conn_t *c, proven_byte_t *out, proven_size_t n) {
+    if (proven_tls_config_random(c->cfg.tls, out, n)) return true;
+    c->rand_failed = true;
+    conn_fail(c, PROVEN_QUIC_INTERNAL_ERROR, 0);                      /* harmless while it is being made: it is destroyed */
+    return false;
 }
 
 /* The stateless reset token of one of our connection IDs: HMAC-SHA256 under the static key. */
@@ -692,9 +713,9 @@ static void cid_route(const proven_quic_config_t *cfg, proven_byte_t *id) {
 }
 
 static void new_local_cid(proven_quic_conn_t *c, proven_qcid_t *e) {
-    *e = (proven_qcid_t){ .seq = c->local_next_seq++, .active = true, .has_token = true };
-    e->cid.len = QC_CID_LEN;
-    random_bytes(c, e->cid.id, QC_CID_LEN);
+    proven_quic_cid_t cid = { .len = QC_CID_LEN };
+    if (!random_bytes(c, cid.id, QC_CID_LEN)) return;          /* none issued; the connection is closing */
+    *e = (proven_qcid_t){ .seq = c->local_next_seq++, .active = true, .has_token = true, .cid = cid };
     cid_route(&c->cfg, e->cid.id);
     reset_token_for(c->static_key, &e->cid, e->token);
     push_event(c, (proven_quic_event_t){ .kind = PROVEN_QUIC_EV_CID_NEW, .cid = e->cid });
@@ -721,7 +742,7 @@ static void cfg_defaults(proven_quic_config_t *o, const proven_quic_config_t *in
     if (!o->datagram_size) o->datagram_size = PROVEN_QUIC_MIN_INITIAL;
     if (!o->granularity_us) o->granularity_us = 1000;
     if (!o->max_ack_ranges) o->max_ack_ranges = 64;
-    if (!o->key_update_packets) o->key_update_packets = 1u << 22;
+    if (!o->key_update_packets || o->key_update_packets > QC_KEY_UPDATE_MAX) o->key_update_packets = QC_KEY_UPDATE_MAX;
 }
 
 static bool cfg_valid(const proven_quic_config_t *in) {
@@ -2059,7 +2080,14 @@ static int read_packet(proven_quic_conn_t *c, proven_byte_t *pkt, const proven_q
     const bool ok = zrtt ? proven_quic_unprotect(&c->zr, pkt, h->pn_offset, h->len, sp->rx_largest_plus_one, &pn, &hlen, &payload)
                   : lvl == 2 ? open_short(c, pkt, h->pn_offset, h->len, &pn, &hlen, &payload)
                              : proven_quic_unprotect(rk, pkt, h->pn_offset, h->len, sp->rx_largest_plus_one, &pn, &hlen, &payload);
-    if (!ok) { ++c->st.packets_dropped; return c->state >= QS_CLOSING ? -1 : 0; }
+    if (!ok) {
+        ++c->st.packets_dropped;
+        /* Counted under every key, the limit that of the 1-RTT suite (before it is known, the
+         * Initial's AES-128-GCM): at it the connection closes and reads nothing more. */
+        const proven_u64 integrity = c->suite && c->suite->chacha ? QC_INTEGRITY_CHACHA : QC_INTEGRITY_GCM;
+        if (++c->auth_failed >= integrity && c->state < QS_CLOSING) { conn_fail(c, PROVEN_QUIC_AEAD_LIMIT_REACHED, 0); return -1; }
+        return c->state >= QS_CLOSING ? -1 : 0;
+    }
     if (seen(sp, pn)) { ++c->st.packets_dropped; return 0; }
     if (c->state == QS_CLOSING) {
         /* Only a close from the peer matters now; the rest is answered with our close. */
@@ -2131,11 +2159,11 @@ static int read_packet(proven_quic_conn_t *c, proven_byte_t *pkt, const proven_q
     c->ack_eliciting_since_rx = false;
     /* A server sees its client at a new address: passive migration (RFC 9000 section 9.3). */
     if (c->server && lvl == 2 && !*probing_only && pn + 1 == sp->rx_largest_plus_one && !addr_eq(from, &c->peer_addr) && c->confirmed) {
+        if (!random_bytes(c, c->challenge, 8)) return -1;            /* closing, to the address it knew */
         c->old_addr = c->peer_addr; c->has_old = c->validated;
         c->peer_addr = *from;
         c->validated = false;
         c->amp_rx = c->amp_tx = 0;
-        random_bytes(c, c->challenge, 8);
         c->challenge_owed = true; c->challenge_wait = true;
         c->challenge_deadline = c->now + 3 * pto_base(c);
         ++c->st.path_validations;
@@ -2284,16 +2312,20 @@ static proven_size_t token_bound(const proven_quic_addr_t *a, proven_u32 version
 }
 
 /* kind, nonce, then sealed: the time it was made. */
-static void new_token_make(const proven_quic_config_t *cfg, const proven_quic_addr_t *to, proven_u32 version, proven_u64 now, proven_byte_t tok[QC_NEW_TOKEN_LEN]) {
+static bool new_token_make(const proven_quic_config_t *cfg, const proven_quic_addr_t *to, proven_u32 version, proven_u64 now, proven_byte_t tok[QC_NEW_TOKEN_LEN]) {
     proven_aes_gcm_t aead;
     token_aead(cfg, false, &aead);
     proven_byte_t plain[8], bound[2 + 32];
     for (int i = 0; i < 8; ++i) plain[i] = (proven_byte_t)(now >> (56 - 8 * i));
     tok[0] = QC_TOKEN_NEW;
-    proven_tls_config_random(cfg->tls, tok + 1, 12);
+    if (!proven_tls_config_random(cfg->tls, tok + 1, 12)) {
+        proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)&aead, .size = sizeof aead });
+        return false;
+    }
     const proven_size_t bn = token_bound(to, version, bound);
     proven_aes_gcm_seal(&aead, tok + 1, (proven_mem_view_t){ .ptr = bound, .size = bn }, (proven_mem_view_t){ .ptr = plain, .size = 8 }, tok + 13, tok + 21);
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)&aead, .size = sizeof aead });
+    return true;
 }
 
 static bool new_token_ok(const proven_quic_config_t *cfg, proven_mem_view_t tok, const proven_quic_addr_t *from, proven_u32 version, proven_u64 now) {
@@ -2419,9 +2451,12 @@ static void put_control(proven_quic_conn_t *c, proven_quic_wr_t *w, proven_qsent
     }
     if (c->token_owed) {
         proven_byte_t tok[QC_NEW_TOKEN_LEN];
-        new_token_make(&c->cfg, &c->peer_addr, c->version, c->now, tok);
-        proven_quic_frame_t f = { .type = PROVEN_QUIC_FT_NEW_TOKEN, .data = { .ptr = tok, .size = sizeof tok } };
-        if (put_rec(w, rec, &f, FR_NEW_TOKEN, 0)) c->token_owed = false;
+        /* A token is optional: when the source fails, none (D-58). */
+        if (!new_token_make(&c->cfg, &c->peer_addr, c->version, c->now, tok)) c->token_owed = false;
+        else {
+            proven_quic_frame_t f = { .type = PROVEN_QUIC_FT_NEW_TOKEN, .data = { .ptr = tok, .size = sizeof tok } };
+            if (put_rec(w, rec, &f, FR_NEW_TOKEN, 0)) c->token_owed = false;
+        }
     }
     if (c->max_data_owed) {
         proven_quic_frame_t f = { .type = PROVEN_QUIC_FT_MAX_DATA, .value = c->rx_max_data };
@@ -2612,6 +2647,12 @@ proven_err_t proven_quic_conn_send(proven_quic_conn_t *c, proven_u64 now, proven
     if (c->server && !c->validated) {
         const proven_u64 allow = 3 * c->amp_rx > c->amp_tx ? 3 * c->amp_rx - c->amp_tx : 0;
         if (allow < budget) budget = (proven_size_t)allow;
+    }
+    /* Near AES-GCM's confidentiality limit: the update now if it may be made, else the close
+     * (see QC_CONF_CLOSE) - before anything more is sealed under the key. */
+    if (c->state < QS_CLOSING && c->suite && !c->suite->chacha && c->phase_sent >= QC_CONF_CLOSE) {
+        if (c->confirmed && c->phase_acked && c->sp[2].tx_ok && c->sp[2].rx_ok) key_update_start(c);
+        else conn_fail(c, PROVEN_QUIC_AEAD_LIMIT_REACHED, 0);
     }
     if (c->state == QS_CLOSING) {
         /* The closing period starts at the first chance to send the close, whether or not it can
@@ -3050,6 +3091,10 @@ proven_u64 proven_quic_conn_test_frames_(proven_quic_conn_t *c, int lvl, proven_
     return c->state >= QS_CLOSING ? c->close_code : 0;
 }
 
+void proven_quic_conn_test_aead_counts_(proven_quic_conn_t *c, proven_u64 phase_sent, bool phase_acked, proven_u64 auth_failed) {
+    c->phase_sent = phase_sent; c->phase_acked = phase_acked; c->auth_failed = auth_failed;
+}
+
 bool proven_quic_conn_test_key_update_(proven_quic_conn_t *c) {
     if (!c->confirmed || !c->sp[2].tx_ok || !c->sp[2].rx_ok) return false;
     key_update_start(c);
@@ -3087,9 +3132,9 @@ static proven_quic_conn_t *conn_new(const proven_quic_config_t *cfg, bool server
     c->state = QS_HANDSHAKE;
     bool zero = true;
     for (int i = 0; i < 32; ++i) if (cfg->static_key[i]) zero = false;
-    if (zero) random_bytes(c, c->static_key, 32); else qcopy(c->static_key, cfg->static_key, 32);
+    if (zero) (void)random_bytes(c, c->static_key, 32); else qcopy(c->static_key, cfg->static_key, 32);
     cc_init(c);
-    new_local_cid(c, &c->local[0]);
+    if (!c->rand_failed) new_local_cid(c, &c->local[0]);
     return c;
 }
 
@@ -3107,7 +3152,7 @@ proven_err_t proven_quic_conn_client_create(const proven_quic_config_t *cfg, pro
     c->peer_addr = *server;
     c->validated = true;
     c->odcid.len = QC_CID_LEN;
-    random_bytes(c, c->odcid.id, QC_CID_LEN);
+    if (c->rand_failed || !random_bytes(c, c->odcid.id, QC_CID_LEN)) { proven_quic_conn_destroy(c); return PROVEN_ERR_IO; }
     c->peer[0] = (proven_qcid_t){ .seq = 0, .cid = c->odcid, .active = true };
     /* The version: as asked, or the one the session's ticket came over (RFC-0036). */
     c->version = c->orig_version = cfg->version ? cfg->version : proven_tls_session_quic_v2_(session) ? PROVEN_QUIC_VERSION_2 : PROVEN_QUIC_VERSION_1;
@@ -3133,6 +3178,7 @@ proven_err_t proven_quic_conn_server_create(const proven_quic_config_t *cfg, con
     if (!proven_quic_hdr_parse(datagram, QC_CID_LEN, &h) || h.type != PROVEN_QUIC_PKT_INITIAL) return PROVEN_ERR_INVALID_FORMAT;
     proven_quic_conn_t *c = conn_new(cfg, true, now);
     if (!c) return PROVEN_ERR_NOMEM;
+    if (c->rand_failed) { proven_quic_conn_destroy(c); return PROVEN_ERR_IO; }
     c->peer_addr = *from;
     c->odcid = accept->odcid;
     c->client_dcid = h.dcid;
@@ -3192,7 +3238,7 @@ proven_quic_stateless_t proven_quic_server_stateless(const proven_quic_config_t 
     if (h.type == PROVEN_QUIC_PKT_OTHER_VERSION) {
         if (d.size < PROVEN_QUIC_MIN_INITIAL) return PROVEN_QUIC_STATELESS_DROP;
         proven_byte_t r;
-        proven_tls_config_random(cfg->tls, &r, 1);
+        if (!proven_tls_config_random(cfg->tls, &r, 1)) return PROVEN_QUIC_STATELESS_DROP;     /* nothing sent (D-58) */
         *out_len = proven_quic_vn_build(&h.scid, &h.dcid, r, out);
         return *out_len ? PROVEN_QUIC_STATELESS_REPLY : PROVEN_QUIC_STATELESS_DROP;
     }
@@ -3220,16 +3266,18 @@ proven_quic_stateless_t proven_quic_server_stateless(const proven_quic_config_t 
         proven_byte_t tok[1 + 12 + 8 + 1 + 20 + 1 + 20 + 16];
         proven_byte_t plain[8 + 1 + 20 + 1 + 20];
         proven_quic_cid_t scid = { .len = QC_CID_LEN };
-        proven_tls_config_random(cfg->tls, scid.id, QC_CID_LEN);
+        proven_byte_t r;
         tok[0] = QC_TOKEN_RETRY;
-        proven_tls_config_random(cfg->tls, tok + 1, 12);
+        if (!proven_tls_config_random(cfg->tls, scid.id, QC_CID_LEN) || !proven_tls_config_random(cfg->tls, tok + 1, 12) ||
+            !proven_tls_config_random(cfg->tls, &r, 1)) {
+            proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)&aead, .size = sizeof aead });
+            return PROVEN_QUIC_STATELESS_DROP;                 /* nothing sent (D-58) */
+        }
         proven_size_t n = 0;
         for (int i = 7; i >= 0; --i) plain[n++] = (proven_byte_t)(now >> (8 * i));
         plain[n++] = h.dcid.len; qcopy(plain + n, h.dcid.id, h.dcid.len); n += h.dcid.len;
         plain[n++] = scid.len; qcopy(plain + n, scid.id, scid.len); n += scid.len;
         proven_aes_gcm_seal(&aead, tok + 1, ad, (proven_mem_view_t){ .ptr = plain, .size = n }, tok + 13, tok + 13 + n);
-        proven_byte_t r;
-        proven_tls_config_random(cfg->tls, &r, 1);
         *out_len = proven_quic_retry_build_v(h.version, &h.dcid, &h.scid, &scid, (proven_mem_view_t){ .ptr = tok, .size = 13 + n + 16 }, r, out);
         proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)&aead, .size = sizeof aead });
         return *out_len ? PROVEN_QUIC_STATELESS_REPLY : PROVEN_QUIC_STATELESS_DROP;
@@ -3263,7 +3311,7 @@ proven_size_t proven_quic_stateless_reset(const proven_quic_config_t *cfg, const
     proven_size_t n = in_len - 1;
     if (n > 43) n = 43;
     if (n > out.size) n = out.size;
-    proven_tls_config_random(cfg->tls, out.ptr, n - 16);
+    if (!proven_tls_config_random(cfg->tls, out.ptr, n - 16)) return 0;       /* nothing sent (D-58) */
     out.ptr[0] = (proven_byte_t)(0x40 | (out.ptr[0] & 0x3f));
     reset_token_for(cfg->static_key, dcid, out.ptr + n - 16);
     return n;

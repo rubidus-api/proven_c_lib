@@ -949,7 +949,10 @@ proven_err_t proven_http_event_h3_create_(proven_http_event_server_t *sv) {
         .idle_timeout_ms = (sv->cfg.idle_timeout_ms > sv->cfg.head_timeout_ms ? sv->cfg.idle_timeout_ms : sv->cfg.head_timeout_ms) + 1000,
     };
     /* One key for the server's life: Retry tokens and stateless resets of every connection. */
-    proven_tls_config_random(sv->cfg.tls, x->qc.static_key, sizeof x->qc.static_key);
+    if (!proven_tls_config_random(sv->cfg.tls, x->qc.static_key, sizeof x->qc.static_key)) {
+        sv->alloc.free_fn(sv->alloc.ctx, x->batch); sv->alloc.free_fn(sv->alloc.ctx, x);
+        return PROVEN_ERR_IO;                                  /* D-58 */
+    }
     sv->h3 = x;
     return PROVEN_OK;
 }

@@ -12,11 +12,9 @@
 static void cfg_wipe(void *p, proven_size_t n) { proven_mem_wipe((proven_mem_mut_t){ .ptr = p, .size = n }); }
 
 #ifndef PROVEN_FREESTANDING
-static void cfg_os_random(void *ctx, proven_byte_t *out, proven_size_t len) {
+static bool cfg_os_random(void *ctx, proven_byte_t *out, proven_size_t len) {
     (void)ctx;
-    /* The OS source failing is not something a handshake can continue from or report: the
-     * library's own call panics rather than return weak bytes, and so does this path. */
-    (void)proven_random_bytes(out, len);
+    return proven_random_bytes(out, len);
 }
 
 static proven_i64 cfg_os_now(void *ctx) {
@@ -25,12 +23,23 @@ static proven_i64 cfg_os_now(void *ctx) {
 }
 #endif
 
-void proven_tls_config_random(const proven_tls_config_t *config, proven_byte_t *out, proven_size_t len) {
-    config->random(config->random_ctx, out, len);
+/* A failed draw is reported, never bytes left as they were - a zero X25519 key, a zero ticket
+ * key (RFC-0068 A-6, D-58). What was written is wiped, so no caller can use it by mistake. */
+bool proven_tls_config_random(const proven_tls_config_t *config, proven_byte_t *out, proven_size_t len) {
+    if (config->random(config->random_ctx, out, len)) return true;
+    cfg_wipe(out, len);
+    return false;
 }
 
-/* The config's random source as a proven_rng_t, for the RSA key's blinding (sign.h). */
-static void cfg_rng_fill(void *ctx, void *buf, proven_size_t len) { proven_tls_config_random((const proven_tls_config_t *)ctx, (proven_byte_t *)buf, len); }
+/* The config's random source as a proven_rng_t, for the RSA key's blinding and PSS salt
+ * (sign.h), whose fill cannot fail: a failed draw is noted in the call's own context, which the
+ * caller checks once the key is done with it. Per call, so threads signing at once do not share
+ * the note. */
+typedef struct { const proven_tls_config_t *config; bool failed; } cfg_rng_ctx_t;
+static void cfg_rng_fill(void *ctx, void *buf, proven_size_t len) {
+    cfg_rng_ctx_t *r = ctx;
+    if (!proven_tls_config_random(r->config, (proven_byte_t *)buf, len)) r->failed = true;
+}
 static proven_u64 cfg_rng_u64(void *ctx) {
     proven_byte_t b[8];
     cfg_rng_fill(ctx, b, 8);
@@ -39,7 +48,7 @@ static proven_u64 cfg_rng_u64(void *ctx) {
     return v;
 }
 static const proven_rng_vtable_t CFG_RNG = { .next_u64 = cfg_rng_u64, .fill = cfg_rng_fill };
-static proven_rng_t cfg_rng(const proven_tls_config_t *c) { return (proven_rng_t){ .vt = &CFG_RNG, .ctx = (void *)(proven_size_t)c }; }
+static proven_rng_t cfg_rng(cfg_rng_ctx_t *r) { return (proven_rng_t){ .vt = &CFG_RNG, .ctx = r }; }
 
 proven_i64 proven_tls_config_now(const proven_tls_config_t *config) {
     return config->now(config->now_ctx);
@@ -58,6 +67,7 @@ proven_u8str_view_t proven_tls_config_alpn(const proven_tls_config_t *config, pr
 #define OID_P256 "\x2a\x86\x48\xce\x3d\x03\x01\x07"
 #define OID_ED25519 "\x2b\x65\x70"
 #define OID_RSA "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01"
+#define OID_RSA_PSS "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0a"
 #define CFG_OID_IS(v, lit) proven_der_oid_is((v), (proven_mem_view_t){ .ptr = (const proven_byte_t *)(lit), .size = sizeof(lit) - 1 })
 
 /* der.h's reader in the shape this file's parsing is written in: true when the element is there. */
@@ -90,7 +100,9 @@ static proven_err_t cfg_sec1(proven_mem_view_t in, bool need_curve, proven_byte_
 /* An RSAPrivateKey: a proven_pkey_t of its own (sign.h), which checks its shape and signs once.
  * cfg_match_key then holds it against the certificate. */
 static proven_err_t cfg_rsa(proven_tls_config_t *c, proven_mem_view_t in) {
-    proven_err_t e = proven_pkey_parse(c->alloc, (proven_mem_view_t){ .ptr = in.ptr, .size = in.size }, cfg_rng(c), &c->rsa);
+    cfg_rng_ctx_t r = { .config = c };
+    proven_err_t e = proven_pkey_parse(c->alloc, (proven_mem_view_t){ .ptr = in.ptr, .size = in.size }, cfg_rng(&r), &c->rsa);
+    if (e == PROVEN_OK && r.failed) { proven_pkey_destroy(c->rsa); c->rsa = NULL; return PROVEN_ERR_IO; }
     if (e == PROVEN_ERR_NOMEM) return e;
     if (e != PROVEN_OK || proven_pkey_kind(c->rsa) != PROVEN_PKEY_RSA) { proven_pkey_destroy(c->rsa); c->rsa = NULL; return PROVEN_ERR_INVALID_FORMAT; }
     c->key_kind = PROVEN_TLS_KEY_RSA;
@@ -174,6 +186,16 @@ static proven_err_t cfg_load_chain(proven_tls_config_t *c, proven_mem_view_t pem
     return c->chain_count > 0 ? PROVEN_OK : PROVEN_ERR_INVALID_FORMAT;
 }
 
+bool proven_tls_rsa_pss_key_(const proven_cert_t *leaf) {
+    if (leaf->key_kind != PROVEN_CERT_KEY_RSA) return false;
+    proven_mem_view_t in = leaf->public_key_info, spki, alg, oid;
+    if (!cfg_expect(&in, PROVEN_DER_SEQUENCE, &spki) || !cfg_expect(&spki, PROVEN_DER_SEQUENCE, &alg) || !cfg_expect(&alg, PROVEN_DER_OID, &oid)) return false;
+    return CFG_OID_IS(oid, OID_RSA_PSS);
+}
+
+static bool g_test_pss_cert;
+void proven_tls_test_pss_cert_(bool allow) { g_test_pss_cert = allow; }
+
 /* The key must be the one in the first certificate. */
 static proven_err_t cfg_match_key(proven_tls_config_t *c) {
     proven_cert_t leaf;
@@ -187,6 +209,9 @@ static proven_err_t cfg_match_key(proven_tls_config_t *c) {
     if (c->key_kind == PROVEN_TLS_KEY_RSA) {
         proven_rsa_components_t k;
         if (leaf.key_kind != PROVEN_CERT_KEY_RSA) return PROVEN_ERR_INVALID_STATE;
+        /* An id-RSASSA-PSS certificate is signed for with rsa_pss_pss_* only, and its parameters
+         * may restrict the hash: this side signs with rsa_pss_rsae_*, and refuses it (D-61). */
+        if (proven_tls_rsa_pss_key_(&leaf) && !g_test_pss_cert) return PROVEN_ERR_UNSUPPORTED;
         if (proven_pkey_rsa_components(c->rsa, &k) != PROVEN_OK) return PROVEN_ERR_INVALID_FORMAT;
         if (leaf.rsa_n.size != k.n.size || leaf.rsa_e.size != k.e.size) return PROVEN_ERR_INVALID_STATE;
         for (proven_size_t i = 0; i < k.n.size; ++i) if (leaf.rsa_n.ptr[i] != k.n.ptr[i]) return PROVEN_ERR_INVALID_STATE;
@@ -198,7 +223,9 @@ static proven_err_t cfg_match_key(proven_tls_config_t *c) {
         proven_byte_t digest[32], sig[PROVEN_SIGN_MAX_SIZE];
         proven_size_t sig_len = 0;
         proven_sha256(k.n, digest);
-        if (!proven_tls_config_rsa_sign_(c, false, (proven_mem_view_t){ .ptr = digest, .size = 32 }, sig, &sig_len)) return PROVEN_ERR_INVALID_FORMAT;
+        const proven_err_t se = proven_tls_config_rsa_sign_(c, false, (proven_mem_view_t){ .ptr = digest, .size = 32 }, sig, &sig_len);
+        if (se == PROVEN_ERR_IO) return se;
+        if (se != PROVEN_OK) return PROVEN_ERR_INVALID_FORMAT;
         if (proven_verify_rsa(leaf.rsa_n, leaf.rsa_e, PROVEN_SIGN_RSA_PSS, PROVEN_HMAC_SHA256, 32, (proven_mem_view_t){ .ptr = digest, .size = 32 },
                               (proven_mem_view_t){ .ptr = sig, .size = sig_len }) != PROVEN_OK) return PROVEN_ERR_INVALID_FORMAT;
         return PROVEN_OK;
@@ -323,8 +350,8 @@ proven_err_t proven_tls_config_create(const proven_tls_options_t *o, proven_tls_
         if (e == PROVEN_OK) e = cfg_match_key(c);
     }
     if (e == PROVEN_OK) {
-        proven_tls_config_random(c, c->tickets.cur, 32);
-        proven_tls_config_random(c, (proven_byte_t *)&c->tickets.cur_id, sizeof c->tickets.cur_id);
+        if (!proven_tls_config_random(c, c->tickets.cur, 32) ||
+            !proven_tls_config_random(c, (proven_byte_t *)&c->tickets.cur_id, sizeof c->tickets.cur_id)) e = PROVEN_ERR_IO;
         c->tickets.rotated_at = proven_tls_config_now(c);
     }
     if (e != PROVEN_OK) { proven_tls_config_destroy(c); return e; }
@@ -356,15 +383,16 @@ void proven_tls_config_destroy(proven_tls_config_t *c) {
  * The key (sign.h) takes its blinding pair as it stands and leaves the next one behind, under a
  * flag of its own; the signature is made outside it, so handshakes on several threads sign at
  * once. */
-bool proven_tls_config_rsa_sign_(const proven_tls_config_t *c, bool pkcs1, proven_mem_view_t digest, proven_byte_t *sig, proven_size_t *len) {
-    if (!c || !c->rsa || (digest.size != 32 && digest.size != 36)) return false;      /* 36: TLS 1.0/1.1's MD5 | SHA-1 */
+proven_err_t proven_tls_config_rsa_sign_(const proven_tls_config_t *c, bool pkcs1, proven_mem_view_t digest, proven_byte_t *sig, proven_size_t *len) {
+    if (!c || !c->rsa || (digest.size != 32 && digest.size != 36)) return PROVEN_ERR_INVALID_ARG;      /* 36: TLS 1.0/1.1's MD5 | SHA-1 */
     const proven_sign_scheme_t scheme = digest.size == 36 ? PROVEN_SIGN_RSA_PKCS1_RAW : pkcs1 ? PROVEN_SIGN_RSA_PKCS1 : PROVEN_SIGN_RSA_PSS;
     proven_size_t n = 0;
-    const proven_err_t e = proven_pkey_sign(c->rsa, scheme, PROVEN_HMAC_SHA256, digest, cfg_rng(c),
+    cfg_rng_ctx_t r = { .config = c };
+    const proven_err_t e = proven_pkey_sign(c->rsa, scheme, PROVEN_HMAC_SHA256, digest, cfg_rng(&r),
                                             (proven_mem_mut_t){ .ptr = sig, .size = PROVEN_SIGN_MAX_SIZE }, &n);
-    if (e != PROVEN_OK) return false;
+    if (e != PROVEN_OK || r.failed) { cfg_wipe(sig, PROVEN_SIGN_MAX_SIZE); return r.failed ? PROVEN_ERR_IO : e; }
     if (len) *len = n;
-    return true;
+    return PROVEN_OK;
 }
 
 /* ---- Tickets ----
@@ -382,18 +410,21 @@ static void ticket_lock(proven_tls_ticket_keys_t *t) {
 static void ticket_unlock(proven_tls_ticket_keys_t *t) { atomic_flag_clear_explicit(&t->lock, memory_order_release); }
 
 /* Rotate if it is time, and copy out the keys. The config is const everywhere else; this one
- * field is the exception the lock exists for. */
-static void ticket_keys(const proven_tls_config_t *config, proven_byte_t cur[32], proven_u32 *cur_id,
+ * field is the exception the lock exists for. False when it was time and the draw failed: the
+ * keys are left as they were (never the wiped draw), and copied out for opening only. */
+static bool ticket_keys(const proven_tls_config_t *config, proven_byte_t cur[32], proven_u32 *cur_id,
                         proven_byte_t prev[32], proven_u32 *prev_id, bool *have_prev) {
     proven_tls_ticket_keys_t *t = (proven_tls_ticket_keys_t *)&config->tickets;
     proven_i64 now = proven_tls_config_now(config);
     proven_byte_t fresh[32];
     proven_u32 fresh_id;
     /* Drawn outside the lock: the random source may be slow, and an unused draw costs nothing. */
-    proven_tls_config_random(config, fresh, 32);
-    proven_tls_config_random(config, (proven_byte_t *)&fresh_id, sizeof fresh_id);
+    const bool drawn = proven_tls_config_random(config, fresh, 32) &&
+                       proven_tls_config_random(config, (proven_byte_t *)&fresh_id, sizeof fresh_id);
+    bool ok = true;
     ticket_lock(t);
-    if (now - t->rotated_at >= (proven_i64)config->ticket_lifetime_s || now < t->rotated_at) {
+    if ((now - t->rotated_at >= (proven_i64)config->ticket_lifetime_s || now < t->rotated_at) && !drawn) ok = false;
+    else if (now - t->rotated_at >= (proven_i64)config->ticket_lifetime_s || now < t->rotated_at) {
         /* Two lifetimes without a handshake: the old key is past use as well. */
         bool stale = now - t->rotated_at >= 2 * (proven_i64)config->ticket_lifetime_s || now < t->rotated_at;
         for (int i = 0; i < 32; ++i) { t->prev[i] = t->cur[i]; t->cur[i] = fresh[i]; }
@@ -406,6 +437,7 @@ static void ticket_keys(const proven_tls_config_t *config, proven_byte_t cur[32]
     *cur_id = t->cur_id; *prev_id = t->prev_id; *have_prev = t->have_prev;
     ticket_unlock(t);
     cfg_wipe(fresh, sizeof fresh);
+    return ok;
 }
 
 /* ---- The strike register (RFC-0021): each ticket's early data taken once ---- */
@@ -453,7 +485,12 @@ proven_size_t proven_tls_ticket_seal(const proven_tls_config_t *config, const pr
     proven_byte_t cur[32], prev[32], plain[TICKET_PLAIN];
     proven_u32 cur_id, prev_id;
     bool have_prev;
-    ticket_keys(config, cur, &cur_id, prev, &prev_id, &have_prev);
+    /* No ticket (0) when a key due to be replaced could not be, or the nonce was not drawn: a
+     * ticket is never sealed under a key past its lifetime or a nonce that is not random. */
+    if (!ticket_keys(config, cur, &cur_id, prev, &prev_id, &have_prev)) {
+        cfg_wipe(cur, sizeof cur); cfg_wipe(prev, sizeof prev);
+        return 0;
+    }
     proven_size_t n = 0;
     /* The layout's number, which also says which old version a session belongs to. */
     plain[n++] = state->version == 0x0302 ? 2 : state->version == 0x0301 ? 3 : state->quic_v2 ? 4 : 1;
@@ -468,7 +505,10 @@ proven_size_t proven_tls_ticket_seal(const proven_tls_config_t *config, const pr
     plain[n++] = state->alpn_index;
     for (int i = 0; i < 8; ++i) plain[n++] = state->limits[i];
     out[0] = (proven_byte_t)(cur_id >> 24); out[1] = (proven_byte_t)(cur_id >> 16); out[2] = (proven_byte_t)(cur_id >> 8); out[3] = (proven_byte_t)cur_id;
-    proven_tls_config_random(config, out + 4, 12);
+    if (!proven_tls_config_random(config, out + 4, 12)) {
+        cfg_wipe(cur, sizeof cur); cfg_wipe(prev, sizeof prev); cfg_wipe(plain, sizeof plain);
+        return 0;
+    }
     proven_chacha20_poly1305_seal(cur, out + 4, (proven_mem_view_t){ .ptr = out, .size = 4 },
                                         (proven_mem_view_t){ .ptr = plain, .size = n }, out + 16, out + 16 + n);
     cfg_wipe(cur, sizeof cur); cfg_wipe(prev, sizeof prev); cfg_wipe(plain, sizeof plain);
@@ -480,7 +520,7 @@ bool proven_tls_ticket_open(const proven_tls_config_t *config, proven_mem_view_t
     proven_byte_t cur[32], prev[32], plain[TICKET_PLAIN];
     proven_u32 cur_id, prev_id, id = ((proven_u32)ticket.ptr[0] << 24) | ((proven_u32)ticket.ptr[1] << 16) | ((proven_u32)ticket.ptr[2] << 8) | ticket.ptr[3];
     bool have_prev, ok = false;
-    ticket_keys(config, cur, &cur_id, prev, &prev_id, &have_prev);
+    (void)ticket_keys(config, cur, &cur_id, prev, &prev_id, &have_prev);      /* opening needs no new key */
     const proven_byte_t *key = id == cur_id ? cur : (have_prev && id == prev_id) ? prev : NULL;
     if (key) {
         ok = proven_tls_chacha_open_(key, ticket.ptr + 4, (proven_mem_view_t){ .ptr = ticket.ptr, .size = 4 },

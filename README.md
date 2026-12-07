@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** — **Proven C library v0.130.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.130.0/proven_c_lib-v0.130.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.130.0/proven_c_lib-manual-v0.130.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.130.0/proven_c_lib-manual-v0.130.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.130.0/proven_c_lib-manual-v0.130.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.130.0/proven_c_lib-manual-v0.130.0-ko-html.zip)
+[한국어](README.ko.md) | **English** — **Proven C library v0.131.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.131.0/proven_c_lib-v0.131.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.131.0/proven_c_lib-manual-v0.131.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.131.0/proven_c_lib-manual-v0.131.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.131.0/proven_c_lib-manual-v0.131.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.131.0/proven_c_lib-manual-v0.131.0-ko-html.zip)
 
 # Proven C library
 
@@ -39,7 +39,7 @@ than looked up.
 programs, each adding one idea: printing, text with a length, errors as values, allocators, arenas,
 a container and a file. Chapter 0 is the place to go after it.
 
-- Version: proven_c_lib-v0.130.0 | Standard: C23 | License: MIT
+- Version: proven_c_lib-v0.131.0 | Standard: C23 | License: MIT
 - Versions are semantic, `MAJOR.MINOR.PATCH`, from v0.0.1 (2026-09-04); the releases before it carry
   date-based numbers (`v26.MM.DDx`) and stay as they were published.
 - Seven functions named `*_internal` or `*_impl` sit in public headers because macros call them;

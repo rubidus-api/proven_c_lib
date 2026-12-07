@@ -32,12 +32,13 @@
 #ifndef PROVEN_NO_HTTP3
 
 static proven_u64 g_rng = 0x2545f4914f6cdd1dull;
-static void test_random(void *ctx, proven_byte_t *out, proven_size_t len) {
+static bool test_random(void *ctx, proven_byte_t *out, proven_size_t len) {
     (void)ctx;
     for (proven_size_t i = 0; i < len; ++i) {
         g_rng ^= g_rng << 13; g_rng ^= g_rng >> 7; g_rng ^= g_rng << 17;
         out[i] = (proven_byte_t)(g_rng >> 24);
     }
+    return true;
 }
 static proven_i64 g_now = TP_NOW;
 static proven_i64 test_now(void *ctx) { return *(proven_i64 *)ctx; }

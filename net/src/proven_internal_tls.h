@@ -435,7 +435,7 @@ typedef struct {
 } proven_tls_session_data_t;
 #define PROVEN_TLS_SESSION_MAGIC ((proven_u32)0x70547333)      /* changed with the record's layout: an older record is simply empty */
 
-void proven_tls_config_random(const proven_tls_config_t *config, proven_byte_t *out, proven_size_t len);
+[[nodiscard]] bool proven_tls_config_random(const proven_tls_config_t *config, proven_byte_t *out, proven_size_t len);
 proven_i64 proven_tls_config_now(const proven_tls_config_t *config);
 /* The index-th ALPN name of the config. */
 proven_u8str_view_t proven_tls_config_alpn(const proven_tls_config_t *config, proven_size_t index);
@@ -458,8 +458,9 @@ void proven_tls_transport_shutdown_now_(proven_transport_t tls);
 
 /* A signature of a SHA-256 digest with the config's RSA key, n_len bytes into `sig`:
  * RSASSA-PSS with a salt of 32 bytes, or - `pkcs1`, for TLS 1.2 peers that offer nothing
- * else - PKCS #1 v1.5. False when the config has no RSA key or the signature could not be made. */
-[[nodiscard]] bool proven_tls_config_rsa_sign_(const proven_tls_config_t *config, bool pkcs1, proven_mem_view_t digest, proven_byte_t *sig, proven_size_t *len);
+ * else - PKCS #1 v1.5. PROVEN_ERR_IO when the random source failed (blinding, salt); another
+ * error when the config has no RSA key or the signature could not be made. */
+[[nodiscard]] proven_err_t proven_tls_config_rsa_sign_(const proven_tls_config_t *config, bool pkcs1, proven_mem_view_t digest, proven_byte_t *sig, proven_size_t *len);
 
 /* Test hooks. Not for any other use. */
 /* Put one suite first in both roles' order (0: the normal order), and make the server ignore
@@ -512,6 +513,18 @@ void proven_tls_session_early_off_(proven_tls_session_t *s);
  * client omits the extended master secret; bit 2, the server omits it from its answer; bit 3,
  * the client adds the fallback signal of RFC 7507 to its suites. */
 void proven_tls_test_knobs12(unsigned flags);
+/* Whether an RSA certificate's key is id-RSASSA-PSS rather than rsaEncryption (RFC 4055): such a
+ * key goes with the rsa_pss_pss_* schemes only, rsaEncryption with rsa_pss_rsae_* and PKCS #1
+ * (RFC 8446 4.2.3; D-61). */
+bool proven_tls_rsa_pss_key_(const proven_cert_t *leaf);
+/* For a test: a configuration may hold an id-RSASSA-PSS certificate (normally UNSUPPORTED), and
+ * this side then labels its RSA-PSS signatures rsa_pss_pss_sha256 - a peer of that kind. */
+void proven_tls_test_pss_cert_(bool allow);
+void proven_tls_test_pss_label_(bool on);
+/* For a test: the error that ended the connection, or PROVEN_OK while it lives. */
+proven_err_t proven_tls_test_error_(const proven_tls_conn_t *conn);
+/* For a test: whether the last TLS 1.2 ServerHello read carried renegotiation_info. */
+bool proven_tls_test_reneg_seen12(void);
 /* More bits of the same, for the legacy set: 16, the client offers the suite of
  * proven_tls_test_only_suite12 even when its configuration does not allow it; 32, the client
  * does not ask for encrypt_then_mac; 64, the server agrees to the oldest version the client

@@ -26,14 +26,30 @@ void proven_crypto_rsa_test_min_bits(proven_size_t bits);
  */
 
 static proven_u64 g_rng = 0x9e3779b97f4a7c15ull;
-static void test_random(void *ctx, proven_byte_t *out, proven_size_t len) {
+static bool test_random(void *ctx, proven_byte_t *out, proven_size_t len) {
     (void)ctx;
     for (proven_size_t i = 0; i < len; ++i) {
         g_rng ^= g_rng << 13; g_rng ^= g_rng >> 7; g_rng ^= g_rng << 17;
         out[i] = (proven_byte_t)(g_rng >> 24);
     }
+    return true;
 }
 static proven_i64 test_now(void *ctx) { return *(proven_i64 *)ctx; }
+#ifndef PROVEN_FREESTANDING
+/* RFC-0068 A-6: an entropy source that fails, and a panic handler that counts and returns. */
+static int g_panics;
+static void count_panic(const char *msg) { (void)msg; g_panics++; }
+static bool failing_source(void *ctx, void *buf, proven_size_t len) { (void)ctx; (void)buf; (void)len; return false; }
+/* A source that fails from its draw number `left` on (-1: never), and counts what it gave. */
+typedef struct { long left, used; bool failed; } nth_t;
+static bool nth_random(void *ctx, proven_byte_t *out, proven_size_t len) {
+    nth_t *n = ctx;
+    if (n->left == 0) { n->failed = true; return false; }
+    if (n->left > 0) n->left--;
+    n->used++;
+    return test_random(NULL, out, len);
+}
+#endif
 
 static proven_mem_view_t pem(const char *s) { return (proven_mem_view_t){ .ptr = (const proven_byte_t *)s, .size = strlen(s) }; }
 static proven_u8str_view_t sv(const char *s) { return (proven_u8str_view_t){ .ptr = (const proven_byte_t *)s, .size = strlen(s) }; }
@@ -50,10 +66,17 @@ static proven_result_mem_mut_t count_alloc(void *ctx, proven_size_t size, proven
     m.value.ptr += sizeof(count_head_t); m.value.size = size;
     return m;
 }
+/* RFC-0068 A-7: when set, every block given back is searched for this plaintext. */
+static const char *g_marker;
+static int g_marker_freed;
 static void count_free(void *ctx, void *ptr) {
     counting_t *c = ctx;
     if (!ptr) return;
     count_head_t *h = (count_head_t *)(void *)((proven_byte_t *)ptr - sizeof(count_head_t));
+    if (g_marker) {
+        const proven_size_t ml = strlen(g_marker);
+        for (proven_size_t i = 0; i + ml <= h->size; ++i) if (memcmp((const proven_byte_t *)ptr + i, g_marker, ml) == 0) { g_marker_freed++; break; }
+    }
     c->live -= h->size;
     c->heap.free_fn(c->heap.ctx, h);
 }
@@ -435,6 +458,42 @@ int main(void) {
         proven_tls_config_destroy(cc);
     }
 
+#ifndef PROVEN_FREESTANDING
+    // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("the operating system's random source failing",
+        "A configuration without its own random function draws from proven_random_bytes; when that fails, the configuration is not made (its ticket key is drawn at once) and a self-signed identity is not issued: PROVEN_ERR_IO, and no panic (RFC-0068 A-6, D-58).",
+        "Check cfg_os_random and proven_tls_config_create in net/src/tls_config.c, issue_os_random in crypto/src/cert_issue.c.");
+    {
+        static const proven_byte_t pin[1][32] = { { 1 } };
+        proven_tls_options_t o = { 0 };
+        o.alloc = proven_heap_allocator();
+        o.verify = PROVEN_TLS_VERIFY_PIN_ONLY;
+        o.pins = pin; o.pin_count = 1;
+        proven_tls_config_t *cfg = NULL;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &cfg) == PROVEN_OK, "a client configuration with the default source", "");
+        proven_byte_t buf[32] = { 0 };
+        bool filled = false;
+        if (proven_tls_config_random(cfg, buf, sizeof buf)) for (proven_size_t i = 0; i < sizeof buf; ++i) filled = filled || buf[i] != 0;
+        PROVEN_TEST_ASSERT(filled, "a working source fills the buffer", "");
+        proven_tls_config_destroy(cfg);
+        g_panics = 0;
+        proven_set_panic_handler(count_panic);
+        proven_random_set_source(failing_source, NULL);
+        proven_tls_config_t *none = NULL;
+        const proven_err_t made = proven_tls_config_create(&o, &none);
+        static proven_byte_t cert_pem[1024], key_pem[256];
+        proven_size_t cert_len = 0, key_len = 0;
+        proven_u8str_view_t one[1] = { PROVEN_LIT("box.example.test") };
+        const proven_err_t issued = proven_tls_self_signed_(one, 1, TP_NOW - 10, TP_NOW + 1000, NULL, NULL, (proven_mem_mut_t){ cert_pem, sizeof cert_pem }, &cert_len,
+                                                            (proven_mem_mut_t){ key_pem, sizeof key_pem }, &key_len);
+        proven_random_set_source(NULL, NULL);
+        proven_set_panic_handler(NULL);
+        PROVEN_TEST_ASSERT(made == PROVEN_ERR_IO && none == NULL, "a configuration over a failing source is not made: PROVEN_ERR_IO", "");
+        PROVEN_TEST_ASSERT(issued == PROVEN_ERR_IO, "nor a self-signed identity: PROVEN_ERR_IO", "");
+        PROVEN_TEST_ASSERT(g_panics == 0, "and nothing panics", "");
+    }
+#endif
+
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("a self-signed identity",
         "proven_tls_self_signed_ makes a certificate this library's own reader accepts, for the names and the period asked, and a key that matches it.",
@@ -778,6 +837,48 @@ int main(void) {
         o.certificate_pem = pem(TP_CLIENT_RSA); o.private_key_pem = pem(TP_CLIENT_RSA_KEY);
         PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &bad) == PROVEN_ERR_INVALID_FORMAT, "a 1024-bit RSA key is refused: PROVEN_ERR_INVALID_FORMAT", "");
 
+        /* An id-RSASSA-PSS certificate (RFC 4055; D-61): its key goes with rsa_pss_pss_* only.
+         * This side signs with rsa_pss_rsae_*, so it refuses one for itself; a peer with one -
+         * the test's server, let hold it and label its signatures by an internal call - is
+         * believed under rsa_pss_pss_sha256 and refused under rsa_pss_rsae_sha256, in TLS 1.3,
+         * 1.2 and 1.0; an rsaEncryption key labelled rsa_pss_pss_* is refused as well. */
+        o.certificate_pem = pem(TP_SERVER_RSA_PSS); o.private_key_pem = pem(TP_SERVER_RSA_KEY);
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &bad) == PROVEN_ERR_UNSUPPORTED, "an id-RSASSA-PSS certificate for this side is PROVEN_ERR_UNSUPPORTED", "");
+        {
+            proven_tls_options_t o12 = base_options(), l10 = base_options();
+            o12.max_version = PROVEN_TLS_VERSION_1_2;
+            l10.legacy = PROVEN_TLS_LEGACY_CBC | PROVEN_TLS_LEGACY_DHE; l10.min_version = l10.max_version = PROVEN_TLS_VERSION_1_0;
+            proven_tls_config_t *c12 = client_config(&o12), *c10 = client_config(&l10);
+            proven_tls_test_pss_cert_(true);
+            proven_tls_config_t *pss = server_config(TP_SERVER_RSA_PSS, TP_SERVER_RSA_KEY, NULL), *pss10 = server_config(TP_SERVER_RSA_PSS, TP_SERVER_RSA_KEY, &l10);
+            proven_tls_test_pss_cert_(false);
+            proven_tls_config_t *rsae = server_config(TP_SERVER_RSA, TP_SERVER_RSA_KEY, NULL);
+            bool believed = true, refused = true;
+            for (int v = 0; v < 2; ++v) {
+                proven_tls_config_t *client = v ? c12 : cc;
+                proven_tls_test_pss_label_(true);
+                pair_t q = connect_pair(client, pss, "example.test", NULL, NULL, NULL);
+                believed = believed && both_up(&q) && transfer(q.s, q.c, 100, 3);
+                close_pair(&q);
+                q = connect_pair(client, rsae, "example.test", NULL, NULL, NULL);
+                refused = refused && !proven_tls_is_established(q.c) && g_err_c == PROVEN_ERR_PROTOCOL;
+                close_pair(&q);
+                proven_tls_test_pss_label_(false);
+                q = connect_pair(client, pss, "example.test", NULL, NULL, NULL);
+                refused = refused && !proven_tls_is_established(q.c) && g_err_c == PROVEN_ERR_PROTOCOL;
+                close_pair(&q);
+            }
+            proven_tls_test_only_suite12(0x0033);
+            pair_t q = connect_pair(c10, pss10, "example.test", NULL, NULL, NULL);
+            proven_tls_test_only_suite12(0);
+            refused = refused && !proven_tls_is_established(q.c) && g_err_c == PROVEN_ERR_PROTOCOL;
+            close_pair(&q);
+            PROVEN_TEST_ASSERT(believed, "a peer's id-RSASSA-PSS key with rsa_pss_pss_sha256: believed in TLS 1.3 and 1.2", "");
+            PROVEN_TEST_ASSERT(refused, "and refused with rsa_pss_rsae_sha256 and in TLS 1.0, as an rsaEncryption key with rsa_pss_pss_sha256 is: PROVEN_ERR_PROTOCOL", "");
+            proven_tls_config_destroy(pss); proven_tls_config_destroy(pss10); proven_tls_config_destroy(rsae);
+            proven_tls_config_destroy(c12); proven_tls_config_destroy(c10);
+        }
+
         /* With the size limit lowered for the test: an RSA client certificate, and a chain signed with RSA. */
         proven_crypto_rsa_test_min_bits(1024);
         {
@@ -821,7 +922,7 @@ int main(void) {
         proven_tls_config_t *s_any = server_config(TP_SERVER_P256, TP_SERVER_P256_KEY, NULL), *s_12 = server_config(TP_SERVER_P256, TP_SERVER_P256_KEY, &o12),
                             *s_13 = server_config(TP_SERVER_P256, TP_SERVER_P256_KEY, &o13);
 
-        /* A key of TLS 1.2 cannot be replaced: at 2^31 records this side writes no more. The
+        /* A key of TLS 1.2 cannot be replaced: at 2^24 records this side writes no more (D-59). The
          * count is put there by hand, on both sides, for each kind of record protection. */
         {
             static const proven_u16 kinds[2] = { 0xc02b, 0xcca9 };
@@ -831,14 +932,14 @@ int main(void) {
                 pair_t p = connect_pair(c_12, s_12, "example.test", NULL, NULL, NULL);
                 proven_tls_test_only_suite12(0);
                 limit = limit && both_up(&p) && proven_tls_cipher_suite(p.c) == kinds[k];
-                proven_tls_test_records_(p.c, p.s, ((proven_u64)1 << 31) - 2);
+                proven_tls_test_records_(p.c, p.s, ((proven_u64)1 << 24) - 2);
                 limit = limit && transfer(p.c, p.s, 10, 3) && transfer(p.c, p.s, 10, 4);       /* the last two records there are */
                 proven_result_size_t w = proven_tls_write(p.c, (proven_mem_view_t){ .ptr = (const proven_byte_t *)"x", .size = 1 });
                 limit = limit && w.err == PROVEN_ERR_OVERFLOW && w.value == 0 && proven_tls_pending_output(p.c).size == 0;
                 limit = limit && transfer(p.s, p.c, 500, 5);                                   /* the other direction has its own count */
                 close_pair(&p);
             }
-            PROVEN_TEST_ASSERT(limit, "TLS 1.2: records 2^31 - 1 and 2^31 are written and read, the next write is PROVEN_ERR_OVERFLOW with nothing queued, and the other direction goes on", "");
+            PROVEN_TEST_ASSERT(limit, "TLS 1.2: records 2^24 - 1 and 2^24 are written and read, the next write is PROVEN_ERR_OVERFLOW with nothing queued, and the other direction goes on", "");
         }
 
         /* Every suite, every kind of key. */
@@ -924,6 +1025,20 @@ int main(void) {
         close_pair(&p);
         p = connect_pair(c_12, s_12, "example.test", NULL, NULL, NULL);
         PROVEN_TEST_ASSERT(both_up(&p), "the same hello to a server whose best is 1.2 is in order", "");
+        close_pair(&p);
+        /* RFC-0068 A-11: renegotiation_info answered only when it was asked for (RFC 5746 3.6). */
+        proven_tls_test_knobs12(0);
+        p = connect_pair(c_12, s_12, "example.test", NULL, NULL, NULL);
+        const bool echoed = both_up(&p) && proven_tls_test_reneg_seen12();
+        close_pair(&p);
+        proven_tls_test_knobs12(1024);
+        p = connect_pair(c_12, s_12, "example.test", NULL, NULL, NULL);
+        const bool left_out = both_up(&p) && !proven_tls_test_reneg_seen12();
+        close_pair(&p);
+        proven_tls_test_knobs12(1024 | 2048);
+        p = connect_pair(c_12, s_12, "example.test", NULL, NULL, NULL);
+        PROVEN_TEST_ASSERT(echoed && left_out && both_up(&p) && proven_tls_test_reneg_seen12(),
+            "the server answers renegotiation_info to a client that sent it or TLS_EMPTY_RENEGOTIATION_INFO_SCSV, and leaves it out for one that sent neither", "");
         close_pair(&p);
         proven_tls_test_knobs12(0);
         {
@@ -1777,6 +1892,141 @@ int main(void) {
         close_pair(&p);
         proven_tls_config_destroy(quiet);
         proven_tls_config_destroy(sc); proven_tls_config_destroy(cc);
+    }
+
+    // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("a random source that fails at any draw",
+        "Each side's source fails from its n-th draw on, for every n up to what a whole connection takes: a handshake and data both ways, in TLS 1.3 and 1.2 with ECDSA and RSA server keys, TLS 1.3 after a HelloRetryRequest to P-256 and with an RSA client certificate, and TLS 1.0 with DHE and a CBC suite (whose records draw their IVs). The side whose source failed ends with PROVEN_ERR_IO (at creation, in feed or in write); only the server goes on after a failed draw, and only for the draws of its ticket, its last, which is then left out (RFC 5077 3.3; D-58). Nothing panics. Not swept: RSA key exchange (the client's premaster and padding), which has no server here.",
+        "Check tls_rand, make_p256_key, emit's IV and tls_nomem in net/src/tls13.c; proven_tls_config_random, cfg_rng and proven_tls_ticket_seal in net/src/tls_config.c.");
+    {
+        static nth_t nc, ns;
+        /* ticket_draws: what the server draws for its one ticket after the handshake - in 1.3
+         * age_add, a new ticket key and its id, the nonce; in 1.2 the last three; in 1.0 with a
+         * CBC suite none can be failed and go on, as the records after it draw their IVs. */
+        static const struct { const char *name, *cert, *key; proven_u16 min, max; proven_u32 legacy; proven_u16 only; int ticket_draws; bool hrr, client_rsa; } K[7] = {
+            { "1.3, P-256", TP_SERVER_P256, TP_SERVER_P256_KEY, 0, 0, 0, 0, 4, false, false },
+            { "1.3, RSA", TP_SERVER_RSA, TP_SERVER_RSA_KEY, 0, 0, 0, 0, 4, false, false },
+            { "1.2, ECDHE-ECDSA", TP_SERVER_P256, TP_SERVER_P256_KEY, 0, PROVEN_TLS_VERSION_1_2, 0, 0, 3, false, false },
+            { "1.2, ECDHE-RSA", TP_SERVER_RSA, TP_SERVER_RSA_KEY, 0, PROVEN_TLS_VERSION_1_2, 0, 0, 3, false, false },
+            { "1.0, DHE-RSA, CBC", TP_SERVER_RSA, TP_SERVER_RSA_KEY, PROVEN_TLS_VERSION_1_0, PROVEN_TLS_VERSION_1_0, PROVEN_TLS_LEGACY_CBC | PROVEN_TLS_LEGACY_DHE, 0x0033, 0, false, false },
+            /* A HelloRetryRequest to P-256: both sides make a P-256 key (make_p256_key). */
+            { "1.3, P-256 after a HelloRetryRequest", TP_SERVER_P256, TP_SERVER_P256_KEY, 0, 0, 0, 0, 4, true, false },
+            /* The client signs with an RSA key: its blinding and salt are drawn too. */
+            { "1.3, an RSA client certificate", TP_SERVER_P256, TP_SERVER_P256_KEY, 0, 0, 0, 0, 4, false, true },
+        };
+        g_panics = 0;
+        proven_set_panic_handler(count_panic);
+        bool all = true;
+        long runs = 0;
+        proven_crypto_rsa_test_min_bits(1024);                  /* TP_CLIENT_RSA's key is 1024 bits */
+        for (int k = 0; k < 7; ++k) {
+            proven_tls_options_t co = base_options(), so = base_options();
+            co.random = nth_random; co.random_ctx = &nc; so.random = nth_random; so.random_ctx = &ns;
+            co.min_version = so.min_version = K[k].min ? K[k].min : PROVEN_TLS_VERSION_1_2;
+            co.max_version = so.max_version = K[k].max ? K[k].max : PROVEN_TLS_VERSION_1_3;
+            co.legacy = so.legacy = K[k].legacy;
+            if (K[k].client_rsa) {
+                co.certificate_pem = pem(TP_CLIENT_RSA); co.private_key_pem = pem(TP_CLIENT_RSA_KEY);
+                so.anchors = g_anchors; so.client_auth = PROVEN_TLS_CLIENT_AUTH_REQUIRE;
+            }
+            proven_tls_test_knobs(0, K[k].hrr);
+            nc = (nth_t){ .left = -1 }; ns = (nth_t){ .left = -1 };
+            proven_tls_config_t *cc = client_config(&co), *sc = server_config(K[k].cert, K[k].key, &so);
+            proven_tls_test_only_suite12(K[k].only);
+            /* side 0: the client's source fails; 1: the server's. limit: the draws of a whole run. */
+            for (int side = 0; side < 2; ++side) {
+                long limit = -1, lenient = 0, first_lenient = -1;
+                bool suffix = true;
+                for (long n = 0; limit < 0 || n <= limit; ++n) {
+                    nc = (nth_t){ .left = -1 }; ns = (nth_t){ .left = -1 };
+                    nth_t *bad = side ? &ns : &nc;
+                    if (limit >= 0) bad->left = n;
+                    g_err_c = PROVEN_OK; g_err_s = PROVEN_OK;
+                    g_stash_len[0] = 0; g_stash_len[1] = 0;
+                    pair_t p = { NULL, NULL };
+                    const proven_err_t ec = proven_tls_client_create(cc, sv("example.test"), NULL, &p.c);
+                    const proven_err_t es = proven_tls_server_create(sc, &p.s);
+                    bool carried = false;
+                    if (ec == PROVEN_OK && es == PROVEN_OK) {
+                        pump(p.c, p.s, NULL, NULL);
+                        carried = both_up(&p) && transfer(p.c, p.s, 3000, 1) && transfer(p.s, p.c, 3000, 2);
+                    }
+                    if (limit < 0) {                  /* the first run never fails: it counts */
+                        close_pair(&p);
+                        limit = bad->used;
+                        if (!carried) { all = false; fprintf(stderr, "random sweep: %s does not connect at all\n", K[k].name); break; }
+                        n = -1;
+                        continue;
+                    }
+                    ++runs;
+                    proven_tls_conn_t *me = side ? p.s : p.c, *other = side ? p.c : p.s;
+                    const proven_err_t made = side ? es : ec;
+                    const proven_err_t mine = made != PROVEN_OK ? made : proven_tls_test_error_(me);
+                    const bool other_up = other && proven_tls_is_established(other) && proven_tls_test_error_(other) == PROVEN_OK;     /* for the report */
+                    bool ok;
+                    if (!bad->failed) ok = carried;                                     /* n past every draw */
+                    else if (carried) {
+                        /* Up although a draw failed: only a ticket left out may do that - on the
+                         * server, in its last draws. Counted, and held to the ticket's draws below. */
+                        ok = side == 1;
+                        if (first_lenient < 0) first_lenient = n;
+                        ++lenient;
+                    } else {
+                        ok = mine == PROVEN_ERR_IO;
+                        if (first_lenient >= 0) suffix = false;
+                    }
+                    if (!ok) {
+                        all = false;
+                        fprintf(stderr, "random sweep: %s, the %s's draw %ld: carried %d, error %d, other up %d\n", K[k].name, side ? "server" : "client", n,
+                                (int)carried, (int)mine, (int)other_up);
+                    }
+                    close_pair(&p);
+                }
+                /* The draws a server may fail and go on: those of its tickets, and only at the end. */
+                if (side == 1 && (lenient != K[k].ticket_draws || !suffix || (lenient > 0 && first_lenient != limit - lenient))) {
+                    all = false;
+                    fprintf(stderr, "random sweep: %s: %ld draws of the server failed without ending it (from draw %ld of %ld), not the %d of its tickets\n",
+                            K[k].name, lenient, first_lenient, limit, K[k].ticket_draws);
+                }
+            }
+            proven_tls_test_only_suite12(0);
+            proven_tls_test_knobs(0, false);
+            proven_tls_config_destroy(cc); proven_tls_config_destroy(sc);
+        }
+        proven_crypto_rsa_test_min_bits(0);
+        proven_set_panic_handler(NULL);
+        PROVEN_TEST_INFO("random sweep: {} connections, each with one side's source failing from one draw on", PROVEN_ARG((proven_i64)runs));
+        PROVEN_TEST_ASSERT(all && runs > 50, "every draw of every kind of connection, failing on either side: PROVEN_ERR_IO on that side and no connection, or a connection that carries the data", "");
+        PROVEN_TEST_ASSERT(g_panics == 0, "and nothing panics", "");
+    }
+
+    // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("plaintext is not left in memory given back",
+        "Records are opened in place in the input buffer. Application data is wiped when it has been read (proven_tls_read frees the buffer once drained), and a buffer that grows is wiped before its old block is freed (RFC-0068 A-7). The test allocator moves every block it reallocates and searches each block freed for the plaintext. It passes without A-7 too: what A-7 adds covers decrypted handshake and alert records, which carry nothing a test can mark.",
+        "Check buf_reserve in net/src/tls13.c.");
+    {
+        proven_tls_config_t *cc = client_config(NULL), *sc = server_config(TP_SERVER_P256, TP_SERVER_P256_KEY, NULL);
+        static char msg[16000];
+        static const char mark[] = "A7-plaintext-mk!";
+        for (proven_size_t i = 0; i < sizeof msg; ++i) msg[i] = mark[i % 16];
+        static char got[20000];
+        proven_size_t sizes[3] = { 100, 3000, 16000 }, total = 0, read_n = 0;
+        pair_t p = connect_pair(cc, sc, "example.test", NULL, NULL, NULL);
+        g_marker = mark; g_marker_freed = 0;
+        for (int k = 0; k < 3; ++k) {
+            (void)proven_tls_write(p.c, (proven_mem_view_t){ (const proven_byte_t *)msg, sizes[k] });
+            total += sizes[k];
+            pump(p.c, p.s, NULL, NULL);
+            read_n += read_all(p.s, got + read_n, sizeof got - read_n);
+            pump(p.c, p.s, NULL, NULL);
+            read_n += read_all(p.s, got + read_n, sizeof got - read_n);
+        }
+        const bool all = both_up(&p) && read_n == total;
+        close_pair(&p);
+        const int freed = g_marker_freed;
+        g_marker = NULL;
+        PROVEN_TEST_ASSERT(all && freed == 0, "records of 100, 3,000 and 16,000 bytes, each fed whole after the one before was read: every byte read, and no block given back holds the plaintext", "");
+        proven_tls_config_destroy(cc); proven_tls_config_destroy(sc);
     }
 
     // ---------------------------------------------------------------

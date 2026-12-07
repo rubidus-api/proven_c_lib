@@ -18,6 +18,57 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.131.0] - 2026-12-07
+
+### Changed
+
+- **`proven_tls_random_fn` returns `bool`** (breaking): true when `out` was filled, false when the
+  source cannot fill it. A false ends what needed the bytes with `PROVEN_ERR_IO`, never with the
+  bytes as they were: `proven_tls_config_create` (its ticket key is drawn at once), a
+  connection's creation or handshake (with `internal_error` where an alert can still be sealed;
+  over QUIC, a close with INTERNAL_ERROR or CRYPTO_ERROR 0x150), a TLS 1.0 CBC record's IV in
+  `proven_tls_write`. A session ticket or a QUIC NEW_TOKEN the server could not make is left out
+  (TLS 1.2: an empty ticket, RFC 5077 section 3.3), and a QUIC Version Negotiation, Retry or
+  stateless reset is not sent. The default source, `proven_random_bytes`, reports its failures
+  the same way. A random function written for an earlier version needs `return true;`.
+- **A TLS 1.2 connection stops writing at 2^24 records**, not 2^31 (RFC-0068 A-8): TLS 1.2 cannot
+  replace a key, and AES-GCM's limit is about 2^24.5 full records (RFC 8446 section 5.5) - the
+  point where TLS 1.3 updates its key. After about 256 GiB in full records a write is
+  `PROVEN_ERR_OVERFLOW`; open another connection, or use TLS 1.3.
+- **RSA-PSS signature schemes are bound to the kind of RSA key** (RFC 8446 section 4.2.3;
+  RFC-0068 A-10): a peer's `rsa_pss_rsae_*` and PKCS #1 signatures are taken only from an
+  rsaEncryption key, `rsa_pss_pss_*` only from an id-RSASSA-PSS key (RFC 4055), whose parameters
+  are not read; TLS 1.0/1.1 signatures and RSA key exchange use rsaEncryption keys only. A peer
+  that mixes them is refused (`PROVEN_ERR_PROTOCOL`). This side signs with `rsa_pss_rsae_*`, so a
+  configuration whose certificate holds an id-RSASSA-PSS key is `PROVEN_ERR_UNSUPPORTED`. A TLS 1.2
+  server does not offer `rsa_pss_pss_*` in its CertificateRequest, so a TLS 1.2 client with such a
+  certificate cannot authenticate to it (TLS 1.3 can).
+
+### Security
+
+From the second part of the audit of the cryptography under TLS (2026-12-07):
+
+- **A failed random source no longer gives TLS predictable keys.** A configuration without its
+  own `random` drew from `proven_random_bytes` and ignored a failure, leaving the buffer as it
+  was: with a source that fails (an installed `proven_random_set_source` returning false, or an
+  old kernel without getrandom and no free descriptor for /dev/urandom), key shares, randoms and
+  ticket keys were zeros. Such a draw is now an error (see Changed).
+- **QUIC (HTTP/3) keeps to the AEAD limits of RFC 9001 section 6.6** (RFC-0068 A-9). Packets that
+  fail to open are counted across all keys, and at the integrity limit (AES-GCM 2^52,
+  ChaCha20-Poly1305 2^36) the connection closes with AEAD_LIMIT_REACHED. Under AES-GCM a key that
+  nears its confidentiality limit (2^23 packets) without a possible update - the peer has
+  acknowledged nothing under it - closes the connection the same way at 2^23 - 2^16, before the
+  limit; until now the update after 2^22 packets waited for an acknowledgement with no bound.
+- **TLS buffers are wiped when they grow.** Records are opened in place; a buffer that moved left
+  a decrypted handshake or alert record in memory given back (application data was already wiped
+  when read). The shared secret is also wiped on the error paths between its computation and the
+  key schedule.
+
+### Fixed
+
+- A TLS 1.2 server sends `renegotiation_info` only to a client that sent the extension or
+  `TLS_EMPTY_RENEGOTIATION_INFO_SCSV` (RFC 5746 section 3.6; RFC 5246 section 7.4.1.4).
+
 ## [0.130.0] - 2026-12-06
 
 ### Added

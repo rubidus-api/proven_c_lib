@@ -429,7 +429,7 @@ typedef struct {
     proven_u32 datagram_size;                      /* the datagrams this side sends: 1,200 to 1,452. 0: 1,200 */
     proven_u32 granularity_us;                     /* RFC 9002's timer granularity: the clock's tick. 0: 1,000 */
     proven_u32 max_ack_ranges;                     /* received packet ranges kept per space. 0: 64 */
-    proven_u32 key_update_packets;                 /* 1-RTT packets sent under one key before this side updates it (RFC 9001 section 6.6: AES-GCM's limit is 2^23). 0: 2^22 */
+    proven_u32 key_update_packets;                 /* 1-RTT packets sent under one key before this side updates it (RFC 9001 section 6.6: AES-GCM's limit is 2^23). 0, or more than 2^22: 2^22 */
     proven_u32 pmtu_raise_ms;                      /* after a search that stopped below the largest size, how long before a larger one is tried again (RFC 8899's PMTU_RAISE_TIMER). 0: 600,000 */
     proven_byte_t static_key[32];                  /* a server: one key for all its connections (Retry tokens, stateless reset tokens). All zero: drawn per connection */
     bool newreno;                                  /* RFC 9002's NewReno instead of CUBIC (RFC 9438; RFC-0033): for tests and measurement only */
@@ -505,9 +505,11 @@ proven_quic_stateless_t proven_quic_server_stateless(const proven_quic_config_t 
                                                       proven_quic_accept_t *accept);
 /* A stateless reset (RFC 9000 section 10.3) for a short-header datagram of `in_len` bytes to a
  * connection ID this server issued and no longer knows: shorter than what came, at least 21
- * bytes. 0 when `in_len` is too small to answer without the answer being as large. */
+ * bytes. 0 when `in_len` is too small to answer without the answer being as large, or when the
+ * random source fails (nothing is sent then, as for Version Negotiation and Retry: D-58). */
 proven_size_t proven_quic_stateless_reset(const proven_quic_config_t *cfg, const proven_quic_cid_t *dcid, proven_size_t in_len, proven_mem_mut_t out);
 
+/* PROVEN_ERR_IO, from either create, when the TLS configuration's random source fails (D-58). */
 proven_err_t proven_quic_conn_client_create(const proven_quic_config_t *cfg, proven_u8str_view_t server_name, proven_tls_session_t *session,
                                            const proven_quic_addr_t *server, proven_u64 now, proven_quic_conn_t **out);
 /* A server's connection for an ACCEPTed datagram, which it then reads. */
@@ -576,6 +578,9 @@ proven_u64 proven_quic_conn_test_frames_(proven_quic_conn_t *c, int lvl, proven_
  * now on (0: its own) - to see the other side refuse it. */
 void proven_quic_test_chosen_(bool server, proven_u32 version);
 bool proven_quic_conn_test_key_update_(proven_quic_conn_t *c);
+/* Tests (D-60): packets sent under the current 1-RTT key, whether one of them was acknowledged,
+ * and packets that failed to open - put where a test says. */
+void proven_quic_conn_test_aead_counts_(proven_quic_conn_t *c, proven_u64 phase_sent, bool phase_acked, proven_u64 auth_failed);
 proven_u64 proven_quic_conn_test_tx_max_(const proven_quic_conn_t *c, proven_u64 id);
 /* The peer's bidirectional streams open at once from now on: at most the configured number;
  * credit already granted stands (RFC 9000, section 4.6), and a raise is granted at once. For the

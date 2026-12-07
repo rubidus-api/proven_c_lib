@@ -217,6 +217,7 @@ struct proven_tls_conn {
      * connection is held by the ten thousand. */
     bool is_server;
     bool established, dead, close_sent, close_received;
+    bool rand_failed;                        /* a draw failed: what ends the connection reports PROVEN_ERR_IO (D-58) */
     bool error_reported;
     bool v12;
     bool resumed;
@@ -268,8 +269,16 @@ static bool buf_reserve(proven_tls_conn_t *c, proven_tls_buf_t *b, proven_size_t
     if (need <= b->cap) return true;
     proven_size_t cap = b->cap ? b->cap : 256;
     while (cap < need) { if (cap > (proven_size_t)-1 / 2) return false; cap *= 2; }
-    proven_result_mem_mut_t m = b->ptr ? c->alloc.realloc_fn(c->alloc.ctx, b->ptr, b->cap, cap, 16) : c->alloc.alloc_fn(c->alloc.ctx, cap, 16);
+    /* A new block, the old one copied, wiped and freed: a realloc that moves would leave a record
+     * opened in place - a decrypted handshake or alert record - in memory given back (RFC-0068
+     * A-7). Application data never meets this: proven_tls_read frees the buffer once drained. */
+    proven_result_mem_mut_t m = c->alloc.alloc_fn(c->alloc.ctx, cap, 16);
     if (m.err != PROVEN_OK) return false;
+    if (b->ptr) {
+        for (proven_size_t i = 0; i < b->cap; ++i) m.value.ptr[i] = b->ptr[i];       /* what realloc keeps */
+        tls_wipe(b->ptr, b->cap);
+        c->alloc.free_fn(c->alloc.ctx, b->ptr);
+    }
     b->ptr = m.value.ptr;
     b->cap = cap;
     return true;
@@ -378,7 +387,11 @@ static bool emit(proven_tls_conn_t *c, proven_byte_t type, const proven_byte_t *
         proven_byte_t *o = c->out.ptr + c->out.len;
         if (c->live->write.active && c->v12 && c->suite12->mac) {
             proven_byte_t iv[16];
-            proven_tls_config_random(c->config, iv, sizeof iv);
+            if (!proven_tls_config_random(c->config, iv, sizeof iv)) {
+                /* No record without its IV - and so no alert either, which would need one. */
+                c->rand_failed = true; c->dead = true; c->error = PROVEN_ERR_IO;
+                return false;
+            }
             c->out.len += proven_tls_cbc_seal(&c->live->write, &c->cbc[c->is_server ? 1 : 0], type, (proven_mem_view_t){ .ptr = data, .size = n }, iv, o);
         } else if (c->live->write.active && c->v12) {
             c->out.len += proven_tls12_seal(&c->live->write, type, (proven_mem_view_t){ .ptr = data, .size = n }, o);
@@ -407,7 +420,16 @@ static proven_err_t tls_fail(proven_tls_conn_t *c, int alert, proven_err_t err) 
     return err;
 }
 
-static proven_err_t tls_nomem(proven_tls_conn_t *c) { return tls_fail(c, AL_INTERNAL_ERROR, PROVEN_ERR_NOMEM); }
+/* internal_error: out of memory, or - once a draw has failed - the random source (D-58). */
+static proven_err_t tls_nomem(proven_tls_conn_t *c) { return tls_fail(c, AL_INTERNAL_ERROR, c->rand_failed ? PROVEN_ERR_IO : PROVEN_ERR_NOMEM); }
+/* A draw from the config's source; a failure is remembered, so that what ends the connection
+ * says PROVEN_ERR_IO (D-58). The bytes are wiped by then: none is used. */
+static bool tls_rand(proven_tls_conn_t *c, proven_byte_t *out, proven_size_t len) {
+    if (proven_tls_config_random(c->config, out, len)) return true;
+    c->rand_failed = true;
+    return false;
+}
+
 static proven_err_t tls_decode(proven_tls_conn_t *c) { return tls_fail(c, AL_DECODE_ERROR, PROVEN_ERR_PROTOCOL); }
 static proven_err_t tls_illegal(proven_tls_conn_t *c) { return tls_fail(c, AL_ILLEGAL_PARAMETER, PROVEN_ERR_PROTOCOL); }
 static proven_err_t tls_unexpected(proven_tls_conn_t *c) { return tls_fail(c, AL_UNEXPECTED_MESSAGE, PROVEN_ERR_PROTOCOL); }
@@ -515,10 +537,12 @@ void proven_tls_test_quic_tp_tcp_(bool on) { g_test_quic_tp_tcp = on; }
  * master secret; bit 2, a server does not answer it. */
 static unsigned g_test12;
 void proven_tls_test_knobs12(unsigned flags) { g_test12 = flags; }
+static bool g_test_reneg_seen12;                  /* the last TLS 1.2 ServerHello this process read had renegotiation_info */
+bool proven_tls_test_reneg_seen12(void) { return g_test_reneg_seen12; }
 static proven_u16 g_test_only12;
 void proven_tls_test_only_suite12(proven_u16 id) { g_test_only12 = id; }
 /* The count of records this side has written and the count the other has read, put where a
- * test says: a pair of connections that has carried 2^31 records, without carrying them. */
+ * test says: a pair of connections that has carried 2^24 records, without carrying them. */
 void proven_tls_test_records_(proven_tls_conn_t *writer, proven_tls_conn_t *reader, proven_u64 count);
 
 /* The TLS 1.2 suite with the same cipher as a 1.3 suite, for an RSA key or for an EC one. */
@@ -590,13 +614,14 @@ static bool key_agree(proven_tls_conn_t *c, proven_u16 group, proven_mem_view_t 
     return false;
 }
 
-static void make_p256_key(proven_tls_conn_t *c, proven_byte_t pub[65]) {
+static bool make_p256_key(proven_tls_conn_t *c, proven_byte_t pub[65]) {
     /* A scalar in range is all but certain on the first draw; the loop is for the rest. */
     for (;;) {
-        proven_tls_config_random(c->config, c->hs->p256_priv, 32);
+        if (!tls_rand(c, c->hs->p256_priv, 32)) return false;
         if (proven_tls_ec_public_(PROVEN_PKEY_P256, c->hs->p256_priv, pub)) break;
     }
     c->hs->have_p256 = true;
+    return true;
 }
 
 /* ---- The handshake's end ---- */
@@ -652,14 +677,16 @@ static int sig_check(proven_u16 scheme, const proven_cert_t *leaf, proven_mem_vi
             return s.size == 64 && proven_tls_ed25519_verify_(leaf->key.ptr, msg, s.ptr) ? 1 : 0;
         case SIG_RSA_PSS_RSAE_SHA256: case SIG_RSA_PSS_RSAE_SHA384: case SIG_RSA_PSS_RSAE_SHA512:
         case SIG_RSA_PSS_PSS_SHA256: case SIG_RSA_PSS_PSS_SHA384: case SIG_RSA_PSS_PSS_SHA512: {
-            if (leaf->key_kind != PROVEN_CERT_KEY_RSA) return -1;
+            /* rsae with an rsaEncryption key, pss with an id-RSASSA-PSS key, and not across
+             * (RFC 8446 4.2.3; D-61). The PSS key's parameters are not read. */
+            if (leaf->key_kind != PROVEN_CERT_KEY_RSA || proven_tls_rsa_pss_key_(leaf) != (scheme >= SIG_RSA_PSS_PSS_SHA256)) return -1;
             int which = (scheme - (scheme >= SIG_RSA_PSS_PSS_SHA256 ? SIG_RSA_PSS_PSS_SHA256 : SIG_RSA_PSS_RSAE_SHA256));
             proven_hmac_hash_t hash = which == 0 ? PROVEN_HMAC_SHA256 : which == 1 ? PROVEN_HMAC_SHA384 : PROVEN_HMAC_SHA512;
             digest_with(hash, msg, digest);
             return proven_tls_rsa_verify_pss_(leaf->rsa_n, leaf->rsa_e, hash, proven_hmac_size(hash),
                                                 (proven_mem_view_t){ .ptr = digest, .size = proven_hmac_size(hash) }, s) ? 1 : 0; }
         case SIG_RSA_PKCS1_SHA256: case SIG_RSA_PKCS1_SHA384: case SIG_RSA_PKCS1_SHA512: {
-            if (!allow_pkcs1 || leaf->key_kind != PROVEN_CERT_KEY_RSA) return -1;
+            if (!allow_pkcs1 || leaf->key_kind != PROVEN_CERT_KEY_RSA || proven_tls_rsa_pss_key_(leaf)) return -1;      /* PKCS #1: rsaEncryption keys only */
             proven_hmac_hash_t hash = scheme == SIG_RSA_PKCS1_SHA256 ? PROVEN_HMAC_SHA256 : scheme == SIG_RSA_PKCS1_SHA384 ? PROVEN_HMAC_SHA384 : PROVEN_HMAC_SHA512;
             digest_with(hash, msg, digest);
             return proven_tls_rsa_verify_pkcs1_(leaf->rsa_n, leaf->rsa_e, hash, (proven_mem_view_t){ .ptr = digest, .size = proven_hmac_size(hash) }, s) ? 1 : 0; }
@@ -672,6 +699,7 @@ static int sig_check(proven_u16 scheme, const proven_cert_t *leaf, proven_mem_vi
  * MD5 | SHA-1 of the message, 36 bytes with no DigestInfo; an ECDSA key signs the SHA-1.
  * `digest` is those 36 bytes. 1 yes, 0 no, -1 a key that cannot sign there at all. */
 static int sig_check_old(const proven_cert_t *leaf, const proven_byte_t digest[36], proven_mem_view_t s) {
+    if (leaf->key_kind == PROVEN_CERT_KEY_RSA && proven_tls_rsa_pss_key_(leaf)) return -1;          /* PKCS #1 there: never an id-RSASSA-PSS key */
     if (leaf->key_kind == PROVEN_CERT_KEY_RSA) return proven_tls_rsa_verify_raw_(leaf->rsa_n, leaf->rsa_e, (proven_mem_view_t){ .ptr = digest, .size = 36 }, s) ? 1 : 0;
     const proven_mem_view_t sha1 = { .ptr = digest + 16, .size = 20 };
     if (leaf->key_kind == PROVEN_CERT_KEY_EC_P256) return proven_tls_ecdsa_verify_(PROVEN_PKEY_P256, leaf->key, sha1, s) ? 1 : 0;
@@ -727,7 +755,9 @@ static bool tls_sign_digest(proven_tls_conn_t *c, proven_u16 scheme, const prove
     if (cfg->key_kind == PROVEN_TLS_KEY_RSA) {
         proven_byte_t sig[PROVEN_SIGN_MAX_SIZE];
         proven_size_t n = 0;
-        if (!proven_tls_config_rsa_sign_(cfg, scheme == SIG_RSA_PKCS1_SHA256, (proven_mem_view_t){ .ptr = digest, .size = 32 }, sig, &n)) return false;
+        const proven_err_t e = proven_tls_config_rsa_sign_(cfg, scheme == SIG_RSA_PKCS1_SHA256, (proven_mem_view_t){ .ptr = digest, .size = 32 }, sig, &n);
+        if (e == PROVEN_ERR_IO) c->rand_failed = true;
+        if (e != PROVEN_OK) return false;
         wr_uint(w, scheme, 2); wr_uint(w, (proven_u32)n, 2); wr_bytes(w, sig, n);
     } else {
         proven_byte_t raw[64], der[80];
@@ -756,7 +786,9 @@ static bool tls_sign_old(proven_tls_conn_t *c, const proven_byte_t digest[36], p
     if (cfg->key_kind == PROVEN_TLS_KEY_RSA) {
         proven_byte_t sig[PROVEN_SIGN_MAX_SIZE];
         proven_size_t n = 0;
-        if (!proven_tls_config_rsa_sign_(cfg, true, (proven_mem_view_t){ .ptr = digest, .size = 36 }, sig, &n)) return false;
+        const proven_err_t e = proven_tls_config_rsa_sign_(cfg, true, (proven_mem_view_t){ .ptr = digest, .size = 36 }, sig, &n);
+        if (e == PROVEN_ERR_IO) c->rand_failed = true;
+        if (e != PROVEN_OK) return false;
         wr_uint(w, (proven_u32)n, 2); wr_bytes(w, sig, n);
         return true;
     }
@@ -789,9 +821,12 @@ static bool ske_sign(proven_tls_conn_t *c, proven_u16 scheme, proven_mem_view_t 
 
 /* The scheme this side's key signs a TLS 1.3 CertificateVerify with. For an RSA key it is
  * rsa_pss_rsae_sha256: the scheme every TLS 1.3 peer must accept (RFC 8446, 9.1). */
+static bool g_test_pss_label;          /* a test's peer with an id-RSASSA-PSS certificate */
 static proven_u16 our_scheme(const proven_tls_config_t *cfg) {
+    if (cfg->key_kind == PROVEN_TLS_KEY_RSA && g_test_pss_label) return SIG_RSA_PSS_PSS_SHA256;      /* the same signature, its other label */
     return cfg->key_kind == PROVEN_TLS_KEY_ED25519 ? SIG_ED25519 : cfg->key_kind == PROVEN_TLS_KEY_RSA ? SIG_RSA_PSS_RSAE_SHA256 : SIG_ECDSA_P256_SHA256;
 }
+void proven_tls_test_pss_label_(bool on) { g_test_pss_label = on; }
 
 /* This side's CertificateVerify, into the scratch buffer. */
 static bool cv_build(proven_tls_conn_t *c, bool server_side) {
@@ -1069,6 +1104,7 @@ static proven_err_t client_hello_send(proven_tls_conn_t *c) {
             }
         }
         if (g_test12 & 8u) wr_uint(&w, 0x5600, 2);               /* TLS_FALLBACK_SCSV, which this client never sends by itself */
+        if (g_test12 & 2048u) wr_uint(&w, 0x00ff, 2);             /* TLS_EMPTY_RENEGOTIATION_INFO_SCSV, likewise (a test of RFC-0068 A-11) */
         wr_close(&w, list, 2);
     }
     wr_uint(&w, 1, 1); wr_uint(&w, 0, 1);         /* compression: none */
@@ -1095,7 +1131,7 @@ static proven_err_t client_hello_send(proven_tls_conn_t *c) {
          * a server that does not answer it is refused. renegotiation_info, empty, says this is
          * a first handshake and that this side knows the extension - it never renegotiates. */
         if (!(g_test12 & 2u)) { wr_uint(&w, EXT_EXTENDED_MASTER_SECRET, 2); wr_uint(&w, 0, 2); }
-        wr_uint(&w, EXT_RENEGOTIATION_INFO, 2); wr_uint(&w, 1, 2); wr_uint(&w, 0, 1);
+        if (!(g_test12 & 1024u)) { wr_uint(&w, EXT_RENEGOTIATION_INFO, 2); wr_uint(&w, 1, 2); wr_uint(&w, 0, 1); }
         wr_uint(&w, EXT_EC_POINT_FORMATS, 2); wr_uint(&w, 2, 2); wr_uint(&w, 1, 1); wr_uint(&w, 0, 1);
         /* With a CBC suite on offer: ask to MAC the ciphertext instead of the plaintext
          * (RFC 7366), which takes the padding out of reach of anyone who cannot forge a MAC. */
@@ -1116,7 +1152,7 @@ static proven_err_t client_hello_send(proven_tls_conn_t *c) {
         proven_size_t e = wr_open(&w, 2), l = wr_open(&w, 2);
         if (h->retried && h->group == GROUP_P256) {
             proven_byte_t pub[65];
-            make_p256_key(c, pub);
+            if (!make_p256_key(c, pub)) return tls_nomem(c);
             wr_uint(&w, GROUP_P256, 2); wr_uint(&w, 65, 2); wr_bytes(&w, pub, 65);
         } else {
             proven_byte_t pub[32];
@@ -1901,17 +1937,17 @@ static proven_err_t server_client_hello(proven_tls_conn_t *c, proven_rd_t body, 
     proven_size_t pub_len;
     proven_rd_t theirs = group == GROUP_X25519 ? share_x : share_p;
     if (group == GROUP_X25519) {
-        proven_tls_config_random(cfg, h->x25519_priv, 32);
+        if (!tls_rand(c, h->x25519_priv, 32)) return tls_nomem(c);
         proven_x25519_public(pub, h->x25519_priv);
         pub_len = 32;
     } else {
-        make_p256_key(c, pub);
+        if (!make_p256_key(c, pub)) return tls_nomem(c);
         pub_len = 65;
     }
     if (!key_agree(c, group, (proven_mem_view_t){ .ptr = theirs.p, .size = theirs.n }, shared)) return tls_illegal(c);
 
     proven_byte_t server_random[32];
-    proven_tls_config_random(cfg, server_random, 32);
+    if (!tls_rand(c, server_random, 32)) { tls_wipe(shared, sizeof shared); return tls_nomem(c); }
     proven_wr_t w = hs_begin(c, HS_SERVER_HELLO);
     wr_uint(&w, 0x0303, 2); wr_bytes(&w, server_random, 32);
     wr_uint(&w, (proven_u32)sid.n, 1); wr_bytes(&w, h->session_id, sid.n);
@@ -1921,8 +1957,8 @@ static proven_err_t server_client_hello(proven_tls_conn_t *c, proven_rd_t body, 
     wr_uint(&w, EXT_KEY_SHARE, 2); wr_uint(&w, (proven_u32)pub_len + 4, 2); wr_uint(&w, group, 2); wr_uint(&w, (proven_u32)pub_len, 2); wr_bytes(&w, pub, pub_len);
     if (h->psk_accepted) { wr_uint(&w, EXT_PRE_SHARED_KEY, 2); wr_uint(&w, 2, 2); wr_uint(&w, 0, 2); }
     wr_close(&w, e, 2);
-    if (!hs_end(&w) || !hs_send(c)) return tls_nomem(c);
-    if (!send_ccs(c)) return tls_nomem(c);
+    if (!hs_end(&w) || !hs_send(c)) { tls_wipe(shared, sizeof shared); return tls_nomem(c); }
+    if (!send_ccs(c)) { tls_wipe(shared, sizeof shared); return tls_nomem(c); }
     derive_handshake(c, shared, 32);
     tls_wipe(shared, sizeof shared);
     keys_write(c, suite, h->server_hs);
@@ -2023,7 +2059,9 @@ static proven_err_t server_send_ticket(proven_tls_conn_t *c) {
     st.issued_at = proven_tls_config_now(cfg);
     st.has_peer_key = c->has_peer_key;
     for (int i = 0; i < 32; ++i) st.peer_key_hash[i] = c->peer_key_hash[i];
-    proven_tls_config_random(cfg, age_add, 4);
+    /* A ticket is optional: when the source fails there is none, and the connection goes on
+     * (D-58); the next draw that matters ends it. */
+    if (!proven_tls_config_random(cfg, age_add, 4)) { tls_wipe(&st, sizeof st); return PROVEN_OK; }
     st.age_add = ((proven_u32)age_add[0] << 24) | ((proven_u32)age_add[1] << 16) | ((proven_u32)age_add[2] << 8) | age_add[3];
     st.alpn_index = c->alpn_index >= 0 ? (proven_u8)c->alpn_index : 0xff;
 #ifndef PROVEN_NO_HTTP3
@@ -2042,6 +2080,7 @@ static proven_err_t server_send_ticket(proven_tls_conn_t *c) {
     proven_size_t ticket_len = proven_tls_ticket_seal(cfg, &st, ticket);
     const bool early = st.early;
     tls_wipe(&st, sizeof st);
+    if (ticket_len == 0) return PROVEN_OK;                     /* no ticket: see age_add above */
     proven_wr_t w = hs_begin(c, HS_NEW_SESSION_TICKET);
     wr_uint(&w, cfg->ticket_lifetime_s, 4);
     wr_bytes(&w, age_add, 4);
@@ -2576,6 +2615,7 @@ static proven_err_t client12_server_hello(proven_tls_conn_t *c, proven_u16 versi
      * configuration says it may be, and then nothing that attack needs is done on this
      * connection: no session is kept from it, and no certificate of this side's is shown. */
     if (!ems && !(cfg->legacy & PROVEN_TLS_LEGACY_NO_EXTENDED_MASTER_SECRET)) return tls_fail(c, AL_HANDSHAKE_FAILURE, PROVEN_ERR_PROTOCOL);
+    g_test_reneg_seen12 = (seen & 2u) != 0;
     h->ems = ems;
     c->v12 = true;
     c->suite12 = suite;
@@ -2697,7 +2737,7 @@ static proven_err_t client12_key_exchange_dhe(proven_tls_conn_t *c, proven_rd_t 
     proven_size_t plen = p.n, shared_len = 0;
     for (proven_size_t i = 0; i < p.n && p.p[i] == 0; ++i) plen--;
     const proven_size_t xl = proven_tls_dh_exponent_len(plen);
-    proven_tls_config_random(c->config, h->dh_priv, xl);
+    if (!tls_rand(c, h->dh_priv, xl)) return tls_nomem(c);
     h->dh_priv[0] |= 0x80;
     if (!proven_tls_dh_public(prime, h->dh_priv, xl, mine)) return tls_fail(c, AL_INTERNAL_ERROR, PROVEN_ERR_PROTOCOL);
     if (!proven_tls_dh_shared(prime, h->dh_priv, xl, (proven_mem_view_t){ .ptr = theirs.p, .size = theirs.n }, shared, &shared_len)) return tls_illegal(c);
@@ -2750,7 +2790,7 @@ static proven_err_t client12_flight(proven_tls_conn_t *c) {
     const bool by_rsa = c->suite12->kx == PROVEN_TLS_KX_RSA, by_dhe = c->suite12->kx == PROVEN_TLS_KX_DHE;
     if (by_dhe) {
         /* Both were made when the server's value arrived. */
-        if (h->dh_pub_len == 0 || h->dh.len <= h->dh_pub_len) return tls_unexpected(c);
+        if (h->dh_pub_len == 0 || h->dh.len <= h->dh_pub_len) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_unexpected(c); }
         shared_len = h->dh.len - h->dh_pub_len;
         for (proven_size_t i = 0; i < shared_len; ++i) shared[i] = h->dh.ptr[h->dh_pub_len + i];
     } else if (by_rsa) {
@@ -2758,31 +2798,31 @@ static proven_err_t client12_flight(proven_tls_conn_t *c) {
          * It reaches the server encrypted under the key in its certificate - and so can be
          * read by whoever holds that key, now or ever. */
         shared_len = 48;
-        proven_tls_config_random(c->config, shared, 48);
+        if (!tls_rand(c, shared, 48)) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_nomem(c); }
         shared[0] = (proven_byte_t)(h->hello_version >> 8); shared[1] = (proven_byte_t)h->hello_version;       /* as the hello said, whatever was agreed since */
     } else {
-        if (h->ske_group == GROUP_P256) { make_p256_key(c, pub); pub_len = 65; }
+        if (h->ske_group == GROUP_P256) { if (!make_p256_key(c, pub)) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_nomem(c); } pub_len = 65; }
         else { proven_x25519_public(pub, h->x25519_priv); pub_len = 32; }
-        if (!key_agree(c, h->ske_group, (proven_mem_view_t){ .ptr = h->cookie, .size = h->cookie_len }, shared)) return tls_illegal(c);
+        if (!key_agree(c, h->ske_group, (proven_mem_view_t){ .ptr = h->cookie, .size = h->cookie_len }, shared)) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_illegal(c); }
     }
     /* A certificate was asked for: this side's, or an empty list when it has none the server
      * can use. peer_sig_schemes holds the scheme to sign with, or 0. */
     const bool prove = h->cert_requested && h->peer_sig_schemes != 0;
-    if (h->cert_requested && (!cert_build(c, prove) || !hs_send(c))) return tls_nomem(c);
+    if (h->cert_requested && (!cert_build(c, prove) || !hs_send(c))) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_nomem(c); }
     proven_wr_t w = hs_begin(c, HS12_CLIENT_KEY_EXCHANGE);
     if (by_rsa) {
         proven_cert_t leaf;
         proven_byte_t pad[PROVEN_TLS_RSA_MAX_BYTES], sealed[PROVEN_TLS_RSA_MAX_BYTES];
         proven_size_t sealed_len = 0;
         if (h->peer_leaf.len == 0 || proven_cert_parse((proven_mem_view_t){ .ptr = h->peer_leaf.ptr, .size = h->peer_leaf.len }, &leaf) != PROVEN_OK ||
-            leaf.key_kind != PROVEN_CERT_KEY_RSA) return tls_unexpected(c);
-        proven_tls_config_random(c->config, pad, sizeof pad);
+            leaf.key_kind != PROVEN_CERT_KEY_RSA || proven_tls_rsa_pss_key_(&leaf)) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_unexpected(c); }   /* no encryption to an id-RSASSA-PSS key */
+        if (!tls_rand(c, pad, sizeof pad)) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_nomem(c); }
         proven_byte_t sent[48];
         for (int i = 0; i < 48; ++i) sent[i] = shared[i];
         bool ok = proven_tls_rsa_encrypt_(leaf.rsa_n, leaf.rsa_e, (proven_mem_view_t){ .ptr = sent, .size = 48 }, pad, sealed, &sealed_len);
         tls_wipe(sent, sizeof sent);
         tls_wipe(pad, sizeof pad);
-        if (!ok) { tls_wipe(shared, sizeof shared); return tls_illegal(c); }
+        if (!ok) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_illegal(c); }
         wr_uint(&w, (proven_u32)sealed_len, 2); wr_bytes(&w, sealed, sealed_len);
     } else if (by_dhe) {
         if (g_test12 & 512u) for (proven_size_t i = 0; i < h->dh_pub_len; ++i) h->dh.ptr[i] = i + 1 == h->dh_pub_len;    /* a test: the value 1 */
@@ -2790,22 +2830,22 @@ static proven_err_t client12_flight(proven_tls_conn_t *c) {
     } else {
         wr_uint(&w, (proven_u32)pub_len, 1); wr_bytes(&w, pub, pub_len);
     }
-    if (!hs_end(&w) || !hs_send(c)) return tls_nomem(c);
+    if (!hs_end(&w) || !hs_send(c)) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_nomem(c); }
     const bool derived = tls12_derive(c, shared, shared_len, &write);
     tls_wipe(shared, sizeof shared);
-    if (!derived) return tls_nomem(c);
+    if (!derived) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_nomem(c); }
     if (prove) {
         /* CertificateVerify: a signature over every handshake message so far. */
         proven_byte_t digest[PROVEN_HMAC_MAX_SIZE];
         w = hs_begin(c, HS_CERTIFICATE_VERIFY);
         if (tls_old(c)) {
             tls10_digest(c, digest);
-            if (!tls_sign_old(c, digest, &w) || !hs_end(&w) || !hs_send(c)) return tls_nomem(c);
-        } else if (!tls12_handshake_digest(c, PROVEN_HMAC_SHA256, digest) || !tls_sign_digest(c, h->peer_sig_schemes, digest, &w) || !hs_end(&w) || !hs_send(c)) return tls_nomem(c);
+            if (!tls_sign_old(c, digest, &w) || !hs_end(&w) || !hs_send(c)) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_nomem(c); }
+        } else if (!tls12_handshake_digest(c, PROVEN_HMAC_SHA256, digest) || !tls_sign_digest(c, h->peer_sig_schemes, digest, &w) || !hs_end(&w) || !hs_send(c)) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_nomem(c); }
     }
     bool sent = tls12_send_ccs(c, &write) && tls12_finished_send(c);
     tls_wipe(&write, sizeof write);
-    if (!sent) return tls_nomem(c);
+    if (!sent) { tls_wipe(shared, sizeof shared); tls_wipe(&write, sizeof write); return tls_nomem(c); }
     c->state = ST12_C_WAIT_CCS;
     return PROVEN_OK;
 }
@@ -2912,9 +2952,9 @@ static int sig_check_handshake(proven_tls_conn_t *c, proven_u16 scheme, const pr
         case SIG_ECDSA_P384_SHA384:
             return leaf->key_kind != PROVEN_CERT_KEY_EC_P384 ? -1 : proven_tls_ecdsa_verify_(PROVEN_PKEY_P384, leaf->key, d, s) ? 1 : 0;
         case SIG_RSA_PSS_RSAE_SHA256: case SIG_RSA_PSS_RSAE_SHA384:
-            return leaf->key_kind != PROVEN_CERT_KEY_RSA ? -1 : proven_tls_rsa_verify_pss_(leaf->rsa_n, leaf->rsa_e, hash, d.size, d, s) ? 1 : 0;
+            return leaf->key_kind != PROVEN_CERT_KEY_RSA || proven_tls_rsa_pss_key_(leaf) ? -1 : proven_tls_rsa_verify_pss_(leaf->rsa_n, leaf->rsa_e, hash, d.size, d, s) ? 1 : 0;
         case SIG_RSA_PKCS1_SHA256: case SIG_RSA_PKCS1_SHA384:
-            return leaf->key_kind != PROVEN_CERT_KEY_RSA ? -1 : proven_tls_rsa_verify_pkcs1_(leaf->rsa_n, leaf->rsa_e, hash, d, s) ? 1 : 0;
+            return leaf->key_kind != PROVEN_CERT_KEY_RSA || proven_tls_rsa_pss_key_(leaf) ? -1 : proven_tls_rsa_verify_pkcs1_(leaf->rsa_n, leaf->rsa_e, hash, d, s) ? 1 : 0;
         default:
             return -1;
     }
@@ -2928,6 +2968,9 @@ static proven_err_t server12_client_hello(proven_tls_conn_t *c, proven_u16 versi
      * if this side could have done better, the fallback was forced on it (RFC 7507). */
     if (list_has_u16(suites, 0x5600) && cfg->max_version > version) return tls_fail(c, 86, PROVEN_ERR_PROTOCOL);
     bool ems = false, points = false, wants_ticket = false, etm_offered = false;
+    /* RFC 5746 3.6: the empty renegotiation_info goes back to a client that sent the extension or
+     * TLS_EMPTY_RENEGOTIATION_INFO_SCSV, and only to one (RFC 5246 7.4.1.4; RFC-0068 A-11). */
+    bool reneg = list_has_u16(suites, 0x00ff);
     proven_rd_t offered_ticket = { 0 };
     {
         proven_rd_t scan = exts;
@@ -2941,6 +2984,7 @@ static proven_err_t server12_client_hello(proven_tls_conn_t *c, proven_u16 versi
             } else if (type == EXT_RENEGOTIATION_INFO) {
                 /* A first handshake carries an empty value; anything else is an attempt to continue one. */
                 if (data.n != 1 || data.p[0] != 0) return tls_fail(c, AL_HANDSHAKE_FAILURE, PROVEN_ERR_PROTOCOL);
+                reneg = true;
             } else if (type == EXT_EC_POINT_FORMATS) {
                 points = true;
             } else if (type == EXT_ENCRYPT_THEN_MAC) {
@@ -3034,7 +3078,7 @@ static proven_err_t server12_client_hello(proven_tls_conn_t *c, proven_u16 versi
     h->transcript_ready = true;
     tr_add(c, whole);
     for (int i = 0; i < 32; ++i) h->random[i] = random.p[i];        /* the client's */
-    proven_tls_config_random(cfg, h->server_random, 32);
+    if (!tls_rand(c, h->server_random, 32)) return tls_nomem(c);
     /* This side could have spoken 1.3 and is agreeing to 1.2: say so where a client that
      * offered 1.3 will look, so that it can tell a real choice from interference. */
     if (cfg->max_version > version) {
@@ -3050,7 +3094,7 @@ static proven_err_t server12_client_hello(proven_tls_conn_t *c, proven_u16 versi
     else wr_uint(&w, 0, 1);
     wr_uint(&w, suite->id, 2); wr_uint(&w, 0, 1);
     proven_size_t e = wr_open(&w, 2);
-    wr_uint(&w, EXT_RENEGOTIATION_INFO, 2); wr_uint(&w, 1, 2); wr_uint(&w, 0, 1);
+    if (reneg) { wr_uint(&w, EXT_RENEGOTIATION_INFO, 2); wr_uint(&w, 1, 2); wr_uint(&w, 0, 1); }
     if (ems && !(g_test12 & 4u)) { wr_uint(&w, EXT_EXTENDED_MASTER_SECRET, 2); wr_uint(&w, 0, 2); }
     if (points) { wr_uint(&w, EXT_EC_POINT_FORMATS, 2); wr_uint(&w, 2, 2); wr_uint(&w, 1, 1); wr_uint(&w, 0, 1); }
     if (c->alpn_index >= 0) {
@@ -3090,8 +3134,8 @@ static proven_err_t server12_client_hello(proven_tls_conn_t *c, proven_u16 versi
     if (suite->kx == PROVEN_TLS_KX_ECDHE) {
     proven_byte_t pub[65], signed_part[64 + 4 + 65];
     proven_size_t pub_len, n = 0;
-    if (group == GROUP_X25519) { proven_tls_config_random(cfg, h->x25519_priv, 32); proven_x25519_public(pub, h->x25519_priv); pub_len = 32; }
-    else { make_p256_key(c, pub); pub_len = 65; }
+    if (group == GROUP_X25519) { if (!tls_rand(c, h->x25519_priv, 32)) return tls_nomem(c); proven_x25519_public(pub, h->x25519_priv); pub_len = 32; }
+    else { if (!make_p256_key(c, pub)) return tls_nomem(c); pub_len = 65; }
     h->ske_group = group;
     for (int i = 0; i < 32; ++i) signed_part[n++] = h->random[i];
     for (int i = 0; i < 32; ++i) signed_part[n++] = h->server_random[i];
@@ -3109,7 +3153,7 @@ static proven_err_t server12_client_hello(proven_tls_conn_t *c, proven_u16 versi
         const proven_size_t xl = proven_tls_dh_exponent_len(p.size);
         proven_byte_t signed_part[64 + 2 + 256 + 3 + 2 + 256];
         proven_size_t n = 0;
-        proven_tls_config_random(cfg, h->dh_priv, xl);
+        if (!tls_rand(c, h->dh_priv, xl)) return tls_nomem(c);
         h->dh_priv[0] |= 0x80;                                       /* never a short exponent by chance */
         for (int i = 0; i < 32; ++i) signed_part[n++] = h->random[i];
         for (int i = 0; i < 32; ++i) signed_part[n++] = h->server_random[i];
@@ -3130,7 +3174,9 @@ static proven_err_t server12_client_hello(proven_tls_conn_t *c, proven_u16 versi
     const bool ask_cert = cfg->client_auth != PROVEN_TLS_CLIENT_AUTH_NONE && (h->ems || (g_test12 & 4096u));       /* (the knob: ask all the same) */
     if (ask_cert) {
         /* The kinds of certificate, and the schemes a CertificateVerify may use: those whose
-         * hash is one of the two the handshake is kept under. No authority names. */
+         * hash is one of the two the handshake is kept under. No authority names. No
+         * rsa_pss_pss_*: a TLS 1.2 client with an id-RSASSA-PSS certificate cannot sign for
+         * this server (D-61; TLS 1.3 can). */
         static const proven_u16 schemes[] = { SIG_ECDSA_P256_SHA256, SIG_ECDSA_P384_SHA384, SIG_RSA_PSS_RSAE_SHA256, SIG_RSA_PSS_RSAE_SHA384,
                                               SIG_RSA_PKCS1_SHA256, SIG_RSA_PKCS1_SHA384 };
         w = hs_begin(c, HS_CERTIFICATE_REQUEST);
@@ -3161,6 +3207,8 @@ static bool server12_send_ticket(proven_tls_conn_t *c) {
     st.issued_at = proven_tls_config_now(cfg);
     st.has_peer_key = c->has_peer_key;
     for (int i = 0; i < 32; ++i) st.peer_key_hash[i] = c->peer_key_hash[i];
+    /* 0 when the source failed: an empty ticket, as RFC 5077 3.3 allows a server that said it
+     * would send one and then does not (D-58). */
     proven_size_t ticket_len = proven_tls_ticket_seal(cfg, &st, ticket);
     tls_wipe(&st, sizeof st);
     proven_wr_t w = hs_begin(c, HS_NEW_SESSION_TICKET);
@@ -3324,11 +3372,11 @@ static proven_err_t client_create(const proven_tls_config_t *config, proven_u8st
     for (proven_size_t i = 0; i < server_name.size; ++i) c->server_name[i] = server_name.ptr[i];
     c->server_name_len = server_name.size;
     if (c->server_name_len > 0 && c->server_name[c->server_name_len - 1] == '.') c->server_name_len--;
-    proven_tls_config_random(config, h->random, 32);
+    if (!proven_tls_config_random(config, h->random, 32)) { proven_tls_conn_destroy(c); return PROVEN_ERR_IO; }
     /* A session id of 32 random bytes makes the handshake look like a resumption of TLS 1.2
      * to boxes in the middle that would otherwise drop it. It means nothing else - and nothing
      * at all in QUIC, which forbids it (RFC 9001 section 8.4). */
-    proven_tls_config_random(config, h->session_id, 32);
+    if (!proven_tls_config_random(config, h->session_id, 32)) { proven_tls_conn_destroy(c); return PROVEN_ERR_IO; }
     h->session_id_len = 32;
 #ifndef PROVEN_NO_HTTP3
     if (quic_tp) {
@@ -3340,7 +3388,7 @@ static proven_err_t client_create(const proven_tls_config_t *config, proven_u8st
 #else
     (void)quic_tp; (void)quic_alpn; (void)quic_version;
 #endif
-    proven_tls_config_random(config, h->x25519_priv, 32);
+    if (!proven_tls_config_random(config, h->x25519_priv, 32)) { proven_tls_conn_destroy(c); return PROVEN_ERR_IO; }
     if (hello.size > 0) {
         if (hello.size > sizeof h->test_hello || hello.size < 39 + 32) { proven_tls_conn_destroy(c); return PROVEN_ERR_INVALID_ARG; }
         for (proven_size_t i = 0; i < hello.size; ++i) h->test_hello[i] = hello.ptr[i];
@@ -3699,6 +3747,7 @@ void proven_tls_output_sent(proven_tls_conn_t *c, proven_size_t n) {
 }
 
 bool proven_tls_is_established(const proven_tls_conn_t *c) { return c && c->established && !c->dead; }
+proven_err_t proven_tls_test_error_(const proven_tls_conn_t *c) { return c && c->dead ? c->error : PROVEN_OK; }
 
 proven_result_size_t proven_tls_read(proven_tls_conn_t *c, proven_mem_mut_t dest) {
     if (!c || (dest.size > 0 && !dest.ptr)) return (proven_result_size_t){ .err = PROVEN_ERR_INVALID_ARG, .value = 0 };
@@ -3741,7 +3790,7 @@ proven_result_size_t proven_tls_write(proven_tls_conn_t *c, proven_mem_view_t sr
             /* Early data stops at what the ticket allows; the rest waits for the handshake. */
             if (c->hs->early_left == 0) break;
             if (n > c->hs->early_left) n = c->hs->early_left;
-            if (!emit(c, PROVEN_TLS_CT_APPLICATION, src.ptr + done, n, 0x03)) return (proven_result_size_t){ .err = PROVEN_ERR_NOMEM, .value = done };
+            if (!emit(c, PROVEN_TLS_CT_APPLICATION, src.ptr + done, n, 0x03)) return (proven_result_size_t){ .err = c->rand_failed ? PROVEN_ERR_IO : PROVEN_ERR_NOMEM, .value = done };
             c->hs->early_left -= (proven_u32)n;
             c->hs->early_written += (proven_u32)n;
             done += n;
@@ -3750,11 +3799,13 @@ proven_result_size_t proven_tls_write(proven_tls_conn_t *c, proven_mem_view_t sr
         /* Long before a key has sealed 2^24 full records it is replaced: far inside every
          * suite's limit on how much one key may protect. */
         if (c->v12) {
-            /* TLS 1.2 cannot replace a key in place. Far below any suite's limit, this side stops
-             * writing: a connection that has carried that much is closed and made again. */
-            if (c->live->write.seq >= ((proven_u64)1 << 31)) return (proven_result_size_t){ .err = done ? PROVEN_OK : PROVEN_ERR_OVERFLOW, .value = done };
+            /* TLS 1.2 cannot replace a key in place. At 2^24 records - below AES-GCM's limit of
+             * about 2^24.5 full records (RFC 8446 5.5), as TLS 1.3 updates its key - this side
+             * stops writing: a connection that has carried that much is closed and made again
+             * (RFC-0068 A-8, D-59). */
+            if (c->live->write.seq >= ((proven_u64)1 << 24)) return (proven_result_size_t){ .err = done ? PROVEN_OK : PROVEN_ERR_OVERFLOW, .value = done };
         } else if (c->live->write.seq >= ((proven_u64)1 << 24) && !key_update_send(c, 0)) return (proven_result_size_t){ .err = PROVEN_ERR_NOMEM, .value = done };
-        if (!emit(c, PROVEN_TLS_CT_APPLICATION, src.ptr + done, n, 0x03)) return (proven_result_size_t){ .err = PROVEN_ERR_NOMEM, .value = done };
+        if (!emit(c, PROVEN_TLS_CT_APPLICATION, src.ptr + done, n, 0x03)) return (proven_result_size_t){ .err = c->rand_failed ? PROVEN_ERR_IO : PROVEN_ERR_NOMEM, .value = done };
         done += n;
     }
     return (proven_result_size_t){ .err = PROVEN_OK, .value = done };
@@ -3773,7 +3824,7 @@ proven_result_size_t proven_tls_seal_into_(proven_tls_conn_t *c, proven_mem_view
     /* The engine's own records go first: while it holds some, nothing is sealed here. */
     while (done < src.size && c->out.len == c->out_off) {
         if (c->v12) {
-            if (c->live->write.seq >= ((proven_u64)1 << 31)) return (proven_result_size_t){ .err = done ? PROVEN_OK : PROVEN_ERR_OVERFLOW, .value = done };
+            if (c->live->write.seq >= ((proven_u64)1 << 24)) return (proven_result_size_t){ .err = done ? PROVEN_OK : PROVEN_ERR_OVERFLOW, .value = done };     /* as in proven_tls_write */
         } else if (c->live->write.seq >= ((proven_u64)1 << 24)) {
             if (!key_update_send(c, 0)) return (proven_result_size_t){ .err = PROVEN_ERR_NOMEM, .value = done };
             break;                                 /* the KeyUpdate waits in the engine: it leaves first */
@@ -3801,7 +3852,7 @@ proven_err_t proven_tls_close(proven_tls_conn_t *c) {
     if (!keys_live(c)) return PROVEN_ERR_NOMEM;
     proven_byte_t body[2] = { 1, AL_CLOSE_NOTIFY };
     c->close_sent = true;
-    return emit(c, PROVEN_TLS_CT_ALERT, body, 2, 0x03) ? PROVEN_OK : PROVEN_ERR_NOMEM;
+    return emit(c, PROVEN_TLS_CT_ALERT, body, 2, 0x03) ? PROVEN_OK : c->rand_failed ? PROVEN_ERR_IO : PROVEN_ERR_NOMEM;     /* a CBC IV: D-58 */
 }
 
 proven_err_t proven_tls_key_update(proven_tls_conn_t *c) {

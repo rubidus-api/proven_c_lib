@@ -44,8 +44,13 @@
  * capable adversary should terminate TLS in something audited.
  */
 
-/** @brief Fill `out` with `len` unpredictable bytes. Must not fail. */
-typedef void (*proven_tls_random_fn)(void *ctx, proven_byte_t *out, proven_size_t len);
+/**
+ * @brief Fill `out` with `len` unpredictable bytes and return true, or return false when the
+ *        source cannot. A false ends what needed the bytes with PROVEN_ERR_IO: a config that
+ *        is not built, a handshake that fails (with internal_error where an alert can still
+ *        be sealed), a ticket not issued. Never bytes left as they were (RFC-0068 A-6).
+ */
+typedef bool (*proven_tls_random_fn)(void *ctx, proven_byte_t *out, proven_size_t len);
 /** @brief The time, in seconds since 1970-01-01 UTC. */
 typedef proven_i64 (*proven_tls_now_fn)(void *ctx);
 
@@ -99,7 +104,7 @@ typedef struct {
     proven_tls_client_auth_t client_auth;    /**< server only */
     const proven_u8str_view_t *alpn;         /**< application protocols, most preferred first; none: ALPN is not used */
     proven_size_t alpn_count;
-    proven_tls_random_fn random;             /**< NULL: the operating system's source. Required when freestanding. */
+    proven_tls_random_fn random;             /**< NULL: proven_random_bytes (the operating system's source); a failed draw is PROVEN_ERR_IO. Required when freestanding. */
     void *random_ctx;
     proven_tls_now_fn now;                   /**< NULL: the wall clock. Required when freestanding. */
     void *now_ctx;
@@ -126,8 +131,10 @@ typedef struct proven_tls_config proven_tls_config_t;
  *         PROVEN_ERR_INVALID_FORMAT for PEM that does not parse or holds no certificate or
  *         key, and for an RSA key that is not one this library signs with (not 2048 to 4096
  *         bits, not two primes whose product is its modulus, or one that fails to sign);
- *         PROVEN_ERR_UNSUPPORTED for a key of another kind (P-384, say) or an encrypted key
- *         file; PROVEN_ERR_INVALID_STATE when the key is not the certificate's;
+ *         PROVEN_ERR_UNSUPPORTED for a key of another kind (P-384, say), an encrypted key
+ *         file, or a certificate whose RSA key is id-RSASSA-PSS (this side signs with
+ *         rsa_pss_rsae_*); PROVEN_ERR_INVALID_STATE when the key is not the certificate's;
+ *         PROVEN_ERR_IO when `random` (or, without one, the operating system's source) fails;
  *         PROVEN_ERR_NOMEM.
  */
 [[nodiscard]]
@@ -164,7 +171,7 @@ typedef struct proven_tls_conn proven_tls_conn_t;
  *        certificate. A DNS name or an IP literal; required unless the config is PIN_ONLY.
  * @param session optional; must outlive the connection.
  * @return PROVEN_ERR_INVALID_ARG (also for a server_name longer than 253 bytes),
- *         PROVEN_ERR_NOMEM.
+ *         PROVEN_ERR_IO when the config's random source fails, PROVEN_ERR_NOMEM.
  */
 [[nodiscard]]
 proven_err_t proven_tls_client_create(const proven_tls_config_t *config, proven_u8str_view_t server_name,
@@ -193,7 +200,8 @@ void proven_tls_conn_destroy(proven_tls_conn_t *conn);
  * @return PROVEN_OK; or the reason the connection has failed, once: PROVEN_ERR_UNTRUSTED,
  *         PROVEN_ERR_EXPIRED, PROVEN_ERR_NOT_YET_VALID, PROVEN_ERR_NAME_MISMATCH for the
  *         peer's certificate, PROVEN_ERR_PROTOCOL for everything else the peer did wrong or
- *         for a fatal alert it sent, PROVEN_ERR_NOMEM. The alert that tells the peer is then
+ *         for a fatal alert it sent, PROVEN_ERR_IO when the config's random source failed,
+ *         PROVEN_ERR_NOMEM. The alert that tells the peer is then
  *         in the pending output: send it. After a failure every call but
  *         proven_tls_pending_output, proven_tls_output_sent and the queries returns
  *         PROVEN_ERR_INVALID_STATE.
@@ -229,7 +237,9 @@ proven_result_size_t proven_tls_read(proven_tls_conn_t *conn, proven_mem_mut_t d
  * which case it takes what fits - possibly nothing - and you send some output and call again.
  *
  * @return the number of bytes taken; PROVEN_ERR_INVALID_STATE before the handshake is
- *         complete, after proven_tls_close, or after a failure; PROVEN_ERR_NOMEM.
+ *         complete, after proven_tls_close, or after a failure; PROVEN_ERR_OVERFLOW when a
+ *         TLS 1.2 key has written 2^24 records (open another connection); PROVEN_ERR_IO when the
+ *         random source failed (a CBC record's IV); PROVEN_ERR_NOMEM.
  */
 [[nodiscard]]
 proven_result_size_t proven_tls_write(proven_tls_conn_t *conn, proven_mem_view_t src);

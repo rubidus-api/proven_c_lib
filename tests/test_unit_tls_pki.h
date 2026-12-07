@@ -114,6 +114,8 @@ static bool tp_build(void) {
 [[maybe_unused]] static char TP_SERVER_RSA[4096], TP_SERVER_RSA_KEY[4096], TP_SERVER_RSA_KEY_PKCS1[4096];   /* 2048-bit key, issued by the P-256 CA */
 [[maybe_unused]] static char TP_SERVER_RSA_BY_RSA[4096];                   /* the same key, issued by the RSA CA */
 [[maybe_unused]] static char TP_CLIENT_RSA[4096], TP_CLIENT_RSA_KEY[4096]; /* 1024-bit key, issued by the P-256 CA */
+[[maybe_unused]] static char TP_SERVER_RSA_PSS[4096];                      /* TP_SERVER_RSA's key as id-RSASSA-PSS (RFC 4055), issued by the P-256 CA */
+static bool tp_rsa_pss;                                                    /* tp_cert_rsa writes the key as id-RSASSA-PSS */
 
 typedef struct { char seed[32]; proven_u64 counter; } tp_stream_t;     /* the seed: a string of at most 31 characters */
 [[maybe_unused]] static void tp_stream(void *ctx, proven_byte_t *out, proven_size_t len) {
@@ -142,8 +144,9 @@ typedef struct { char seed[32]; proven_u64 counter; } tp_stream_t;     /* the se
         .subject = subject, .issuer = issuer, .subject_kind = PROVEN_ISSUE_KEY_RSA, .subject_rsa = subject_rsa,
         .issuer_kind = issuer_kind, .issuer_key = issuer_key, .issuer_rsa = issuer_rsa,
         .is_ca = ca, .eku = eku, .names = names, .name_count = ca ? 0 : 3, .not_before = TP_FROM, .not_after = TP_UNTIL,
+        .subject_rsa_pss = tp_rsa_pss,
     };
-    for (int i = 0; i < 16; ++i) q.serial[i] = (proven_byte_t)(subject[0] + i * 5 + (issuer_rsa ? 3 : 1));
+    for (int i = 0; i < 16; ++i) q.serial[i] = (proven_byte_t)(subject[0] + i * 5 + (issuer_rsa ? 3 : 1) + (tp_rsa_pss ? 7 : 0));
     static proven_byte_t der[2400];
     proven_size_t n = 0;
     return proven_tls_issue_(&q, (proven_mem_mut_t){ .ptr = der, .size = sizeof der }, &n) == PROVEN_OK && tp_pem(out, cap, "CERTIFICATE", der, n);
@@ -162,6 +165,9 @@ typedef struct { char seed[32]; proven_u64 counter; } tp_stream_t;     /* the se
     ok = ok && tp_cert_rsa(TP_CLIENT_RSA, sizeof TP_CLIENT_RSA, "client", &TP_RSA_SMALL_K, "TLS test CA", PROVEN_ISSUE_KEY_P256, ca, NULL, false, CLI);
     ok = ok && tp_cert_rsa(TP_RSA_CA, sizeof TP_RSA_CA, "RSA test CA", &TP_RSA_CA_K, "RSA test CA", PROVEN_ISSUE_KEY_RSA, NULL, &TP_RSA_CA_K, true, 0);
     ok = ok && tp_cert_rsa(TP_SERVER_RSA_BY_RSA, sizeof TP_SERVER_RSA_BY_RSA, "server", &TP_RSA_SERVER_K, "RSA test CA", PROVEN_ISSUE_KEY_RSA, NULL, &TP_RSA_CA_K, false, SRV);
+    tp_rsa_pss = true;
+    ok = ok && tp_cert_rsa(TP_SERVER_RSA_PSS, sizeof TP_SERVER_RSA_PSS, "server", &TP_RSA_SERVER_K, "TLS test CA", PROVEN_ISSUE_KEY_P256, ca, NULL, false, SRV);
+    tp_rsa_pss = false;
     proven_size_t n = ok ? proven_tls_rsa_key_der_(&TP_RSA_SERVER_K, TP_RSA_SERVER_D, true, (proven_mem_mut_t){ .ptr = der, .size = sizeof der }) : 0;
     ok = ok && n > 0 && tp_pem(TP_SERVER_RSA_KEY, sizeof TP_SERVER_RSA_KEY, "PRIVATE KEY", der, n);
     n = ok ? proven_tls_rsa_key_der_(&TP_RSA_SERVER_K, TP_RSA_SERVER_D, false, (proven_mem_mut_t){ .ptr = der, .size = sizeof der }) : 0;

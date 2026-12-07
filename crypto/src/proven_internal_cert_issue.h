@@ -14,15 +14,17 @@
 #include "proven_internal_crypto.h"
 
 typedef enum { PROVEN_ISSUE_KEY_NONE = 0, PROVEN_ISSUE_KEY_P256, PROVEN_ISSUE_KEY_ED25519, PROVEN_ISSUE_KEY_RSA } proven_issue_key_t;
-/* Fill `out` with `len` unpredictable bytes (the shape of tls.h's proven_tls_random_fn). */
-typedef void (*proven_issue_random_fn)(void *ctx, proven_byte_t *out, proven_size_t len);
+/* Fill `out` with `len` unpredictable bytes and return true, or false when the source cannot
+ * (the shape of tls.h's proven_tls_random_fn). */
+typedef bool (*proven_issue_random_fn)(void *ctx, proven_byte_t *out, proven_size_t len);
 
 /* ---- Issuing certificates: for tests that need an identity or a chain ---- */
 
 /* A self-signed Ed25519 certificate for `names` (DNS names or IP literals, 1 to 16), valid from
  * `not_before` to `not_after`, for server and client authentication, and its key, as PEM. Public
  * as proven_tls_self_signed until v0.78.0 (owner decision 2026-10-23: an identity comes from
- * files). random NULL: the system's (hosted). PROVEN_ERR_INVALID_ARG, PROVEN_ERR_OUT_OF_BOUNDS. */
+ * files). random NULL: the system's (hosted). PROVEN_ERR_INVALID_ARG, PROVEN_ERR_OUT_OF_BOUNDS,
+ * PROVEN_ERR_IO when the random source fails (D-58). */
 proven_err_t proven_tls_self_signed_(const proven_u8str_view_t *names, proven_size_t name_count,
                                      proven_i64 not_before, proven_i64 not_after,
                                      proven_issue_random_fn random, void *random_ctx,
@@ -38,6 +40,7 @@ typedef struct {
     const proven_byte_t *issuer_key;
     const proven_crypto_rsa_key_t *subject_rsa;   /* instead of subject_key, for PROVEN_ISSUE_KEY_RSA */
     const proven_crypto_rsa_key_t *issuer_rsa;
+    bool subject_rsa_pss;                         /* the subject's RSA key as id-RSASSA-PSS, no parameters (RFC 4055), not rsaEncryption */
     bool is_ca;
     proven_u32 eku;                               /* PROVEN_CERT_EKU_SERVER_AUTH, _CLIENT_AUTH, _CODE_SIGNING, _TIME_STAMPING; 0: none */
     bool eku_critical;                            /* extendedKeyUsage marked critical (a TSA's, RFC 3161) */

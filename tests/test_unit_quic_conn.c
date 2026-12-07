@@ -22,12 +22,23 @@
 #ifndef PROVEN_NO_HTTP3
 
 static proven_u64 g_rng = 0x2545f4914f6cdd1dull;
-static void test_random(void *ctx, proven_byte_t *out, proven_size_t len) {
+static bool test_random(void *ctx, proven_byte_t *out, proven_size_t len);
+/* A source that fails from its draw number `left` on (-1: never), and counts what it gave. */
+typedef struct { long left, used; bool failed; } nth_t;
+static bool nth_random(void *ctx, proven_byte_t *out, proven_size_t len) {
+    nth_t *k = ctx;
+    if (k->left == 0) { k->failed = true; return false; }
+    if (k->left > 0) k->left--;
+    k->used++;
+    return test_random(NULL, out, len);
+}
+static bool test_random(void *ctx, proven_byte_t *out, proven_size_t len) {
     (void)ctx;
     for (proven_size_t i = 0; i < len; ++i) {
         g_rng ^= g_rng << 13; g_rng ^= g_rng >> 7; g_rng ^= g_rng << 17;
         out[i] = (proven_byte_t)(g_rng >> 24);
     }
+    return true;
 }
 static proven_i64 g_now = TP_NOW;
 static proven_i64 test_now(void *ctx) { return *(proven_i64 *)ctx; }
@@ -69,6 +80,11 @@ struct net {
     bool ecn_bleach, ecn_ect1, ecn_drop_marked;
     unsigned ecn_ce;
     proven_u64 marked[2];               /* datagrams each side sent marked */
+    /* The random sweep (D-58): the server's creation is let fail, and each side's close is kept. */
+    bool sweep;
+    proven_err_t server_err;
+    bool closed[2], close_remote[2];
+    proven_u64 close_code[2];
 };
 
 static proven_u64 nrand(net_t *n) { n->rng ^= n->rng << 13; n->rng ^= n->rng >> 7; n->rng ^= n->rng << 17; return n->rng; }
@@ -133,7 +149,10 @@ static void deliver(net_t *n, int to, proven_byte_t *b, proven_size_t len, const
         proven_quic_stateless_t r = proven_quic_server_stateless(&n->cfg[1], (proven_mem_view_t){ b, len }, from, n->now, n->require_retry,
                                                                  (proven_mem_mut_t){ out, sizeof out }, &olen, &acc);
         if (r == PROVEN_QUIC_STATELESS_REPLY) { ++n->replies; net_send(n, 1, out, olen, from, 0); return; }
-        if (r == PROVEN_QUIC_STATELESS_ACCEPT)
+        if (r == PROVEN_QUIC_STATELESS_ACCEPT && n->sweep) {
+            const proven_err_t e = proven_quic_conn_server_create(&n->cfg[1], &acc, (proven_mem_view_t){ b, len }, from, ecn, n->now, &n->ep[1]);
+            if (e != PROVEN_OK) n->server_err = e;
+        } else if (r == PROVEN_QUIC_STATELESS_ACCEPT)
             PROVEN_TEST_ASSERT(proven_quic_conn_server_create(&n->cfg[1], &acc, (proven_mem_view_t){ b, len }, from, ecn, n->now, &n->ep[1]) == PROVEN_OK, "the server's connection", "");
         return;
     }
@@ -213,6 +232,7 @@ static void pump(net_t *n, xfers_t *t) {
         if (!n->ep[e]) continue;
         proven_quic_event_t ev;
         while (proven_quic_conn_poll(n->ep[e], &ev)) {
+            if (ev.kind == PROVEN_QUIC_EV_CLOSED) { n->closed[e] = true; n->close_code[e] = ev.code; n->close_remote[e] = ev.remote; }
             if (ev.kind != PROVEN_QUIC_EV_STREAM_READABLE || n->reading_off[e]) continue;
             xfer_t *x = xfer_find(t, ev.stream_id);
             if (!x) continue;
@@ -290,6 +310,14 @@ static bool closed_event(proven_quic_conn_t *c, proven_quic_event_t *out) {
     proven_quic_event_t ev;
     while (proven_quic_conn_poll(c, &ev)) if (ev.kind == PROVEN_QUIC_EV_CLOSED) { *out = ev; return true; }
     return false;
+}
+
+/* The CLOSED events still queued, kept in the network's record of closes. */
+static void note_closes(net_t *n) {
+    for (int e = 0; e < 2; ++e) {
+        proven_quic_event_t ev;
+        if (n->ep[e] && closed_event(n->ep[e], &ev)) { n->closed[e] = true; n->close_code[e] = ev.code; n->close_remote[e] = ev.remote; }
+    }
 }
 
 /* Whether every captured long header that endpoint `side` sent is of `version`. */
@@ -417,6 +445,12 @@ static bool hook_blackout_to_client(net_t *n, int to, proven_byte_t *b, proven_s
 static bool hook_mtu_1280_to_server(net_t *n, int to, proven_byte_t *b, proven_size_t *len) { (void)n; (void)b; return to != 1 || *len <= 1280; }
 
 /* A payload of frames, from hex. */
+/* A 1-RTT packet to the server, changed in its last byte (the tag): once, then the hook is off. */
+static bool hook_forge_once(net_t *n, int to, proven_byte_t *b, proven_size_t *len) {
+    if (to == 1 && *len > 40 && (b[0] & 0x80) == 0) { b[*len - 1] ^= 1; n->hook = NULL; }
+    return true;
+}
+
 static proven_size_t unhex(const char *hex, proven_byte_t *out, proven_size_t cap) {
     proven_size_t k = strlen(hex) / 2;
     PROVEN_TEST_ASSERT(k <= cap, "a payload that fits", "");
@@ -1246,6 +1280,62 @@ int main(void) {
         net_free(n);
     }
 
+    PROVEN_TEST_SECTION("AEAD limits",
+        "RFC 9001 section 6.6 (RFC-0068 A-9, D-60), the counts put in place by an internal call: under AES-GCM, a key near its confidentiality limit (2^23 - 2^16 packets) with no update possible closes the connection with AEAD_LIMIT_REACHED, and one that may be updated is; under ChaCha20-Poly1305 nothing happens there. One more packet that fails to open at the integrity limit (AES-GCM 2^52, ChaCha20-Poly1305 2^36) closes with AEAD_LIMIT_REACHED; one short of it does not.",
+        "Check QC_CONF_CLOSE in proven_quic_conn_send and the count of failed opens in read_packet, net/src/quic_conn.c.");
+    {
+        const proven_u64 near = ((proven_u64)1 << 23) - ((proven_u64)1 << 16);
+        static const struct { proven_u16 suite; bool chacha; } S[2] = { { PROVEN_TLS_AES_128_GCM_SHA256, false }, { PROVEN_TLS_CHACHA20_POLY1305_SHA256, true } };
+        bool conf_ok = true, integ_ok = true;
+        for (int k = 0; k < 2; ++k) {
+            for (int acked = 0; acked < 2; ++acked) {
+                proven_tls_test_knobs(S[k].suite, false);
+                fresh(n, 170 + (unsigned)(2 * k + acked));
+                proven_tls_test_knobs(0, false);
+                const proven_u64 updates = stats(n, 0).key_updates;
+                proven_quic_conn_test_aead_counts_(n->ep[0], near, acked != 0, 0);
+                xfers_t *t = calloc(1, sizeof *t);
+                xfer_open(n, t, 0, false, 20000);
+                const bool done = run_xfers(n, t, 3000000);
+                run_for(n, 200000);
+                note_closes(n);
+                free(t);
+                const bool closed = n->closed[0] && !n->close_remote[0] && n->close_code[0] == PROVEN_QUIC_AEAD_LIMIT_REACHED &&
+                                    n->closed[1] && n->close_remote[1] && n->close_code[1] == PROVEN_QUIC_AEAD_LIMIT_REACHED;
+                const bool want_close = !S[k].chacha && !acked;
+                bool ok = want_close ? closed && !done : done && !n->closed[0] && !n->closed[1];
+                if (!S[k].chacha && acked) ok = ok && stats(n, 0).key_updates > updates;      /* updated, not closed */
+                if (!ok) fprintf(stderr, "AEAD limits: %s, acknowledged %d: done %d closed %d/%d code %llu\n", S[k].chacha ? "ChaCha20" : "AES-GCM", acked,
+                                 (int)done, (int)n->closed[0], (int)n->closed[1], (unsigned long long)n->close_code[0]);
+                conf_ok = conf_ok && ok;
+                net_free(n);
+            }
+            for (int at = 0; at < 2; ++at) {
+                /* The server has seen limit - 2 (at 0) or limit - 1 (at 1) failures; one forgery more. */
+                const proven_u64 limit = S[k].chacha ? (proven_u64)1 << 36 : (proven_u64)1 << 52;
+                proven_tls_test_knobs(S[k].suite, false);
+                fresh(n, 180 + (unsigned)(2 * k + at));
+                proven_tls_test_knobs(0, false);
+                proven_quic_conn_test_aead_counts_(n->ep[1], 0, true, limit - 2 + (proven_u64)at);
+                n->hook = hook_forge_once;
+                xfers_t *t = calloc(1, sizeof *t);
+                xfer_open(n, t, 0, false, 20000);
+                const bool done = run_xfers(n, t, 3000000);
+                run_for(n, 200000);
+                note_closes(n);
+                free(t);
+                const bool closed = n->closed[1] && !n->close_remote[1] && n->close_code[1] == PROVEN_QUIC_AEAD_LIMIT_REACHED;
+                const bool ok = at ? closed : done && !n->closed[1];
+                if (!ok) fprintf(stderr, "AEAD limits: %s forgery %d short of the limit: done %d closed %d code %llu\n", S[k].chacha ? "ChaCha20" : "AES-GCM", 1 - at,
+                                 (int)done, (int)n->closed[1], (unsigned long long)n->close_code[1]);
+                integ_ok = integ_ok && ok;
+                net_free(n);
+            }
+        }
+        PROVEN_TEST_ASSERT(conf_ok, "near the confidentiality limit: AES-GCM closes with AEAD_LIMIT_REACHED unless it may update, which it then does; ChaCha20-Poly1305 goes on", "");
+        PROVEN_TEST_ASSERT(integ_ok, "the forgery that reaches the integrity limit closes with AEAD_LIMIT_REACHED, for both AEADs; the one before it does not", "");
+    }
+
     PROVEN_TEST_SECTION("the path's datagram size", "PMTU probing (RFC-0018 S-2): 1,452 reached; a path that carries no more than 1,280 found without a stall and without a congestion signal; a path that stops carrying the size found falls back and finds it again; quiet once found; a search again after the raise time, while data flows, finding a path that widened.", "Inspect pm_next, pm_passed, pm_lost and the probe in proven_quic_conn_send, and the fallbacks in detect_lost and on_loss_timeout.");
     {
         fresh(n, 160);
@@ -1704,6 +1794,85 @@ int main(void) {
         PROVEN_TEST_ASSERT(b.path_validations == 1 && b.ecn_state == CAPABLE, "after the server's path moved, ECN is tested again there and validates", "");
         free(t);
         net_free(n);
+    }
+
+    PROVEN_TEST_SECTION("a random source that fails at any draw",
+        "Each side's TLS source fails from its n-th draw on, for every n up to what a connection takes - with and without a Retry, a handshake and a stream each way: the side ends with PROVEN_ERR_IO at its creation, or closes with INTERNAL_ERROR (or CRYPTO_ERROR 0x150, the TLS handshake's internal_error, RFC 9001 4.8), or (the server before it has a connection) sends nothing; or the connection carries the data, a NEW_TOKEN left out. Nothing panics (D-58).",
+        "Check random_bytes, new_local_cid, conn_new and the stateless paths in net/src/quic_conn.c.");
+    {
+        static nth_t nc, ns;
+        proven_tls_options_t sco = co, sso = so;
+        sco.random = nth_random; sco.random_ctx = &nc; sso.random = nth_random; sso.random_ctx = &ns;
+        nc = (nth_t){ .left = -1 }; ns = (nth_t){ .left = -1 };
+        proven_tls_config_t *tc = NULL, *ts = NULL;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&sco, &tc) == PROVEN_OK && proven_tls_config_create(&sso, &ts) == PROVEN_OK, "TLS configs over the counting source", "");
+        bool all = true;
+        long runs = 0;
+        for (int retry = 0; retry < 2; ++retry) {
+            for (int side = 0; side < 2; ++side) {
+                long limit = -1, lenient = 0, first_lenient = -1;
+                bool suffix = true;
+                for (long k = 0; limit < 0 || k <= limit; ++k) {
+                    nc = (nth_t){ .left = -1 }; ns = (nth_t){ .left = -1 };
+                    nth_t *bad = side ? &ns : &nc;
+                    if (limit >= 0) bad->left = k;
+                    net_init(n, 900 + (unsigned)k);
+                    n->cfg[0].tls = tc; n->cfg[1].tls = ts;
+                    n->sweep = true; n->require_retry = retry != 0;
+                    const proven_err_t ec = proven_quic_conn_client_create(&n->cfg[0], sv("example.test"), &n->session, &n->addr[1], n->now, &n->ep[0]);
+                    bool carried = false;
+                    if (ec == PROVEN_OK && run_handshake(n, 3000000)) {
+                        xfers_t *t = calloc(1, sizeof *t);
+                        xfer_open(n, t, 0, true, 4000);
+                        xfer_open(n, t, 1, false, 4000);
+                        carried = run_xfers(n, t, 5000000);
+                        free(t);
+                    } else if (ec == PROVEN_OK) {
+                        run_for(n, 2000000);           /* the closes play out */
+                    }
+                    note_closes(n);
+                    if (limit < 0) {
+                        limit = bad->used;
+                        if (!carried) { all = false; fprintf(stderr, "quic random sweep: retry %d does not connect at all\n", retry); }
+                        net_free(n);
+                        if (!carried) break;
+                        k = -1;
+                        continue;
+                    }
+                    ++runs;
+                    /* INTERNAL_ERROR from QUIC itself, or the TLS handshake's internal_error alert as CRYPTO_ERROR 0x150. */
+                    const bool internal0 = n->close_code[0] == PROVEN_QUIC_INTERNAL_ERROR || n->close_code[0] == 0x150;
+                    const bool internal1 = n->close_code[1] == PROVEN_QUIC_INTERNAL_ERROR || n->close_code[1] == 0x150;
+                    bool ok;
+                    if (!bad->failed) ok = carried;
+                    else if (carried) {
+                        /* Up although a draw failed: only the server's NEW_TOKEN may be left out so -
+                         * its nonce, the server's last draw. Counted, and held to that one below. */
+                        ok = side == 1;
+                        if (first_lenient < 0) first_lenient = k;
+                        ++lenient;
+                    }
+                    else if (side == 0) ok = ec == PROVEN_ERR_IO || (n->closed[0] && !n->close_remote[0] && internal0);
+                    else ok = n->server_err == PROVEN_ERR_IO || !n->ep[1] || (n->closed[1] && !n->close_remote[1] && internal1);
+                    if (!ok) {
+                        all = false;
+                        fprintf(stderr, "quic random sweep: retry %d, the %s's draw %ld: carried %d, create %d/%d, closed %d/%d code %llu/%llu\n", retry, side ? "server" : "client", k,
+                                (int)carried, (int)ec, (int)n->server_err, (int)n->closed[0], (int)n->closed[1],
+                                (unsigned long long)n->close_code[0], (unsigned long long)n->close_code[1]);
+                    }
+                    if (bad->failed && !carried && first_lenient >= 0) suffix = false;
+                    net_free(n);
+                }
+                if (side == 1 && limit >= 0 && (lenient != 1 || !suffix || (lenient > 0 && first_lenient != limit - lenient))) {
+                    all = false;
+                    fprintf(stderr, "quic random sweep: retry %d: %ld draws of the server failed without ending it (from draw %ld of %ld)\n", retry, lenient, first_lenient, limit);
+                }
+            }
+        }
+        PROVEN_TEST_INFO("quic random sweep: {} connections", PROVEN_ARG((proven_i64)runs));
+        PROVEN_TEST_ASSERT(all && runs > 20, "every draw failing on either side, with and without a Retry: PROVEN_ERR_IO, a close with INTERNAL_ERROR or nothing sent - or a connection that carries the data", "");
+        proven_tls_config_destroy(tc); proven_tls_config_destroy(ts);
+        n->sweep = false;
     }
 
     free(n);

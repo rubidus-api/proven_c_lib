@@ -99,6 +99,7 @@ static void dw_name(proven_dw_t *w, const char *cn) {
 #define OID_P256 "\x2a\x86\x48\xce\x3d\x03\x01\x07"
 #define OID_ECDSA_SHA256 "\x2a\x86\x48\xce\x3d\x04\x03\x02"
 #define OID_RSA "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01"
+#define OID_RSA_PSS "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0a"
 #define OID_RSA_SHA256 "\x2a\x86\x48\x86\xf7\x0d\x01\x01\x0b"
 
 static void dw_sig_alg(proven_dw_t *w, proven_issue_key_t issuer) {
@@ -109,12 +110,13 @@ static void dw_sig_alg(proven_dw_t *w, proven_issue_key_t issuer) {
     dw_close(w, at);
 }
 
-/* SubjectPublicKeyInfo for an RSA key: rsaEncryption with NULL parameters, and
- * RSAPublicKey ::= SEQUENCE { modulus, publicExponent } inside the bit string. */
-static void dw_spki_rsa(proven_dw_t *w, const proven_crypto_rsa_key_t *k) {
+/* SubjectPublicKeyInfo for an RSA key: rsaEncryption with NULL parameters - or, `pss`,
+ * id-RSASSA-PSS with none (RFC 4055 1.2) - and RSAPublicKey ::= SEQUENCE { modulus,
+ * publicExponent } inside the bit string. */
+static void dw_spki_rsa(proven_dw_t *w, const proven_crypto_rsa_key_t *k, bool pss) {
     proven_size_t spki = dw_open(w, 0x30), alg = dw_open(w, 0x30);
-    DW_LIT(w, 0x06, OID_RSA);
-    dw_tlv(w, 0x05, (const proven_byte_t *)"", 0);
+    if (pss) DW_LIT(w, 0x06, OID_RSA_PSS);
+    else { DW_LIT(w, 0x06, OID_RSA); dw_tlv(w, 0x05, (const proven_byte_t *)"", 0); }
     dw_close(w, alg);
     proven_size_t bits = dw_open(w, 0x03);
     dw_byte(w, 0);
@@ -176,7 +178,7 @@ proven_err_t proven_tls_issue_(const proven_tls_issue_t *q, proven_mem_mut_t out
     dw_time(&t, q->not_before); dw_time(&t, q->not_after);
     dw_close(&t, validity);
     dw_name(&t, q->subject);
-    if (q->subject_kind == PROVEN_ISSUE_KEY_RSA) { if (!q->subject_rsa) return PROVEN_ERR_INVALID_ARG; dw_spki_rsa(&t, q->subject_rsa); }
+    if (q->subject_kind == PROVEN_ISSUE_KEY_RSA) { if (!q->subject_rsa) return PROVEN_ERR_INVALID_ARG; dw_spki_rsa(&t, q->subject_rsa, q->subject_rsa_pss); }
     else if (!dw_spki(&t, q->subject_kind, q->subject_key)) return PROVEN_ERR_INVALID_ARG;
 
     proven_size_t exts_wrap = dw_open(&t, 0xa3), exts = dw_open(&t, 0x30), ext, val, seq;
@@ -343,7 +345,10 @@ proven_err_t proven_tls_pem_write_(const char *label, proven_mem_view_t der, pro
 }
 
 #ifndef PROVEN_FREESTANDING
-static void issue_os_random(void *ctx, proven_byte_t *out, proven_size_t len) { (void)ctx; (void)proven_random_bytes(out, len); }
+static bool issue_os_random(void *ctx, proven_byte_t *out, proven_size_t len) {
+    (void)ctx;
+    return proven_random_bytes(out, len);
+}
 #endif
 
 proven_err_t proven_tls_self_signed_(const proven_u8str_view_t *names, proven_size_t name_count,
@@ -370,10 +375,10 @@ proven_err_t proven_tls_self_signed_(const proven_u8str_view_t *names, proven_si
         .is_ca = false, .eku = PROVEN_CERT_EKU_SERVER_AUTH | PROVEN_CERT_EKU_CLIENT_AUTH,
         .names = names, .name_count = name_count, .not_before = not_before, .not_after = not_after,
     };
-    random(random_ctx, key, 32);
-    random(random_ctx, q.serial, 16);
+    /* A failed draw is an error, never a key made from what the buffer held (RFC-0068 A-6, D-58). */
     proven_size_t der_len = 0;
-    proven_err_t e = proven_tls_issue_(&q, (proven_mem_mut_t){ .ptr = der, .size = sizeof der }, &der_len);
+    proven_err_t e = random(random_ctx, key, 32) && random(random_ctx, q.serial, 16) ? PROVEN_OK : PROVEN_ERR_IO;
+    if (e == PROVEN_OK) e = proven_tls_issue_(&q, (proven_mem_mut_t){ .ptr = der, .size = sizeof der }, &der_len);
     if (e == PROVEN_OK) e = proven_tls_pem_write_("CERTIFICATE", (proven_mem_view_t){ .ptr = der, .size = der_len }, certificate_pem, certificate_len);
     if (e == PROVEN_OK) {
         proven_size_t kn = proven_tls_key_der_(PROVEN_ISSUE_KEY_ED25519, key, false, key_der);
