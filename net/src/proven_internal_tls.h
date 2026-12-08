@@ -537,6 +537,13 @@ void proven_tls_test_only_suite12(proven_u16 id);
 void proven_tls_test_records_(proven_tls_conn_t *writer, proven_tls_conn_t *reader, proven_u64 count);
 /* Send an empty handshake message of `type` under the current keys. */
 bool proven_tls_test_send_handshake(proven_tls_conn_t *conn, proven_byte_t type);
+/* The record the peer would send next carrying `content` as `type`, under this side's read keys
+ * (which do not move), into `out` (content.size + 256 bytes); 0 for a CBC suite. RFC-0068 M5. */
+proven_size_t proven_tls_test_forge_in_(const proven_tls_conn_t *conn, proven_byte_t type, proven_mem_view_t content, proven_byte_t *out);
+/* The handshake's state (1 .. count - 1), how many there are, and each one's name. */
+int proven_tls_test_state_(const proven_tls_conn_t *conn);
+int proven_tls_test_state_count_(void);
+const char *proven_tls_test_state_name_(int state);
 /* A copy of a connection's sending keys and application secret, for a test that must forge the
  * next record a peer would send. */
 void proven_tls_test_peek_write(const proven_tls_conn_t *conn, proven_tls_keys_t *keys, proven_byte_t secret[48]);

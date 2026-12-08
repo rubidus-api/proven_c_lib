@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.131.0)
+# proven Test Matrix (v0.132.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 158 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 159 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -345,14 +345,14 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
-v0.131.0, 2026-12-07, a partial run (DECISIONS D-64: the release changed TLS, QUIC and certificate code only): the 48 tests and manual examples whose path names TLS, QUIC, HTTP/3, certificates, random or the event server, x86-64 48 PASS and i686 48 PASS, 0 FAIL. The last full run follows.
+v0.132.0, 2026-12-08, a partial run (as D-64 for v0.131.0: the release changed TLS and certificate code only, not the platform layer): the 49 tests and manual examples whose path names TLS, QUIC, HTTP/3, certificates, random or the event server, `test_unit_tls_adversary` among them, x86-64 49 PASS and i686 49 PASS, 0 FAIL. The last full run follows.
 
 Last full run, 2026-12-07, Windows 11 test VM (v0.130.0): x86-64 444 PASS, 0 FAIL, 11 SKIP; i686 443 PASS, 0 FAIL, 11 SKIP and one NOCODE (`test_unit_buffer_u8str_basics`: its own output said it passed, no exit code could be read; it passed 5 of 5 when run again). The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
 ## Test catalog
 
 
-The hosted full run builds and executes 222 registered tests - 222 executables in all. The manual's 224 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 235 test files: the 222 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 223 registered tests - 223 executables in all. The manual's 224 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 236 test files: the 223 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -934,9 +934,9 @@ Sub-checks:
 - Names: the DNS names, a wildcard for exactly one label, IPv4 and IPv6 literals in two spellings; a prefix, a suffix, a subdomain, an empty label, two labels under a wildcard, another address, an octet with a leading zero and the subject's common name refused. The public-key pin equals SHA-256 of the SubjectPublicKeyInfo.
 - PEM: blocks found among other text, labels returned, a short buffer reported with the size needed and the position unmoved; a missing END line, another END label, a bad symbol, an impossible length, misplaced padding and stray bits refused.
 - The store: a bundle taken entry by entry with a non-certificate block skipped, growth past its first capacity, copies that outlive the caller's bytes, text with no certificate and bytes that are not one refused without changing it.
-- Chain verification, forty cases with the error code, the fault and the depth each must give: RSA, P-256, P-384 and Ed25519 keys with PKCS #1, PSS and ECDSA signatures; an intermediate or the leaf as the anchor; extra certificates in any order; the name rules again; before and after the validity period; an expired and a not-yet-valid leaf; a missing intermediate; an anchor with the right name and another key; one changed signature bit; an issuer that is not a CA, or whose key usage does not allow issuing; a path length exceeded; name constraints permitting, excluding, by address, and against a wildcard; an unknown critical extension; the wrong extended key usage in each direction; a hash that is not accepted; a name only in the common name; a version 3 anchor that is not a CA; a trailing byte.
+- Chain verification, fifty cases with the error code, the fault and the depth each must give: RSA, P-256, P-384 and Ed25519 keys with PKCS #1, PSS and ECDSA signatures; an intermediate or the leaf as the anchor; extra certificates in any order; the name rules again; before and after the validity period; an expired and a not-yet-valid leaf; a missing intermediate; an anchor with the right name and another key; one changed signature bit; an issuer that is not a CA, or whose key usage does not allow issuing; a path length exceeded; name constraints permitting, excluding, by address, and against a wildcard; an unknown critical extension; the wrong extended key usage in each direction; a hash that is not accepted; a name only in the common name; a version 3 anchor that is not a CA; a trailing byte; two CAs that issued each other with no anchor above them (the search ends, no issuer); nine certificates below the anchor (accepted), and ten and eleven (too deep: `PROVEN_CERT_MAX_DEPTH` counts the anchor); an intermediate with a 1,024-bit RSA key (refused; the fault named is a bad signature, RFC-0068 A-13), and a leaf with one (accepted: the leaf's key is checked where it is used, in a CertificateVerify); SHA-1 with RSA; IDNA A-labels in another case and under a wildcard matched, and a U-label host refused.
 
-Failure tip: inspect `crypto/src/cert.c`. The chains are in `tests/test_unit_cert_vectors.h`, written by a private generator with Python `cryptography`; their dates are fixed and the test supplies the time. The case's text says what was built. Not covered: a certificate signed with SHA-1 (the generator's library will not make one; SHA-224 stands in for "a hash that is not accepted"), and the Windows root store beyond being opened by the manual example.
+Failure tip: inspect `crypto/src/cert.c`. The chains are in `tests/test_unit_cert_vectors.h`, written by a private generator with Python `cryptography`; their dates are fixed and the test supplies the time. The case's text says what was built. The SHA-1 certificate is made by changing a SHA-256 one's algorithm identifiers and signing its TBS again (the generator's library will not sign one with SHA-1). Not covered: the Windows root store beyond being opened by the manual example.
 
 ### `tests/test_unit_tls_keys` - TLS 1.3 key schedule and records against RFC 8448
 
@@ -1099,6 +1099,23 @@ Sub-checks:
 - Key block layout: for five CBC suites in every version they exist in, the two directions have different keys and each side opens what the other seals and not its own; the suite table holds twenty-seven suites, the twenty-one legacy ones last, and no 3DES or RC4 suite.
 
 Failure tip: inspect `net/src/tls_legacy.c`, `crypto/src/dh.c`, the CBC functions of `crypto/src/crypto_aes.c`, and the key-exchange functions of `crypto/src/crypto_rsa.c`. `tests/test_unit_tls_legacy_vectors.h` is written by a private generator with Python's `hashlib` and `hmac` and another library's AES; the Diffie-Hellman primes in it are read from the library's source, so that part checks the arithmetic and not the constants (those were checked against two other implementations when they were added). Not covered: that opening a CBC record takes the same time whatever its padding - no test here can see that; a private check runs the code under a tool that reports any branch or index that depends on the decrypted bytes.
+
+### `tests/test_unit_tls_adversary` - the TLS engine against a peer that misbehaves
+
+Intent: verify RFC-0068 M5's list - each side refuses at once, with the alert the RFC names, whatever a peer sends out of turn or changes in a hello.
+
+Sub-checks:
+
+- The state matrix: a client and a server hand records across one at a time, and either side is stopped before each record it reads - TLS 1.3 and 1.2, each with and without a client certificate. There the next record is replaced by one the test makes under the keys that side reads with (`proven_tls_test_forge_in_`): every handshake type RFC 8446 Appendix A or RFC 5246 does not allow in that state (all of both RFCs' types and one of neither, KeyUpdate before Finished among them), application data before the handshake ends, and an empty handshake record. Each must end with `PROVEN_ERR_PROTOCOL`, unexpected_message as the only record written, the connection not up, and later calls `PROVEN_ERR_INVALID_STATE`; an empty record in the clear is refused before its type is read, with record_overflow (the engine's choice: the RFCs forbid sending one and name no alert). A fatal alert in each state ends the connection with nothing written back. 971 cells; every state of the engine is reached but `S_WAIT_EOED` (early data: test_unit_tls's 0-RTT cases). Letting a KeyUpdate through in `C_WAIT_CV` fails it (checked by mutation).
+- A ClientHello changed: supported_groups twice, an X25519 share of zeros, a P-256 share off the curve (illegal_parameter, the engine's choice where the RFC names none); supported_versions with only a draft version (protocol_version); no suite the server has (handshake_failure).
+- A ServerHello changed: a suite not offered, a group with no share sent, supported_versions naming a version not offered or TLS 1.2, server_name or a cookie outside a retry (an extension known and out of place) (illegal_parameter, RFC 8446 4.1.3, 4.2.1, 4.2); an extension of a type the client does not know (unsupported_extension, 4.2); an X25519 share of zeros, key_share twice (illegal_parameter, the engine's choice).
+- An EncryptedExtensions holding key_share or supported_versions (illegal_parameter: known and out of place) or a type unknown (unsupported_extension); the control, an empty one, is taken.
+- A HelloRetryRequest for a group already shared or never offered (illegal_parameter), and a second one (unexpected_message). The server sends no cookie, so a changed cookie has nothing to test.
+- A resumption's ClientHello: each of the binder's 32 bytes changed (decrypt_error); each byte of the ticket changed, never a resumption (no pre_shared_key in the ServerHello, where the unchanged ClientHello gets one).
+- A TLS 1.3 CertificateVerify, to either side, under a scheme the peer's P-256 key cannot use or one never offered, and to a client whose server holds an RSA key, under rsa_pkcs1_sha512 (for certificates only): illegal_parameter, the engine's choice. The controls, the key's own scheme with a wrong signature, get decrypt_error.
+- A TLS 1.2 ClientKeyExchange: an X25519 key of zeros, one a byte short, a P-256 point off the curve (illegal_parameter, the engine's choice); the controls, the X25519 base point and the P-256 generator, are taken.
+
+Failure tip: the failing line names the scenario, the side, the state and the message; inspect `client_message`, `server_message`, `client12_message`, `server12_message`, `handshake_bytes` and the hello parsers in `net/src/tls13.c`. Not covered: TLS 1.0 and 1.1 states, and records under a CBC suite (the forging hook does not make them).
 
 ### `tests/test_unit_tls` - the TLS engine
 

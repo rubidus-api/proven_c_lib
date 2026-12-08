@@ -616,7 +616,18 @@ static void digest_of(int hash, proven_mem_view_t data, proven_byte_t out[PROVEN
     else proven_sha512(data, out);
 }
 
-/* Whether `issuer`'s key signed `child`. ALGORITHM when the pair cannot be checked here. */
+/* Whether an RSA modulus is of a size verification takes: counted as rsa_public counts it, its
+ * true bit length, against the same bounds. */
+static bool rsa_size_accepted(proven_mem_view_t n) {
+    while (n.size > 0 && n.ptr[0] == 0) { n.ptr++; n.size--; }
+    if (n.size == 0) return false;
+    proven_size_t bits = (n.size - 1) * 8;
+    for (proven_byte_t top = n.ptr[0]; top != 0; top >>= 1) bits++;
+    return bits >= proven_crypto_rsa_min_bits() && bits <= PROVEN_CRYPTO_RSA_MAX_BITS;
+}
+
+/* Whether `issuer`'s key signed `child`. ALGORITHM when the pair cannot be checked here, or the
+ * issuer's key is one not accepted (an RSA key below the accepted size: RFC-0068 A-13). */
 static proven_cert_fault_t check_signature(const proven_cert_t *child, const proven_cert_t *issuer) {
     proven_byte_t digest[PROVEN_HMAC_MAX_SIZE];
     proven_mem_view_t d = { .ptr = digest, .size = proven_hmac_size((proven_hmac_hash_t)child->sig_hash) };
@@ -624,11 +635,13 @@ static proven_cert_fault_t check_signature(const proven_cert_t *child, const pro
     switch (child->sig_kind) {
         case PROVEN_CERT_SIG_RSA_PKCS1:
             if (issuer->key_kind != PROVEN_CERT_KEY_RSA) return PROVEN_CERT_FAULT_BAD_SIGNATURE;
+            if (!rsa_size_accepted(issuer->rsa_n)) return PROVEN_CERT_FAULT_ALGORITHM;
             digest_of(child->sig_hash, child->tbs, digest);
             ok = proven_crypto_rsa_verify_pkcs1(issuer->rsa_n, issuer->rsa_e, child->sig_hash, d, child->signature);
             break;
         case PROVEN_CERT_SIG_RSA_PSS:
             if (issuer->key_kind != PROVEN_CERT_KEY_RSA) return PROVEN_CERT_FAULT_BAD_SIGNATURE;
+            if (!rsa_size_accepted(issuer->rsa_n)) return PROVEN_CERT_FAULT_ALGORITHM;
             digest_of(child->sig_hash, child->tbs, digest);
             ok = proven_crypto_rsa_verify_pss(issuer->rsa_n, issuer->rsa_e, child->sig_hash, child->sig_salt_len, d, child->signature);
             break;

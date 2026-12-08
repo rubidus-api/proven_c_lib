@@ -18,6 +18,32 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.132.0] - 2026-12-08
+
+### Added
+
+- `tests/test_unit_tls_adversary`: the TLS engine against a peer that misbehaves. Each handshake
+  state of TLS 1.3 and 1.2, on both sides and with and without a client certificate, is given
+  every message out of place (971 cells); changed ClientHellos, ServerHellos and
+  HelloRetryRequests, a resumption's binder and ticket byte by byte, a CertificateVerify under a
+  scheme not offered and a TLS 1.2 ClientKeyExchange with a bad point are each refused at once.
+- `tests/test_unit_cert`: fifty chain cases (was forty): CA loops, the depth limit from both
+  sides, a 1,024-bit RSA intermediate and leaf, SHA-1 with RSA, IDNA names.
+
+### Changed
+
+- TLS 1.3 client: the alerts of RFC 8446 4.2 and 4.2.1. A ServerHello whose supported_versions
+  names anything but TLS 1.3 is refused with illegal_parameter (was protocol_version; one whose
+  value is not two bytes long, decode_error). An extension the engine knows, in a ServerHello or
+  EncryptedExtensions that may not carry it (server_name or a cookie in a ServerHello, key_share
+  in EncryptedExtensions), is refused with illegal_parameter (was unsupported_extension); an
+  extension of a type it does not know is still unsupported_extension. Refused as before; only
+  the alert sent, and `proven_tls_alert_sent`, change. TLS 1.2 is unchanged.
+- `proven_cert_verify`: an issuer whose RSA key is outside the sizes verification accepts (below
+  2,048 bits, above 8,192) is now the fault `PROVEN_CERT_FAULT_ALGORITHM`, a key not accepted
+  (was `PROVEN_CERT_FAULT_BAD_SIGNATURE`). The chain is refused as before. A TLS peer that
+  presents such a chain now gets unsupported_certificate where it got bad_certificate.
+
 ## [0.131.0] - 2026-12-07
 
 ### Changed

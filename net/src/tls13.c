@@ -434,6 +434,15 @@ static proven_err_t tls_decode(proven_tls_conn_t *c) { return tls_fail(c, AL_DEC
 static proven_err_t tls_illegal(proven_tls_conn_t *c) { return tls_fail(c, AL_ILLEGAL_PARAMETER, PROVEN_ERR_PROTOCOL); }
 static proven_err_t tls_unexpected(proven_tls_conn_t *c) { return tls_fail(c, AL_UNEXPECTED_MESSAGE, PROVEN_ERR_PROTOCOL); }
 
+/* An extension this engine knows in TLS 1.3. RFC 8446 4.2: one it knows, in a message that may
+ * not carry it, is illegal_parameter; one it does not know cannot have been asked for, and an
+ * answer never asked for is unsupported_extension (RFC-0068 A-12). */
+static bool ext13_known(proven_u16 type, bool quic) {
+    return type == EXT_SERVER_NAME || type == EXT_SUPPORTED_GROUPS || type == EXT_SIGNATURE_ALGORITHMS || type == EXT_ALPN ||
+           type == EXT_RECORD_SIZE_LIMIT || type == EXT_PRE_SHARED_KEY || type == EXT_EARLY_DATA || type == EXT_SUPPORTED_VERSIONS ||
+           type == EXT_COOKIE || type == EXT_PSK_MODES || type == EXT_KEY_SHARE || (quic && type == EXT_QUIC_TRANSPORT_PARAMETERS);
+}
+
 static bool is_quic(const proven_tls_conn_t *c) {
 #ifndef PROVEN_NO_HTTP3
     return c->quic != NULL;
@@ -1302,11 +1311,12 @@ static proven_err_t client_server_hello(proven_tls_conn_t *c, proven_rd_t body, 
         proven_rd_t data = rd_vec(&exts, 2);
         if (!exts.ok) return tls_decode(c);
         unsigned bit = type == EXT_SUPPORTED_VERSIONS ? 1u : type == EXT_KEY_SHARE ? 2u : type == EXT_PRE_SHARED_KEY ? 4u : type == EXT_COOKIE ? 8u : 0u;
-        if (bit == 0) return tls_fail(c, AL_UNSUPPORTED_EXTENSION, PROVEN_ERR_PROTOCOL);
+        if (bit == 0) return ext13_known(type, is_quic(c)) ? tls_illegal(c) : tls_fail(c, AL_UNSUPPORTED_EXTENSION, PROVEN_ERR_PROTOCOL);
         if (seen & bit) return tls_illegal(c);
         seen |= bit;
         if (type == EXT_SUPPORTED_VERSIONS) {
-            if (data.n != 2 || rd_uint(&data, 2) != 0x0304) return tls_fail(c, AL_PROTOCOL_VERSION, PROVEN_ERR_PROTOCOL);
+            if (data.n != 2) return tls_decode(c);
+            if (rd_uint(&data, 2) != 0x0304) return tls_illegal(c);       /* not offered, or before 1.3: RFC 8446 4.2.1 */
             have_version = true;
         } else if (type == EXT_KEY_SHARE) {
             group = (proven_u16)rd_uint(&data, 2);
@@ -1318,7 +1328,7 @@ static proven_err_t client_server_hello(proven_tls_conn_t *c, proven_rd_t body, 
             if (rd_uint(&data, 2) != 0 || !h->psk_offered) return tls_illegal(c);
             have_psk = true;
         } else {
-            if (!retry) return tls_fail(c, AL_UNSUPPORTED_EXTENSION, PROVEN_ERR_PROTOCOL);
+            if (!retry) return tls_illegal(c);                            /* a cookie belongs in a retry only */
             proven_rd_t cookie = rd_vec(&data, 2);
             if (!data.ok || data.n != 0 || cookie.n == 0) return tls_decode(c);
             if (cookie.n > TLS_COOKIE_MAX) return tls_illegal(c);
@@ -1413,8 +1423,11 @@ static proven_err_t client_encrypted_extensions(proven_tls_conn_t *c, proven_rd_
         if (!exts.ok) return tls_decode(c);
         unsigned bit = type == EXT_ALPN ? 1u : type == EXT_SERVER_NAME ? 2u : type == EXT_RECORD_SIZE_LIMIT ? 4u : type == EXT_SUPPORTED_GROUPS ? 8u :
                        type == EXT_QUIC_TRANSPORT_PARAMETERS && is_quic(c) ? 16u : type == EXT_EARLY_DATA && client_offered_early(c) ? 32u : 0u;
-        /* A server may only answer what was asked. */
-        if (bit == 0) return tls_fail(c, AL_UNSUPPORTED_EXTENSION, PROVEN_ERR_PROTOCOL);
+        /* A server may only answer what was asked. One the engine knows but EncryptedExtensions may
+         * not carry is out of place; early_data and QUIC's parameters may be here, when asked for. */
+        if (bit == 0)
+            return ext13_known(type, is_quic(c)) && type != EXT_EARLY_DATA && type != EXT_QUIC_TRANSPORT_PARAMETERS
+                       ? tls_illegal(c) : tls_fail(c, AL_UNSUPPORTED_EXTENSION, PROVEN_ERR_PROTOCOL);
         if (seen & bit) return tls_illegal(c);
         seen |= bit;
         if (type == EXT_ALPN) {
@@ -3409,6 +3422,47 @@ bool proven_tls_test_send_handshake(proven_tls_conn_t *conn, proven_byte_t type)
     const proven_byte_t msg[4] = { type, 0, 0, 0 };
     return conn && emit(conn, PROVEN_TLS_CT_HANDSHAKE, msg, 4, 0x03);
 }
+
+/* For tests (RFC-0068 M5): the record the peer would send next carrying `content` as `type` -
+ * sealed under this connection's read keys and sequence number, which do not move - written to
+ * `out` (room for content.size + 256). 0 when it cannot be made: a CBC suite, or too long. */
+proven_size_t proven_tls_test_forge_in_(const proven_tls_conn_t *conn, proven_byte_t type, proven_mem_view_t content, proven_byte_t *out) {
+    if (!conn || content.size > PROVEN_TLS_MAX_PLAINTEXT) return 0;
+#ifndef PROVEN_NO_HTTP3
+    if (conn->quic) return 0;
+#endif
+    proven_tls_keys_t keys;
+    if (conn->live) keys = conn->live->read;
+    else proven_tls_seed_give_(&conn->seed[0], &keys);
+    proven_size_t n = 0;
+    if (!keys.active) {
+        out[0] = type; out[1] = 0x03;
+        out[2] = conn->version != 0 && conn->version < PROVEN_TLS_VERSION_1_2 ? (proven_byte_t)conn->version : 0x03;
+        out[3] = (proven_byte_t)(content.size >> 8); out[4] = (proven_byte_t)content.size;
+        for (proven_size_t i = 0; i < content.size; ++i) out[5 + i] = content.ptr[i];
+        n = 5 + content.size;
+    } else if (conn->v12 && conn->suite12->mac) {
+        n = 0;
+    } else if (conn->v12) {
+        n = proven_tls12_seal(&keys, type, content, out);
+    } else {
+        n = proven_tls13_seal(&keys, type, content, out);
+    }
+    tls_wipe(&keys, sizeof keys);
+    return n;
+}
+
+/* For tests: the state of the handshake, and the names of all of them, to show each was reached. */
+static const char *const STATE_NAMES[] = {
+    "none", "C_WAIT_SH", "C_WAIT_EE", "C_WAIT_CERT_CR", "C_WAIT_CERT", "C_WAIT_CV", "C_WAIT_FINISHED",
+    "S_WAIT_CH", "S_WAIT_EOED", "S_WAIT_CERT", "S_WAIT_CV", "S_WAIT_FINISHED", "ESTABLISHED",
+    "12_C_WAIT_CERT", "12_C_WAIT_SKE", "12_C_WAIT_DONE", "12_C_WAIT_CCS", "12_C_WAIT_FINISHED",
+    "12_S_WAIT_CERT", "12_S_WAIT_CKE", "12_S_WAIT_CV", "12_S_WAIT_CCS", "12_S_WAIT_FINISHED",
+};
+static_assert(sizeof STATE_NAMES / sizeof STATE_NAMES[0] == ST12_S_WAIT_FINISHED + 1, "a name for every state");
+int proven_tls_test_state_(const proven_tls_conn_t *conn) { return conn ? (int)conn->state : 0; }
+int proven_tls_test_state_count_(void) { return (int)(sizeof STATE_NAMES / sizeof STATE_NAMES[0]); }
+const char *proven_tls_test_state_name_(int state) { return state >= 0 && state < proven_tls_test_state_count_() ? STATE_NAMES[state] : "?"; }
 
 void proven_tls_test_peek_write(const proven_tls_conn_t *conn, proven_tls_keys_t *keys, proven_byte_t secret[48]) {
     if (conn->live) *keys = conn->live->write;

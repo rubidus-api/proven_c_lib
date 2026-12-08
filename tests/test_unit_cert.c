@@ -28,7 +28,7 @@ static proven_u8str_view_t sv(const char *s) {
     return (proven_u8str_view_t){ .ptr = (const proven_byte_t *)s, .size = strlen(s) };
 }
 
-static proven_byte_t g_der[8][2048];
+static proven_byte_t g_der[16][2048];
 
 int main(void) {
     PROVEN_TEST_SUITE("X.509 certificates",
@@ -210,14 +210,14 @@ int main(void) {
         for (proven_size_t i = 0; i < total; ++i) {
             const cv_case_t *t = &CV_CASES[i];
             proven_cert_store_t *store = NULL;
-            proven_mem_view_t chain[4];
+            proven_mem_view_t chain[12];
             proven_size_t count = 0;
             PROVEN_TEST_ASSERT(proven_cert_store_create(alloc, &store) == PROVEN_OK, "store", "");
             for (int a = 0; a < 3 && t->anchors[a]; ++a) {
-                proven_size_t n = unhex(t->anchors[a], g_der[7]);
-                PROVEN_TEST_ASSERT(proven_cert_store_add_der(store, (proven_mem_view_t){ g_der[7], n }) == PROVEN_OK, "anchor", t->text);
+                proven_size_t n = unhex(t->anchors[a], g_der[15]);
+                PROVEN_TEST_ASSERT(proven_cert_store_add_der(store, (proven_mem_view_t){ g_der[15], n }) == PROVEN_OK, "anchor", t->text);
             }
-            for (int c = 0; c < 4 && t->chain[c]; ++c) {
+            for (int c = 0; c < 12 && t->chain[c]; ++c) {
                 proven_size_t n = unhex(t->chain[c], g_der[c]);
                 chain[count++] = (proven_mem_view_t){ g_der[c], n };
             }
@@ -232,7 +232,7 @@ int main(void) {
             passed++;
             proven_cert_store_destroy(store);
         }
-        PROVEN_TEST_ASSERT(passed == total && total >= 40, "every case", "");
+        PROVEN_TEST_ASSERT(passed == total && total >= 50, "every case", "");
 
         proven_cert_store_t *store = NULL;
         PROVEN_TEST_ASSERT(proven_cert_store_create(alloc, &store) == PROVEN_OK, "store", "");
