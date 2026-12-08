@@ -495,6 +495,15 @@ int main(void) {
         put(h.b + at + 4, 2, 0x0303);
         PROVEN_TEST_ASSERT(client_refuses(&h, AL_ILLEGAL), "supported_versions naming TLS 1.2: illegal_parameter (RFC 8446 4.2.1)", "");
 
+        /* A value of three bytes: malformed, not a version. */
+        server_hello(&h, g_sc);
+        at = ext_at(&h, 43, 0);
+        {
+            const proven_byte_t three[7] = { 0, 43, 0, 3, 3, 4, 0 };
+            splice(&h, at, 4 + be(h.b + at + 2, 2), three, sizeof three);
+        }
+        PROVEN_TEST_ASSERT(client_refuses(&h, AL_DECODE), "supported_versions of three bytes: decode_error", "");
+
         server_hello(&h, g_sc);
         at = first_share(&h, false);
         PROVEN_TEST_ASSERT(at > 0 && be(h.b + at, 2) == 0x001d, "the ServerHello's share is X25519", "");
@@ -527,6 +536,20 @@ int main(void) {
         splice(&h, h.n, 0, cookie, sizeof cookie);
         PROVEN_TEST_ASSERT(client_refuses(&h, AL_ILLEGAL), "a cookie in a ServerHello that is not a retry: illegal_parameter (RFC 8446 4.2)", "");
 
+        /* The client offers 1.2 too, so its hello carries 1.2's extensions: known, and not for a
+         * 1.3 ServerHello. */
+        {
+            static const proven_byte_t ext12[5][5] = { { 0, 23, 0, 0 }, { 0xff, 0x01, 0, 1, 0 }, { 0, 11, 0, 0 }, { 0, 35, 0, 0 }, { 0, 22, 0, 0 } };
+            static const proven_size_t ext12_n[5] = { 4, 5, 4, 4, 4 };
+            bool all12 = true;
+            for (int k = 0; k < 5; ++k) {
+                server_hello(&h, g_sc);
+                splice(&h, h.n, 0, ext12[k], ext12_n[k]);
+                if (!client_refuses(&h, AL_ILLEGAL)) { all12 = false; fprintf(stderr, "  extension %u\n", (unsigned)be(ext12[k], 2)); }
+            }
+            PROVEN_TEST_ASSERT(all12, "extended_master_secret, renegotiation_info, ec_point_formats, session_ticket or encrypt_then_mac in a TLS 1.3 ServerHello: illegal_parameter (RFC 8446 4.2)", "");
+        }
+
         /* The other side of the rule: a type this side does not know was never asked for. */
         server_hello(&h, g_sc);
         const proven_byte_t unknown[4] = { 0x7a, 0x7a, 0, 0 };
@@ -536,13 +559,13 @@ int main(void) {
 
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("an EncryptedExtensions out of place",
-        "TLS 1.3. The client stopped where it reads EncryptedExtensions is given one holding an extension of the ServerHello's (key_share, supported_versions): recognised and out of place, illegal_parameter; and one of a type it does not know: unsupported_extension (RFC 8446 4.2). The control: an empty one is taken.",
+        "TLS 1.3. The client stopped where it reads EncryptedExtensions is given one holding an extension of the ServerHello's (key_share, supported_versions) or of TLS 1.2's (extended_master_secret, session_ticket): recognised and out of place, illegal_parameter; and one of a type it does not know: unsupported_extension (RFC 8446 4.2). The control: an empty one is taken.",
         "Check client_encrypted_extensions in net/src/tls13.c.");
     {
-        static const proven_u16 types[3] = { 51, 43, 0x7a7a };
-        static const int alerts[3] = { AL_ILLEGAL, AL_ILLEGAL, AL_UNSUPPORTED_EXTENSION };
+        static const proven_u16 types[5] = { 51, 43, 23, 35, 0x7a7a };
+        static const int alerts[5] = { AL_ILLEGAL, AL_ILLEGAL, AL_ILLEGAL, AL_ILLEGAL, AL_UNSUPPORTED_EXTENSION };
         bool all = true;
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < 5; ++k) {
             PROVEN_TEST_ASSERT(stop_at(g_cc, g_sc, 0, "C_WAIT_EE"), "the client stops where EncryptedExtensions comes", "");
             proven_byte_t ee[4 + 2 + 4];
             ee[0] = 8; put(ee + 1, 3, 6); put(ee + 4, 2, 4); put(ee + 6, 2, types[k]); put(ee + 8, 2, 0);
@@ -550,7 +573,7 @@ int main(void) {
             if (!ok) { all = false; fprintf(stderr, "  extension %04x\n", (unsigned)types[k]); }
             duo_free();
         }
-        PROVEN_TEST_ASSERT(all, "key_share or supported_versions in EncryptedExtensions: illegal_parameter; an unknown type: unsupported_extension", "");
+        PROVEN_TEST_ASSERT(all, "key_share, supported_versions, extended_master_secret or session_ticket in EncryptedExtensions: illegal_parameter; an unknown type: unsupported_extension", "");
         PROVEN_TEST_ASSERT(stop_at(g_cc, g_sc, 0, "C_WAIT_EE"), "", "");
         const proven_byte_t empty[6] = { 8, 0, 0, 2, 0, 0 };
         PROVEN_TEST_ASSERT(forge(0, PROVEN_TLS_CT_HANDSHAKE, empty, sizeof empty) == PROVEN_OK &&

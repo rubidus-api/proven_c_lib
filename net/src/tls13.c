@@ -434,13 +434,16 @@ static proven_err_t tls_decode(proven_tls_conn_t *c) { return tls_fail(c, AL_DEC
 static proven_err_t tls_illegal(proven_tls_conn_t *c) { return tls_fail(c, AL_ILLEGAL_PARAMETER, PROVEN_ERR_PROTOCOL); }
 static proven_err_t tls_unexpected(proven_tls_conn_t *c) { return tls_fail(c, AL_UNEXPECTED_MESSAGE, PROVEN_ERR_PROTOCOL); }
 
-/* An extension this engine knows in TLS 1.3. RFC 8446 4.2: one it knows, in a message that may
- * not carry it, is illegal_parameter; one it does not know cannot have been asked for, and an
- * answer never asked for is unsupported_extension (RFC-0068 A-12). */
+/* An extension this engine knows: TLS 1.3's and the TLS 1.2 ones its hello carries. RFC 8446
+ * 4.2: one it knows, in a message that may not carry it, is illegal_parameter; one it does not
+ * know cannot have been asked for, and an answer never asked for is unsupported_extension
+ * (RFC-0068 A-12). */
 static bool ext13_known(proven_u16 type, bool quic) {
     return type == EXT_SERVER_NAME || type == EXT_SUPPORTED_GROUPS || type == EXT_SIGNATURE_ALGORITHMS || type == EXT_ALPN ||
            type == EXT_RECORD_SIZE_LIMIT || type == EXT_PRE_SHARED_KEY || type == EXT_EARLY_DATA || type == EXT_SUPPORTED_VERSIONS ||
-           type == EXT_COOKIE || type == EXT_PSK_MODES || type == EXT_KEY_SHARE || (quic && type == EXT_QUIC_TRANSPORT_PARAMETERS);
+           type == EXT_COOKIE || type == EXT_PSK_MODES || type == EXT_KEY_SHARE || (quic && type == EXT_QUIC_TRANSPORT_PARAMETERS) ||
+           type == EXT_EXTENDED_MASTER_SECRET || type == EXT_RENEGOTIATION_INFO || type == EXT_EC_POINT_FORMATS ||
+           type == EXT_SESSION_TICKET || type == EXT_ENCRYPT_THEN_MAC;
 }
 
 static bool is_quic(const proven_tls_conn_t *c) {

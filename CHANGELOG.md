@@ -18,6 +18,16 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.132.1] - 2026-12-09
+
+### Fixed
+
+- TLS 1.3 client: the TLS 1.2 extensions its hello carries when it also offers 1.2
+  (extended_master_secret, renegotiation_info, ec_point_formats, session_ticket,
+  encrypt_then_mac), in a ServerHello or EncryptedExtensions, are refused with illegal_parameter
+  as 0.132.0 states for an extension the engine knows; 0.132.0 still sent unsupported_extension
+  for them. Refused at once, before and after.
+
 ## [0.132.0] - 2026-12-08
 
 ### Added
