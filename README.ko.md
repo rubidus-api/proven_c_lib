@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) — **Proven C library v0.133.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.0/proven_c_lib-v0.133.0.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.0/proven_c_lib-manual-v0.133.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.0/proven_c_lib-manual-v0.133.0-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.0/proven_c_lib-manual-v0.133.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.0/proven_c_lib-manual-v0.133.0-ko.pdf)
+**한국어** | [English](README.md) — **Proven C library v0.133.1** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-v0.133.1.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-ko.pdf)
 
 # Proven C library
 
@@ -10,13 +10,13 @@ C의 첫 표준은 1989년에 나왔고, 그 골자가 된 K&R(*The C Programmin
 
 문제는 이것들이 거의 모든 소프트웨어의 밑바닥에 박혀 있어서, 피하려면 그 위의 층을 새로 쌓아야 한다는 점입니다.
 
-Rust가 자리를 넓히고 Zig 같은 새 언어도 나왔지만, C는 죽지 않았고 앞으로도 오랫동안 많은 것의 바탕을 맡을 것입니다. 언젠가는 대체되겠지만 그날은 생각보다 멀 수 있습니다. 그 남은 시간을 위해, 이제 C 위에 라이브러리를 새로 쌓을 때입니다. 다행히 지금은 AI라는 새 도구가 있습니다. 이 라이브러리도 AI와 함께 쓰였고, 그래서 믿음의 근거는 누가 썼느냐가 아니라 OpenSSL·MPFR 같은 독립 구현과 대조하는 검증에 둡니다.
+Rust가 자리를 넓히고 Zig 같은 새 언어도 나왔지만, C는 죽지 않았고 앞으로도 오랫동안 많은 것의 바탕을 맡을 것입니다. 언젠가는 대체되겠지만 그날은 생각보다 멀 수 있습니다. 그 남은 시간을 위해, 이제 C 위에 라이브러리를 새로 쌓을 때입니다. 다행히 지금은 AI라는 새 도구가 있습니다. 이 라이브러리도 AI와 함께 만들었고, 덕분에 혼자서는 불가능했을 규모의 작업을 할 수 있었습니다. 다만 사람에게 일을 맡길 때와 마찬가지로, 맡긴 일은 꼼꼼한 확인과 검사로 보충해야 합니다. 그래서 공개 API와 보안에 관한 결정은 사람이 내리고, 결과는 누가 썼느냐가 아니라 검사를 통과했느냐로 받아들입니다. OpenSSL·GnuTLS·MPFR 같은 독립 구현과의 대조, Wycheproof 시험 벡터, 유한 binary32 값 전부에 대한 변환 검사, ASan·UBSan과 할당 실패 주입, 상수 시간 검사, 컴파일해서 실행하는 매뉴얼 예제, 릴리스 전 Windows 실행이 그 검사이고, 검사가 잡아낸 실수도 [변경 이력](CHANGELOG.md)에 남깁니다. 그래도 이 검사들이 전문가의 외부 감사를 대신할 수는 없습니다. 특히 암호와 TLS처럼 실수가 곧 보안 사고로 이어지는 부분은 독립된 전문가의 검토가 꼭 필요하고, 이 일에는 도움이 절실합니다. 외부 감사는 아직 받지 못했으며, 앞으로 반드시 풀어야 할 숙제로 남아 있습니다.
 
 Proven C는 명시적으로 넘기는 할당기, 길이를 가진 문자열과 뷰, 그리고 C23의 적극적 수용이라는 세 가지 생각을 밑바닥부터 들이기 위해 시작했고, 여기에 값으로 돌려주는 오류와 검사하는 정수 연산이 더해졌습니다. 작업은 점점 커져서 이제 네트워크 서버와 클라이언트, 텍스트와 숫자 처리, 명령줄 도구 같은 많은 프로그램의 기반이 될 수 있습니다. libc를 버리지 않고 그 옆에서 함께 씁니다. C의 한계를 넘어서는 큰 변화는 아닙니다. 조금 더 편리하고 조금 더 안전한 쪽으로의 변화이며, 그 비용을 시그니처에서 보고 조절할 수 있게 하려는 것입니다. 대가는 더 긴 코드이고, 아직 v0.x이며 외부 감사를 받지 않았습니다([정직한 적합성](#정직한-적합성-잘-맞는-곳과-멈추는-곳)).
 
 > C 라이브러리 전체를 C23 기반으로 밑바닥부터 다시 쌓은 6-모듈 시스템 스택입니다. 중심 규칙은 하나입니다: **메모리는 자기가 어디서 왔는지 알아야 합니다.**
 
-- 버전: proven_c_lib-v0.133.0 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
+- 버전: proven_c_lib-v0.133.1 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
 - 버전은 v0.0.1(2026-09-04)부터 시맨틱 버전(`MAJOR.MINOR.PATCH`)을 따르며, 그 이전의 `v26.MM.DDx` 릴리스는 발표된 그대로 유지합니다.
 
 ---

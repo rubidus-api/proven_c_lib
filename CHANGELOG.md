@@ -18,6 +18,20 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.133.1] - 2026-12-09
+
+### Changed
+
+- **The README's opening on AI, in both languages and on the project home page:** AI made work
+  possible on a scale one person could not have done alone, and, as with work handed to people, it is
+  made up for with review and checks. It says how: decisions on the public API and security are a
+  person's, and a result is accepted because it passes the checks listed there (independent
+  implementations, Wycheproof, every finite binary32 value, sanitizers, injected allocation
+  failures, constant-time checks, compiled manual examples, a Windows run), not because of who wrote
+  it. It also says that these checks cannot take the place of an expert external audit, needed
+  above all for cryptography and TLS; that help with one is wanted; and that none has been done
+  yet. No code changed.
+
 ## [0.133.0] - 2026-12-09
 
 ### Added
