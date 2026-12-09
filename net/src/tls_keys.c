@@ -69,6 +69,36 @@ void proven_tls13_expand_label(proven_hmac_hash_t hash, const proven_byte_t *sec
                              (proven_mem_view_t){ .ptr = info, .size = n }, (proven_mem_mut_t){ .ptr = out, .size = out_len });
 }
 
+/* HKDF-Expand-Label with a label of up to 249 bytes, as the exporter's caller gives it. */
+static void expand_label_long(proven_hmac_hash_t hash, const proven_byte_t *secret, proven_mem_view_t label,
+                              const proven_byte_t *context, proven_size_t ctx_len, proven_mem_mut_t out) {
+    proven_byte_t info[2 + 1 + 255 + 1 + PROVEN_HMAC_MAX_SIZE];
+    proven_size_t n = 0;
+    static const char prefix[6] = { 't', 'l', 's', '1', '3', ' ' };
+    info[n++] = (proven_byte_t)(out.size >> 8); info[n++] = (proven_byte_t)out.size;
+    info[n++] = (proven_byte_t)(6 + label.size);
+    for (int i = 0; i < 6; ++i) info[n++] = (proven_byte_t)prefix[i];
+    for (proven_size_t i = 0; i < label.size; ++i) info[n++] = label.ptr[i];
+    info[n++] = (proven_byte_t)ctx_len;
+    for (proven_size_t i = 0; i < ctx_len; ++i) info[n++] = context[i];
+    (void)proven_hkdf_expand(hash, (proven_mem_view_t){ .ptr = secret, .size = proven_hmac_size(hash) },
+                             (proven_mem_view_t){ .ptr = info, .size = n }, out);
+}
+
+void proven_tls13_export_(proven_hmac_hash_t hash, const proven_byte_t *exporter_master, proven_mem_view_t label,
+                          proven_mem_view_t context, proven_mem_mut_t out) {
+    proven_byte_t empty_hash[PROVEN_HMAC_MAX_SIZE], context_hash[PROVEN_HMAC_MAX_SIZE], secret[PROVEN_HMAC_MAX_SIZE];
+    proven_tls_transcript_t t;
+    proven_tls_transcript_init(&t, hash);
+    proven_size_t n = proven_tls_transcript_hash(&t, empty_hash);
+    proven_tls_transcript_update(&t, context);
+    (void)proven_tls_transcript_hash(&t, context_hash);
+    expand_label_long(hash, exporter_master, label, empty_hash, n, (proven_mem_mut_t){ .ptr = secret, .size = n });
+    static const proven_byte_t exporter[8] = { 'e', 'x', 'p', 'o', 'r', 't', 'e', 'r' };
+    expand_label_long(hash, secret, (proven_mem_view_t){ .ptr = exporter, .size = 8 }, context_hash, n, out);
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = secret, .size = sizeof secret });
+}
+
 void proven_tls13_derive_secret(proven_hmac_hash_t hash, const proven_byte_t *secret, const char *label,
                                 const proven_byte_t *transcript_hash, proven_byte_t *out) {
     proven_size_t n = proven_hmac_size(hash);

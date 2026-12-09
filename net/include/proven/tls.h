@@ -267,6 +267,32 @@ proven_u16 proven_tls_version(const proven_tls_conn_t *conn);
 proven_u8str_view_t proven_tls_alpn(const proven_tls_conn_t *conn);
 /** @brief True when the handshake resumed an earlier session instead of exchanging certificates. */
 bool proven_tls_resumed(const proven_tls_conn_t *conn);
+
+/** The longest label proven_tls_export takes: HKDF-Expand-Label's 255 bytes less "tls13 ". */
+#define PROVEN_TLS_EXPORT_LABEL_MAX 249
+
+/**
+ * @brief Keying material bound to this connection: the TLS 1.3 exporter (RFC 8446 section 7.5,
+ *        with RFC 5705's interface), `out.size` bytes from the connection's exporter secret, `label`
+ *        and `context`.
+ *
+ * Both ends of one connection get the same bytes for the same label, context and length; any
+ * other connection - a resumption of this one included - gets others. A protocol that proves
+ * something inside this connection (a login, a channel binding as RFC 9266's
+ * "EXPORTER-Channel-Binding" with an empty context and 32 bytes) puts these bytes into what it
+ * signs or MACs. Either role, once the handshake is complete, until the connection is destroyed
+ * or fails. In TLS 1.3 an empty context and no context give the same
+ * bytes. The label should be one registered for its use (IANA's TLS Exporter Labels) or begin
+ * "EXPERIMENTAL".
+ *
+ * @return PROVEN_OK; PROVEN_ERR_INVALID_STATE before the handshake is complete or after the
+ *         connection failed; PROVEN_ERR_UNSUPPORTED on a TLS 1.2 or older connection;
+ *         PROVEN_ERR_INVALID_ARG for a label longer than PROVEN_TLS_EXPORT_LABEL_MAX or more than
+ *         255 hash lengths of output (8,160 bytes under SHA-256, 12,240 under SHA-384).
+ */
+[[nodiscard]]
+proven_err_t proven_tls_export(const proven_tls_conn_t *conn, proven_u8str_view_t label, proven_mem_view_t context,
+                               proven_mem_mut_t out);
 /**
  * @brief SHA-256 of the peer's public key, as proven_cert_key_sha256 gives it. On a resumed
  *        connection it is the key of the original handshake.

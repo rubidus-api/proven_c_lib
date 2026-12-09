@@ -246,6 +246,7 @@ struct proven_tls_conn {
     proven_tls_cbc_t *cbc;                        /* a CBC suite only: [0] what the client writes with, [1] the server */
     proven_byte_t read_secret[48], write_secret[48];      /* application traffic secrets, for KeyUpdate */
     proven_byte_t resumption_master[48];
+    proven_byte_t exporter_master[48];            /* TLS 1.3: for proven_tls_export (RFC 8446 section 7.5) */
     proven_size_t peer_record_limit;              /* the most plaintext the peer accepts in a record */
     proven_tls_handshake_t *hs;
     proven_tls_buf_t in;                                 /* a record being collected, or decrypted and not yet read */
@@ -617,6 +618,7 @@ static void derive_application(proven_tls_conn_t *c, proven_byte_t client_ap[PRO
     hs_hash(c, th);
     proven_tls13_derive_secret(c->suite->hash, c->hs->master_secret, "c ap traffic", th, client_ap);
     proven_tls13_derive_secret(c->suite->hash, c->hs->master_secret, "s ap traffic", th, server_ap);
+    proven_tls13_derive_secret(c->suite->hash, c->hs->master_secret, "exp master", th, c->exporter_master);
 }
 
 /* The shared key for the agreed group. False for a peer key that must be refused. */
@@ -3929,6 +3931,18 @@ proven_u8str_view_t proven_tls_alpn(const proven_tls_conn_t *c) {
 }
 
 bool proven_tls_resumed(const proven_tls_conn_t *c) { return c && c->resumed; }
+
+proven_err_t proven_tls_export(const proven_tls_conn_t *c, proven_u8str_view_t label, proven_mem_view_t context, proven_mem_mut_t out) {
+    if (!c || (!label.ptr && label.size) || (!context.ptr && context.size) || (!out.ptr && out.size)) return PROVEN_ERR_INVALID_ARG;
+    if (!proven_tls_is_established(c)) return PROVEN_ERR_INVALID_STATE;
+    if (c->version != PROVEN_TLS_VERSION_1_3) return PROVEN_ERR_UNSUPPORTED;
+    /* HKDF-Expand-Label's label is "tls13 " and the caller's, at most 255 bytes; its length a
+     * uint16 and HKDF's at most 255 hashes. */
+    if (label.size > PROVEN_TLS_EXPORT_LABEL_MAX || out.size > 255 * c->suite->hash_len) return PROVEN_ERR_INVALID_ARG;
+    proven_tls13_export_(c->suite->hash, c->exporter_master, (proven_mem_view_t){ .ptr = label.ptr, .size = label.size },
+                         context, out);
+    return PROVEN_OK;
+}
 bool proven_tls_ticket_stored_(const proven_tls_conn_t *c) { return c && c->ticket_stored; }
 
 bool proven_tls_peer_key_sha256(const proven_tls_conn_t *c, proven_byte_t out[32]) {

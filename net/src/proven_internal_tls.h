@@ -127,6 +127,11 @@ void proven_tls13_expand_label(proven_hmac_hash_t hash, const proven_byte_t *sec
 /* Derive-Secret(secret, label, messages), given the transcript hash of the messages. */
 void proven_tls13_derive_secret(proven_hmac_hash_t hash, const proven_byte_t *secret, const char *label,
                                 const proven_byte_t *transcript_hash, proven_byte_t *out);
+/* The exporter (RFC 8446 section 7.5): HKDF-Expand-Label(Derive-Secret(exporter_master, label, ""),
+ * "exporter", Hash(context), out.size). The caller has checked the label (at most 249 bytes) and
+ * the length (at most 255 hashes). */
+void proven_tls13_export_(proven_hmac_hash_t hash, const proven_byte_t *exporter_master, proven_mem_view_t label,
+                          proven_mem_view_t context, proven_mem_mut_t out);
 /* HKDF-Extract. A null salt or a null ikm stands for hash_len zero bytes. */
 void proven_tls13_extract(proven_hmac_hash_t hash, const proven_byte_t *salt, proven_mem_view_t ikm, proven_byte_t *out);
 /* The Finished verify_data: HMAC(finished_key(base_secret), transcript_hash). */

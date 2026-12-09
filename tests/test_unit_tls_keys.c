@@ -37,6 +37,15 @@ static proven_byte_t g_bytes[MAX_FIELDS][2048];
 static proven_size_t g_len[MAX_FIELDS];
 static char *g_field[MAX_FIELDS];
 
+/* Hex, as the known answers below are written, into `out`. */
+static void unhex_into(const char *hex, proven_byte_t *out) {
+    for (proven_size_t i = 0; hex[2 * i] && hex[2 * i + 1]; ++i) {
+        char pair[3] = { hex[2 * i], hex[2 * i + 1], 0 };
+        out[i] = (proven_byte_t)strtoul(pair, NULL, 16);
+    }
+}
+static proven_mem_view_t mv(const char *s) { return (proven_mem_view_t){ .ptr = (const proven_byte_t *)s, .size = strlen(s) }; }
+
 static int split(const char *line) {
     int n = 0;
     snprintf(g_line, sizeof g_line, "%s", line);
@@ -205,6 +214,24 @@ int main(void) {
 
     PROVEN_TEST_ASSERT(t.bound >= 30 && t.records >= 25 && t.finished == 10 && t.extracts == 15 && t.keys >= 20,
         "the replay covered what it claims: transcript-bound secrets, protected records, Finished values, extractions, key changes", "");
+
+    PROVEN_TEST_SECTION("the exporter's two expansions (RFC 8446 section 7.5)",
+        "From RFC 8448 section 3's exporter master secret, computed again outside the library (Python's hmac and hashlib): HKDF-Expand-Label of the label over Hash(\"\"), then of \"exporter\" over Hash(context).",
+        "Check proven_tls13_export_ and its long-label expansion in net/src/tls_keys.c.");
+    {
+        proven_byte_t em[32], want[64], got[64];
+        unhex_into("fe22f881176eda18eb8f44529e6792c50c9a3f89452f68d8ae311b4309d3cf50", em);
+        unhex_into("e3b0946bf2f4668144f22872e0afd51dc9608638c6f9b2584b98c6cd3a4affad", want);
+        proven_tls13_export_(PROVEN_HMAC_SHA256, em, mv("EXPORTER-Channel-Binding"), (proven_mem_view_t){ NULL, 0 }, (proven_mem_mut_t){ got, 32 });
+        PROVEN_TEST_ASSERT(memcmp(got, want, 32) == 0, "RFC 9266's channel binding label, no context, 32 bytes", "");
+        unhex_into("5770fc4b344e395f59344fa203e73084ba39c589a5504e32e741bb620ba798eeec39a988cb068620873adb12fcab124a4fbfeada72ac4a98655a1cd55685cf70", want);
+        proven_tls13_export_(PROVEN_HMAC_SHA256, em, mv("EXPERIMENTAL-proven"), mv("context bytes"), (proven_mem_mut_t){ got, 64 });
+        PROVEN_TEST_ASSERT(memcmp(got, want, 64) == 0, "a label, a context and 64 bytes: two blocks of the expansion", "");
+        static char label[249];
+        memset(label, 'x', sizeof label);
+        proven_tls13_export_(PROVEN_HMAC_SHA256, em, (proven_mem_view_t){ (const proven_byte_t *)label, sizeof label }, (proven_mem_view_t){ NULL, 0 }, (proven_mem_mut_t){ got, 1 });
+        PROVEN_TEST_ASSERT(got[0] == 0xf3, "a label of 249 bytes, the longest, and one byte out", "");
+    }
 
     PROVEN_TEST_SECTION("what the traces do not exercise", "The other two suites, padding, and the refusals of the record layer.", "Check proven_tls13_seal and proven_tls13_open.");
     {

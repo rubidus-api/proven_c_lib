@@ -18,6 +18,37 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.133.0] - 2026-12-09
+
+### Added
+
+- **`proven_tls_export`: the TLS 1.3 exporter** (RFC 8446 section 7.5, with RFC 5705's interface;
+  DECISIONS D-55). Both ends of one connection get the same bytes for a label, a context and a
+  length, and no other connection - a resumption of it included - gets them: what a login or a
+  channel binding (RFC 9266, `EXPORTER-Channel-Binding`) puts into what it signs, so that it cannot
+  be replayed through another connection. Either role, after the handshake, fresh or resumed; a
+  label of up to 249 bytes (`PROVEN_TLS_EXPORT_LABEL_MAX`), up to 255 hash lengths of output. A TLS
+  1.2 connection answers `PROVEN_ERR_UNSUPPORTED`. Checked against OpenSSL's `-keymatexport` in both
+  roles and against answers computed outside the library from RFC 8448's exporter secret. Tests
+  `test_unit_tls`, `test_unit_tls_keys`; manual chapter 14, section 7, and its engine example.
+  Short names `xcv_tls_export` and `XCV_TLS_EXPORT_LABEL_MAX`.
+
+### Changed
+
+- **A TLS connection holds 48 bytes more**, the exporter's secret, kept from the handshake on: an
+  idle client and server pair is under 2,700 bytes (the test's bound was 2,600; measured 2,668), a
+  TLS 1.0 CBC pair under 3,000 (2,900; 2,948), and an idle server-side TLS connection quiet for a
+  second, in `test_unit_http_event`, under 1,216 (1,152; 1,144 on Linux, 1,184 on Windows x86-64).
+
+- **The README is an introduction now, in both languages.** It opens with why the library exists:
+  what C's library has kept since 1989 and K&R (1978), what that costs, and what this library does
+  and does not change about it. It then shows one short program, the six
+  libraries in a table, what was checked and how, where the library fits and where it stops, what it
+  still takes from the C library, and a quick start; the per-module examples it carried are in the
+  manual and the tutorial. The essay on pointer provenance that made up its first half moved, whole,
+  to `docs/why-provenance.md` and `docs/why-provenance.ko.md` (its count of `[[nodiscard]]` brought
+  up to date: 1,044). The project home page on GitHub Pages names the six libraries one card each.
+
 ## [0.132.1] - 2026-12-09
 
 ### Fixed

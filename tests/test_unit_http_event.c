@@ -613,7 +613,7 @@ static void memory_case_tls(void) {
     fprintf(stderr, "[PROVEN][TEST][INFO] an idle TLS connection quiet for a second holds %u bytes\n", (unsigned)quiet);
     /* (Most were quiet that long already at the first count: forty handshakes in turn take more
      * than a second. What compacting gives back is measured exactly in test_unit_tls.) */
-    PROVEN_TEST_ASSERT(quiet < 1152 && quiet <= each, "quiet for a second, it holds under 1,152 bytes: its keys' expanded contexts are given back", "");
+    PROVEN_TEST_ASSERT(quiet < 1216 && quiet <= each, "quiet for a second, it holds under 1,216 bytes: its keys' expanded contexts are given back", "");
     for (int i = 0; i < N; ++i) {
         proven_err_t end = PROVEN_OK;
         PROVEN_TEST_ASSERT(raw_send(&socks[i], "GET / HTTP/1.1\r\nHost: x\r\n\r\n") && raw_read(&socks[i], text, sizeof text, 200, &end) > 0 && strstr(text, "\r\n\r\nok") != NULL,

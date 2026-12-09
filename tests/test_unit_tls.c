@@ -1600,7 +1600,7 @@ int main(void) {
             PROVEN_TEST_ASSERT(both_up(&p) && transfer(p.c, p.s, 30000, 1) && transfer(p.s, p.c, 30000, 2), "a TLS 1.0 CBC connection that has carried data", "");
             proven_size_t idle = g_count.live - before;
             fprintf(stderr, "[PROVEN][TEST][INFO] an idle TLS 1.0 CBC pair holds %u bytes\n", (unsigned)idle);
-            PROVEN_TEST_ASSERT(idle <= 2 * 1450, "idle, the two together hold at most 2,900 bytes", "");
+            PROVEN_TEST_ASSERT(idle <= 2 * 1500, "idle, the two together hold at most 3,000 bytes", "");
             close_pair(&p);
             PROVEN_TEST_ASSERT(g_count.live == before, "and free it all", "");
             proven_tls_test_only_suite12(0);
@@ -1719,6 +1719,85 @@ int main(void) {
         PROVEN_TEST_ASSERT(both_up(&p) && empty, "a server set to issue no tickets issues none", "");
         close_pair(&p);
         proven_tls_config_destroy(sc); proven_tls_config_destroy(cc);
+    }
+
+    // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("the exporter",
+        "Keying material bound to one connection (RFC 8446 section 7.5): both ends get the same bytes; another label, context, length or connection gives others; what has no exporter says so.",
+        "Check proven_tls_export and proven_tls13_export_ (net/src/tls_keys.c); test_unit_tls_keys holds its known answers.");
+    {
+        proven_tls_options_t so = base_options(), o12 = base_options();
+        so.ticket_lifetime_s = 600;
+        o12.max_version = PROVEN_TLS_VERSION_1_2;
+        proven_tls_config_t *cc = client_config(NULL), *sc = server_config(TP_SERVER_P256, TP_SERVER_P256_KEY, &so);
+        proven_tls_session_t session = { 0 };
+        const proven_u8str_view_t cb = sv("EXPORTER-Channel-Binding");
+        const proven_mem_view_t none = { NULL, 0 }, empty = { (const proven_byte_t *)"", 0 }, ctx1 = { (const proven_byte_t *)"one", 3 };
+        static proven_byte_t a[255 * 48 + 1], b[255 * 48 + 1];
+        proven_byte_t first[32], x[32];
+#define EXP_OUT(buf, n) ((proven_mem_mut_t){ .ptr = (buf), .size = (n) })
+
+        proven_tls_conn_t *fresh = NULL;
+        PROVEN_TEST_ASSERT(proven_tls_client_create(cc, sv("example.test"), NULL, &fresh) == PROVEN_OK &&
+                           proven_tls_export(fresh, cb, none, EXP_OUT(a, 32)) == PROVEN_ERR_INVALID_STATE,
+            "before the handshake there is nothing to export: PROVEN_ERR_INVALID_STATE", "");
+        proven_tls_conn_destroy(fresh);
+        PROVEN_TEST_ASSERT(proven_tls_export(NULL, cb, none, EXP_OUT(a, 32)) == PROVEN_ERR_INVALID_ARG, "no connection: PROVEN_ERR_INVALID_ARG", "");
+
+        pair_t p = connect_pair(cc, sc, "example.test", &session, NULL, NULL);
+        bool ok = both_up(&p) && proven_tls_export(p.c, cb, none, EXP_OUT(a, 32)) == PROVEN_OK && proven_tls_export(p.s, cb, none, EXP_OUT(b, 32)) == PROVEN_OK;
+        PROVEN_TEST_ASSERT(ok && memcmp(a, b, 32) == 0, "client and server export the same 32 bytes", "");
+        memcpy(first, a, 32);
+        PROVEN_TEST_ASSERT(proven_tls_export(p.c, cb, empty, EXP_OUT(x, 32)) == PROVEN_OK && memcmp(x, first, 32) == 0,
+            "in TLS 1.3 an empty context and no context are the same", "");
+        PROVEN_TEST_ASSERT(proven_tls_export(p.c, cb, ctx1, EXP_OUT(a, 32)) == PROVEN_OK && proven_tls_export(p.s, cb, ctx1, EXP_OUT(b, 32)) == PROVEN_OK &&
+                           memcmp(a, b, 32) == 0 && memcmp(a, first, 32) != 0,
+            "a context changes the bytes, the same way on both ends", "");
+        PROVEN_TEST_ASSERT(proven_tls_export(p.c, sv("EXPERIMENTAL-other"), none, EXP_OUT(a, 32)) == PROVEN_OK && memcmp(a, first, 32) != 0,
+            "another label gives other bytes", "");
+        PROVEN_TEST_ASSERT(proven_tls_export(p.c, cb, none, EXP_OUT(a, 64)) == PROVEN_OK && proven_tls_export(p.s, cb, none, EXP_OUT(b, 64)) == PROVEN_OK &&
+                           memcmp(a, b, 64) == 0 && memcmp(a, first, 32) != 0,
+            "the length is part of the derivation: 64 bytes do not begin with the 32", "");
+        PROVEN_TEST_ASSERT(proven_tls_key_update(p.c) == PROVEN_OK && transfer(p.c, p.s, 500, 1) && transfer(p.s, p.c, 500, 2) &&
+                           proven_tls_export(p.c, cb, none, EXP_OUT(a, 32)) == PROVEN_OK && proven_tls_export(p.s, cb, none, EXP_OUT(b, 32)) == PROVEN_OK &&
+                           memcmp(a, first, 32) == 0 && memcmp(b, first, 32) == 0,
+            "a KeyUpdate changes the traffic keys, not the exporter", "");
+        static char long_label[PROVEN_TLS_EXPORT_LABEL_MAX + 2];
+        memset(long_label, 'L', sizeof long_label - 1);
+        const proven_u8str_view_t at_max = { (const proven_byte_t *)long_label, PROVEN_TLS_EXPORT_LABEL_MAX },
+                                  over = { (const proven_byte_t *)long_label, PROVEN_TLS_EXPORT_LABEL_MAX + 1 };
+        PROVEN_TEST_ASSERT(proven_tls_export(p.c, at_max, none, EXP_OUT(a, 32)) == PROVEN_OK && proven_tls_export(p.s, at_max, none, EXP_OUT(b, 32)) == PROVEN_OK &&
+                           memcmp(a, b, 32) == 0 && proven_tls_export(p.c, over, none, EXP_OUT(a, 32)) == PROVEN_ERR_INVALID_ARG,
+            "a label of 249 bytes is taken and agreed on; 250 is PROVEN_ERR_INVALID_ARG", "");
+        PROVEN_TEST_ASSERT(proven_tls_export(p.c, cb, none, EXP_OUT(a, 255 * 32)) == PROVEN_OK && proven_tls_export(p.s, cb, none, EXP_OUT(b, 255 * 32)) == PROVEN_OK &&
+                           memcmp(a, b, 255 * 32) == 0 && proven_tls_export(p.c, cb, none, EXP_OUT(a, 255 * 32 + 1)) == PROVEN_ERR_INVALID_ARG &&
+                           proven_tls_export(p.c, cb, none, EXP_OUT(NULL, 1)) == PROVEN_ERR_INVALID_ARG,
+            "under SHA-256 up to 8,160 bytes; one more, or no buffer, is PROVEN_ERR_INVALID_ARG", "");
+        close_pair(&p);
+
+        p = connect_pair(cc, sc, "example.test", &session, NULL, NULL);
+        PROVEN_TEST_ASSERT(both_up(&p) && proven_tls_resumed(p.c) && proven_tls_export(p.c, cb, none, EXP_OUT(a, 32)) == PROVEN_OK &&
+                           proven_tls_export(p.s, cb, none, EXP_OUT(b, 32)) == PROVEN_OK && memcmp(a, b, 32) == 0 && memcmp(a, first, 32) != 0,
+            "a resumed connection exports too, the same on both ends and not what the connection it resumed exported", "");
+        close_pair(&p);
+
+        proven_tls_test_knobs(PROVEN_TLS_AES_256_GCM_SHA384, false);
+        p = connect_pair(cc, sc, "example.test", NULL, NULL, NULL);
+        PROVEN_TEST_ASSERT(both_up(&p) && proven_tls_cipher_suite(p.c) == PROVEN_TLS_AES_256_GCM_SHA384 &&
+                           proven_tls_export(p.c, cb, ctx1, EXP_OUT(a, 255 * 48)) == PROVEN_OK && proven_tls_export(p.s, cb, ctx1, EXP_OUT(b, 255 * 48)) == PROVEN_OK &&
+                           memcmp(a, b, 255 * 48) == 0 && proven_tls_export(p.c, cb, ctx1, EXP_OUT(a, 255 * 48 + 1)) == PROVEN_ERR_INVALID_ARG,
+            "under SHA-384 (AES-256-GCM) both ends agree on 12,240 bytes, the most there is", "");
+        close_pair(&p);
+        proven_tls_test_knobs(0, false);
+
+        proven_tls_config_t *c12 = client_config(&o12);
+        p = connect_pair(c12, sc, "example.test", NULL, NULL, NULL);
+        PROVEN_TEST_ASSERT(both_up(&p) && proven_tls_version(p.c) == PROVEN_TLS_VERSION_1_2 &&
+                           proven_tls_export(p.c, cb, none, EXP_OUT(a, 32)) == PROVEN_ERR_UNSUPPORTED && proven_tls_export(p.s, cb, none, EXP_OUT(a, 32)) == PROVEN_ERR_UNSUPPORTED,
+            "a TLS 1.2 connection has no exporter here: PROVEN_ERR_UNSUPPORTED on both ends", "");
+        close_pair(&p);
+#undef EXP_OUT
+        proven_tls_config_destroy(c12); proven_tls_config_destroy(sc); proven_tls_config_destroy(cc);
     }
 
     // ---------------------------------------------------------------
@@ -2040,7 +2119,7 @@ int main(void) {
         PROVEN_TEST_ASSERT(both_up(&p) && transfer(p.c, p.s, 40000, 1) && transfer(p.s, p.c, 40000, 2), "a connection that has carried data", "");
         proven_size_t pair_idle = g_count.live - before;
         fprintf(stderr, "[PROVEN][TEST][INFO] an idle client and server connection together hold %u bytes\n", (unsigned)pair_idle);
-        PROVEN_TEST_ASSERT(pair_idle <= 2 * 1300, "idle, the two together hold at most 2,600 bytes: no record buffer, no handshake state", "");
+        PROVEN_TEST_ASSERT(pair_idle <= 2 * 1350, "idle, the two together hold at most 2,700 bytes: no record buffer, no handshake state", "");
         close_pair(&p);
         PROVEN_TEST_ASSERT(g_count.live == before, "and nothing once destroyed", "");
         proven_tls_options_t o12 = base_options();

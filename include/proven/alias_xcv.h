@@ -357,6 +357,7 @@
 #define XCV_TLS_CLIENT_AUTH_NONE PROVEN_TLS_CLIENT_AUTH_NONE
 #define XCV_TLS_CLIENT_AUTH_REQUEST PROVEN_TLS_CLIENT_AUTH_REQUEST
 #define XCV_TLS_CLIENT_AUTH_REQUIRE PROVEN_TLS_CLIENT_AUTH_REQUIRE
+#define XCV_TLS_EXPORT_LABEL_MAX PROVEN_TLS_EXPORT_LABEL_MAX
 #define XCV_TLS_LEGACY_CBC PROVEN_TLS_LEGACY_CBC
 #define XCV_TLS_LEGACY_DHE PROVEN_TLS_LEGACY_DHE
 #define XCV_TLS_LEGACY_NO_EXTENDED_MASTER_SECRET PROVEN_TLS_LEGACY_NO_EXTENDED_MASTER_SECRET
@@ -1425,6 +1426,7 @@
 #define xcv_tls_conn proven_tls_conn
 #define xcv_tls_conn_destroy proven_tls_conn_destroy
 #define xcv_tls_conn_t proven_tls_conn_t
+#define xcv_tls_export proven_tls_export
 #define xcv_tls_feed proven_tls_feed
 #define xcv_tls_http_wrap proven_tls_http_wrap
 #define xcv_tls_is_established proven_tls_is_established
