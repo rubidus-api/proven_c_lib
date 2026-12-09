@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** — **Proven C library v0.133.1** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-v0.133.1.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-ko-html.zip)
+[한국어](README.ko.md) | **English** — **Proven C library v0.134.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-v0.134.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-ko-html.zip)
 
 # Proven C library
 
@@ -16,7 +16,7 @@ Proven C began in order to bring three ideas in from the bottom up - allocators 
 
 > A six-library C23 stack rebuilding the C library from the bottom up - built on one rule: **memory should know where it came from.**
 
-- Version: proven_c_lib-v0.133.1 | Standard: C23 | License: MIT | No dependencies beyond the C library
+- Version: proven_c_lib-v0.134.0 | Standard: C23 | License: MIT | No dependencies beyond the C library
 - Versions are semantic (`MAJOR.MINOR.PATCH` from v0.0.1, 2026-09-04); earlier `v26.MM.DDx` releases stay as published.
 
 ---
@@ -72,7 +72,7 @@ Why the project is named after **pointer provenance** (with runnable `-O1` vs `-
 
 | Library | Directory | Public headers | Scope | Depends on |
 |---|---|---|---|---|
-| **proven_base** | `include/`, `src/`, `platform/` | 43 + `proven.h` | Allocators (`heap`, `arena`, `pool`, `alloc_check`), `u8str`/`u16str`, `array`/`list`/`ring`/`map`, introsort, `fmt`/`scan`, correctly rounded decimal-float I/O, FNV/SipHash/CRC-32, `random`, `url`, `unicode`, `fs`/`mmap`/`sysio`/`stream`, `time`/`thread`/`job`/`coro` | libc (PAL-isolated) |
+| **proven_base** | `include/`, `src/`, `platform/` | 43 + `proven.h` | Allocators (`heap`, `arena`, `pool`, `alloc_check`), `u8str`/`u16str`, `array`/`list`/`ring`/`map`, introsort, `fmt`/`scan`, correctly rounded decimal-float I/O, FNV/SipHash/CRC-32, `random`, `url`, `unicode` (case, NFC/NFD), `fs`/`mmap`/`sysio`/`stream`, `time`/`thread`/`job`/`coro` | libc (PAL-isolated) |
 | **proven_math** | `math/` | 5 + `proven_math.h` | Bit-identical `binary64`/`binary32` ops (`float_ops.h`), correctly rounded `math.h` transcendentals (`float_math.h`, FPU and integer-only paths bit-identical), value-based `float_env.h`, C23 Annex G `complex.h` | `proven_base` |
 | **proven_codec** | `codec/` | 3 + `proven_codec.h` | DEFLATE/zlib/gzip both ways, Zstandard both ways (levels 1-22, windows to 1 GiB, dictionaries, LDM), Brotli decoder (`PROVEN_NO_BROTLI` opts out) | `proven_base` |
 | **proven_crypto** | `crypto/` | 9 + `proven_crypto.h` | SHA-2, HMAC/HKDF/PBKDF2, SHA-1/MD5 legacy, AES-CBC/GCM, ChaCha20-Poly1305, X25519/ECDH/DH, Ed25519/ECDSA/RSA signing, strict DER, X.509 verification | `proven_base` |

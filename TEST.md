@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.133.1)
+# proven Test Matrix (v0.134.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -345,7 +345,7 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
-v0.133.1, 2026-12-09: documentation only (the README's opening), no Windows run. v0.133.0, 2026-12-09, partial again (the TLS exporter): the same 49, x86-64 48 PASS and 1 FAIL - `test_unit_http_event`, an idle TLS connection quiet for a second held 1,184 bytes against a bound of 1,152, the exporter's 48 bytes; the bound raised to 1,216 - then the 20 whose path names the event server, x86-64 20 PASS and i686 20 PASS; i686 49 PASS on the first run. v0.132.1, 2026-12-09, again partial (the TLS 1.3 client only), x86-64 49 PASS and i686 49 PASS, 0 FAIL. v0.132.0, 2026-12-08, a partial run (as D-64 for v0.131.0: the release changed TLS and certificate code only, not the platform layer): the 49 tests and manual examples whose path names TLS, QUIC, HTTP/3, certificates, random or the event server, `test_unit_tls_adversary` among them, x86-64 49 PASS and i686 49 PASS, 0 FAIL. The last full run follows.
+v0.134.0, 2026-12-09, partial (NFC and NFD; portable code, no platform change): the 15 tests and manual examples whose path names unicode or ex_03, x86-64 15 PASS and i686 15 PASS, 0 FAIL (run again on the final commit, the same). v0.133.1, 2026-12-09: documentation only (the README's opening), no Windows run. v0.133.0, 2026-12-09, partial again (the TLS exporter): the same 49, x86-64 48 PASS and 1 FAIL - `test_unit_http_event`, an idle TLS connection quiet for a second held 1,184 bytes against a bound of 1,152, the exporter's 48 bytes; the bound raised to 1,216 - then the 20 whose path names the event server, x86-64 20 PASS and i686 20 PASS; i686 49 PASS on the first run. v0.132.1, 2026-12-09, again partial (the TLS 1.3 client only), x86-64 49 PASS and i686 49 PASS, 0 FAIL. v0.132.0, 2026-12-08, a partial run (as D-64 for v0.131.0: the release changed TLS and certificate code only, not the platform layer): the 49 tests and manual examples whose path names TLS, QUIC, HTTP/3, certificates, random or the event server, `test_unit_tls_adversary` among them, x86-64 49 PASS and i686 49 PASS, 0 FAIL. The last full run follows.
 
 Last full run, 2026-12-07, Windows 11 test VM (v0.130.0): x86-64 444 PASS, 0 FAIL, 11 SKIP; i686 443 PASS, 0 FAIL, 11 SKIP and one NOCODE (`test_unit_buffer_u8str_basics`: its own output said it passed, no exit code could be read; it passed 5 of 5 when run again). The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
@@ -2480,7 +2480,7 @@ Sub-checks:
 
 ### `tests/test_unit_unicode` - Unicode case and classes
 
-RFC-0061's `unicode.h`. A private check compares every code point and 184,005 texts with a second reading of the Unicode Character Database.
+RFC-0061's `unicode.h`, and NFC and NFD (D-56, v0.134.0). A private check compares every code point and 184,005 texts with a second reading of the Unicode Character Database; another (`unicode-norm`) runs the two forms over the whole of NormalizationTest.txt 18.0.0 (20,171 lines, 1,112,064 code points, 0 failures).
 
 Sub-checks:
 
@@ -2488,8 +2488,12 @@ Sub-checks:
 - Text: mappings to several code points, past the BMP; the final sigma (after a letter and before none, past an apostrophe, beside a letter that is case-ignorable too); Turkic and Lithuanian rules with their contexts; folding.
 - Comparing: one to three code points folded, nothing normalized, a malformed byte equal to itself only, NULL.
 - Memory: malformed text leaves the string as it was; its own text, NULL and unknown rules are refused; a borrowed buffer to its last byte; no memory; text cut at every byte under three rules; every code point at most three times its length; 300,000 sigmas and combining dots.
+- Normalization, every code point: digests of NFC and NFD of each code point and of the two checks' answers, 0 to 0x10FFFF, from a reading of the UCD outside the library.
+- Normalization, NormalizationTest.txt: 982 of its lines (`tests/normalization_sample.h`) under UAX #15's invariants for NFC and NFD (c2 = NFC(c1, c2, c3), c4 = NFC(c4, c5), c3 = NFD(c1, c2, c3), c5 = NFD(c4, c5)), with `proven_u8str_view_is_nfc` and `_is_nfd` agreeing with the conversion on every column.
+- Normalization, text: jamo L V T to a syllable and back, an LV syllable and a T jamo; marks out of order (an acute and a dot below), a precomposed letter taking a mark, a composition past a mark of lower class; the angstrom sign (a singleton), an excluded composite, two starters that compose (Oriya o); a mark with nothing before it, the empty text, ASCII; 100,000 marks of two classes by turns after one letter, put in order (a merge, not a quadratic sort).
+- Normalization, memory: malformed text refused with the string as it was and in neither form; its own text and NULL refused; a borrowed buffer too small; no memory at each request in turn (NOMEM, nothing appended, then the whole text); text cut at every byte in both forms.
 
-Failure tip: inspect `src/proven/unicode_class.c`, `unicode_case.c`, `unicode_text.c`; the tables are `scripts/generate_unicode_tables.py`'s.
+Failure tip: inspect `src/proven/unicode_class.c`, `unicode_case.c`, `unicode_text.c`, `unicode_norm.c`; the tables are `scripts/generate_unicode_tables.py`'s.
 
 ### `tests/test_unit_utf` - UTF-8 and UTF-16 transcoding
 

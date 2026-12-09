@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) — **Proven C library v0.133.1** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-v0.133.1.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.133.1/proven_c_lib-manual-v0.133.1-ko.pdf)
+**한국어** | [English](README.md) — **Proven C library v0.134.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-v0.134.0.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-ko.pdf)
 
 # Proven C library
 
@@ -16,7 +16,7 @@ Proven C는 명시적으로 넘기는 할당기, 길이를 가진 문자열과 �
 
 > C 라이브러리 전체를 C23 기반으로 밑바닥부터 다시 쌓은 6-모듈 시스템 스택입니다. 중심 규칙은 하나입니다: **메모리는 자기가 어디서 왔는지 알아야 합니다.**
 
-- 버전: proven_c_lib-v0.133.1 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
+- 버전: proven_c_lib-v0.134.0 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
 - 버전은 v0.0.1(2026-09-04)부터 시맨틱 버전(`MAJOR.MINOR.PATCH`)을 따르며, 그 이전의 `v26.MM.DDx` 릴리스는 발표된 그대로 유지합니다.
 
 ---
@@ -72,7 +72,7 @@ int main(void) {
 
 | 라이브러리 | 경로 | 공개 헤더 | 다루는 범위 | 의존 대상 |
 |---|---|---|---|---|
-| **proven_base** | `include/`, `src/`, `platform/` | 43 + `proven.h` | 할당기(`heap`, `arena`, `pool`, `alloc_check`), `u8str`/`u16str`, `array`/`list`/`ring`/`map`, 인트로소트, `fmt`/`scan`, 정확반올림 수 변환, FNV/SipHash/CRC-32, `random`, `url`, `unicode`, `fs`/`mmap`/`sysio`/`stream`, `time`/`thread`/`job`/`coro` | libc (PAL 격리) |
+| **proven_base** | `include/`, `src/`, `platform/` | 43 + `proven.h` | 할당기(`heap`, `arena`, `pool`, `alloc_check`), `u8str`/`u16str`, `array`/`list`/`ring`/`map`, 인트로소트, `fmt`/`scan`, 정확반올림 수 변환, FNV/SipHash/CRC-32, `random`, `url`, `unicode`(대소문자, NFC/NFD), `fs`/`mmap`/`sysio`/`stream`, `time`/`thread`/`job`/`coro` | libc (PAL 격리) |
 | **proven_math** | `math/` | 5 + `proven_math.h` | 전 타깃 비트 동일 `binary64`/`binary32` 연산(`float_ops.h`), 정확 반올림 `math.h` 초월함수 전군(`float_math.h`, FPU·정수 경로 비트 동일), 값 기반 `float_env.h`, C23 Annex G `complex.h` | `proven_base` |
 | **proven_codec** | `codec/` | 3 + `proven_codec.h` | DEFLATE/zlib/gzip 양방향, Zstandard 양방향(레벨 1~22, 최대 1 GiB 윈도, 사전, LDM), Brotli 디코더(`PROVEN_NO_BROTLI`로 제외 가능) | `proven_base` |
 | **proven_crypto** | `crypto/` | 9 + `proven_crypto.h` | SHA-2, HMAC/HKDF/PBKDF2, SHA-1/MD5(레거시), AES-CBC/GCM, ChaCha20-Poly1305, X25519/ECDH/DH, Ed25519/ECDSA/RSA 서명, 엄격 DER, X.509 검증 | `proven_base` |

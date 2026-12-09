@@ -18,6 +18,25 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.134.0] - 2026-12-09
+
+### Added
+
+- **NFC and NFD** (UAX #15, Unicode 18.0.0; DECISIONS D-56) in `unicode.h`: `proven_u8str_append_nfc` and
+  `proven_u8str_append_nfd` append any text in either canonical form, the other form included - two
+  canonically equivalent texts (an accent precomposed or combined, a Hangul syllable whole or as its jamo)
+  come out byte for byte the same; malformed UTF-8 is `PROVEN_ERR_INVALID_ENCODING`, all or nothing as the
+  case functions. `proven_u8str_view_is_nfc` and `_is_nfd` say whether a text is in the form already with no
+  allocation and memory that does not grow with the text: Quick_Check answers most text in one pass, and
+  for the rest the composition is run over the decomposed text as it is produced, a code point at a time.
+  A text already in the form is copied as it is; a long run of marks is put in order by a merge, not a
+  quadratic sort. The compatibility forms (NFKC, NFKD) are not here. Checked against the whole of
+  NormalizationTest.txt (20,171 lines and every code point, by a private check), and in the suite by a
+  sample of 982 of its lines (`tests/normalization_sample.h`) and digests over every code point.
+  `scripts/generate_unicode_tables.py` reads DerivedNormalizationProps.txt too; the tables it made before
+  are unchanged. Short names `xcv_u8str_append_nfc`, `_nfd`, `xcv_u8str_view_is_nfc`, `_is_nfd`; manual
+  chapter 3 and its Unicode example. Test `test_unit_unicode`.
+
 ## [0.133.1] - 2026-12-09
 
 ### Changed

@@ -1521,6 +1521,8 @@
 #define xcv_u8str_append_fold proven_u8str_append_fold
 #define xcv_u8str_append_grow proven_u8str_append_grow
 #define xcv_u8str_append_lower proven_u8str_append_lower
+#define xcv_u8str_append_nfc proven_u8str_append_nfc
+#define xcv_u8str_append_nfd proven_u8str_append_nfd
 #define xcv_u8str_append_partial proven_u8str_append_partial
 #define xcv_u8str_append_upper proven_u8str_append_upper
 #define xcv_u8str_as_cstr proven_u8str_as_cstr
@@ -1554,6 +1556,8 @@
 #define xcv_u8str_view_find_last proven_u8str_view_find_last
 #define xcv_u8str_view_from_bytes proven_u8str_view_from_bytes
 #define xcv_u8str_view_from_cstr proven_u8str_view_from_cstr
+#define xcv_u8str_view_is_nfc proven_u8str_view_is_nfc
+#define xcv_u8str_view_is_nfd proven_u8str_view_is_nfd
 #define xcv_u8str_view_is_well_formed proven_u8str_view_is_well_formed
 #define xcv_u8str_view_remove_prefix proven_u8str_view_remove_prefix
 #define xcv_u8str_view_remove_suffix proven_u8str_view_remove_suffix

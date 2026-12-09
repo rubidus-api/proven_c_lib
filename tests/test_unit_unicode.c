@@ -14,6 +14,12 @@
 #define DIGEST_U 0x54fd16a2906cf7dbu
 #define DIGEST_T 0x40e16ae5c99a2687u
 #define DIGEST_F 0xeb4ab12831efe485u
+/* NFC and NFD of every code point, and the two checks' answers (D-56), from a reading of the UCD outside the library. */
+#define DIGEST_NFC 0xcdea44c9f4577698u
+#define DIGEST_NFD 0x49cfd5b759d15195u
+#define DIGEST_QC 0xc665aa8405d87987u
+
+#include "normalization_sample.h"
 
 static proven_allocator_t g_heap;
 static proven_u8str_view_t sv(const char *s) { return (proven_u8str_view_t){ .ptr = (const proven_byte_t *)s, .size = strlen(s) }; }
@@ -41,10 +47,25 @@ static proven_result_mem_mut_t limited(void *ctx, void *p, proven_size_t old, pr
     if (g_allow-- <= 0) return (proven_result_mem_mut_t){ .err = PROVEN_ERR_NOMEM };
     return g_heap.realloc_fn(ctx, p, old, n, a);
 }
+static proven_result_mem_mut_t limited_alloc(void *ctx, proven_size_t n, proven_size_t a) {
+    if (g_allow-- <= 0) return (proven_result_mem_mut_t){ .err = PROVEN_ERR_NOMEM };
+    return g_heap.alloc_fn(ctx, n, a);
+}
+
+/* `in` in the form, compared with `want`; the check must agree with the conversion. */
+static bool norm_is(bool nfc, proven_u8str_view_t in, proven_u8str_view_t want) {
+    proven_u8str_t s = { 0 };
+    const proven_err_t e = nfc ? proven_u8str_append_nfc(g_heap, &s, in) : proven_u8str_append_nfd(g_heap, &s, in);
+    const bool same = e == PROVEN_OK && proven_u8str_view_eq(proven_u8str_as_view(&s), want);
+    const bool already = proven_u8str_view_eq(in, want);
+    const bool check = (nfc ? proven_u8str_view_is_nfc(in) : proven_u8str_view_is_nfd(in)) == already;
+    proven_u8str_destroy(g_heap, &s);
+    return same && check;
+}
 
 int main(void) {
-    PROVEN_TEST_SUITE("Unicode case and classes", "RFC-0061: classes and simple mappings by digest over every code point, the full mappings and their conditions, folding, and memory.",
-                      "Inspect src/proven/unicode_class.c, unicode_case.c, unicode_text.c; the tables are scripts/generate_unicode_tables.py's.");
+    PROVEN_TEST_SUITE("Unicode case and classes", "RFC-0061: classes and simple mappings by digest over every code point, the full mappings and their conditions, folding, and memory; D-56: NFC and NFD.",
+                      "Inspect src/proven/unicode_class.c, unicode_case.c, unicode_text.c, unicode_norm.c; the tables are scripts/generate_unicode_tables.py's.");
     g_heap = proven_heap_allocator();
 
     PROVEN_TEST_SECTION("every code point", "The digests of the seven classes and the four simple mappings, 0 to 0x10FFFF, Unicode 18.0.0.", "If the tables were regenerated on purpose, run the private check and update the digests.");
@@ -162,6 +183,154 @@ int main(void) {
         free(l);
     }
 
-    PROVEN_TEST_PASS("case and classes answer as the Unicode Character Database says.");
+    PROVEN_TEST_SECTION("normalization: every code point", "NFC and NFD of each code point and the two checks, by digest, 0 to 0x10FFFF.",
+                        "unicode_norm.c: uni_decompose, uni_compose, uni_ccc; the tables are generate_unicode_tables.py's UNI_NORM section. If they were regenerated on purpose, run the private unicode-norm check and update the digests.");
+    {
+        proven_u64 c = 0xcbf29ce484222325u, d = c, q = c;
+        proven_byte_t e[4], b[64];
+        for (proven_u32 p = 0; p < 0x110000; ++p) {
+            const proven_size_t k = proven_utf8_encode_one(p, e);
+            if (k == 0) continue;
+            const proven_u8str_view_t v = { .ptr = e, .size = k };
+            for (int form = 0; form < 2; ++form) {
+                proven_u8str_t o = proven_u8str_borrow(b, sizeof b);
+                const proven_err_t err = form ? proven_u8str_append_nfd(g_heap, &o, v) : proven_u8str_append_nfc(g_heap, &o, v);
+                proven_u64 *h = form ? &d : &c;
+                const proven_u8str_view_t r = proven_u8str_as_view(&o);
+                for (proven_size_t at = 0; err == PROVEN_OK && at < r.size;) {
+                    const proven_utf8_char_t ch = proven_utf8_decode_next(r, at);
+                    *h = fnv(*h, ch.cp);
+                    at += ch.len;
+                }
+                *h = fnv(*h, err == PROVEN_OK ? 0xFFFFFFFFu : 0u);
+            }
+            q = fnv(q, (proven_u32)(proven_u8str_view_is_nfc(v) | proven_u8str_view_is_nfd(v) << 1));
+        }
+        if (c != DIGEST_NFC || d != DIGEST_NFD || q != DIGEST_QC)
+            printf("nfc %016llx nfd %016llx checks %016llx\n", (unsigned long long)c, (unsigned long long)d, (unsigned long long)q);
+        PROVEN_TEST_ASSERT(c == DIGEST_NFC, "NFC of every code point", "");
+        PROVEN_TEST_ASSERT(d == DIGEST_NFD, "NFD of every code point", "");
+        PROVEN_TEST_ASSERT(q == DIGEST_QC, "is_nfc and is_nfd of every code point", "");
+    }
+
+    PROVEN_TEST_SECTION("normalization: NormalizationTest.txt", "982 of its lines (the whole file is the private check's), under UAX #15's invariants for NFC and NFD, the checks with them.",
+                        "A failing line names its columns: c2 = NFC(c1, c2, c3), c4 = NFC(c4, c5), c3 = NFD(c1, c2, c3), c5 = NFD(c4, c5).");
+    {
+        int bad = 0;
+        for (proven_size_t i = 0; i < sizeof norm_sample / sizeof norm_sample[0]; ++i) {
+            proven_u8str_view_t c[5];
+            for (int k = 0; k < 5; ++k) c[k] = sv(norm_sample[i][k]);
+            bool ok = true;
+            for (int k = 0; k < 3; ++k) ok = ok && norm_is(true, c[k], c[1]) && norm_is(false, c[k], c[2]);
+            for (int k = 3; k < 5; ++k) ok = ok && norm_is(true, c[k], c[3]) && norm_is(false, c[k], c[4]);
+            if (!ok && ++bad <= 5) printf("line %zu: %s\n", i, norm_sample[i][0]);
+        }
+        PROVEN_TEST_ASSERT(bad == 0, "every sampled line, both forms, the checks agreeing", "");
+    }
+
+    PROVEN_TEST_SECTION("normalization: text", "Hangul, marks out of order, what composes across a mark and what is blocked, a long run of marks.", "uni_settle and uni_nfd_stream_t in unicode_norm.c.");
+    {
+        PROVEN_TEST_ASSERT(norm_is(true, sv("\xe1\x84\x80\xe1\x85\xa1\xe1\x86\xa8"), sv("\xea\xb0\x81")) && norm_is(false, sv("\xea\xb0\x81"), sv("\xe1\x84\x80\xe1\x85\xa1\xe1\x86\xa8")),
+                           "jamo L V T are one syllable in NFC, and a syllable three jamo in NFD", "");
+        PROVEN_TEST_ASSERT(norm_is(true, sv("\xea\xb0\x80\xe1\x86\xa8"), sv("\xea\xb0\x81")), "an LV syllable and a T jamo compose", "");
+        PROVEN_TEST_ASSERT(norm_is(false, sv("a\xcc\x81\xcc\xa3"), sv("a\xcc\xa3\xcc\x81")) && norm_is(true, sv("a\xcc\x81\xcc\xa3"), sv("\xe1\xba\xa1\xcc\x81")),
+                           "an acute (230) and a dot below (220): the dot first, and only it composes with a", "");
+        PROVEN_TEST_ASSERT(norm_is(true, sv("\xc3\xa9\xcc\xa3"), sv("\xe1\xba\xb9\xcc\x81")), "a precomposed e-acute takes a dot below: e with a dot below, and the acute after", "");
+        PROVEN_TEST_ASSERT(norm_is(true, sv("\xe1\xba\xb9\xcc\x82"), sv("\xe1\xbb\x87")), "and a circumflex composes past the dot", "");
+        PROVEN_TEST_ASSERT(norm_is(true, sv("\xe2\x84\xab"), sv("\xc3\x85")) && norm_is(false, sv("\xe2\x84\xab"), sv("A\xcc\x8a")), "the angstrom sign is a singleton: A-ring in NFC", "");
+        PROVEN_TEST_ASSERT(norm_is(true, sv("\xe0\xa5\x98"), sv("\xe0\xa4\x95\xe0\xa4\xbc")), "an excluded composite stays apart in NFC", "");
+        PROVEN_TEST_ASSERT(norm_is(true, sv("\xe0\xad\x87\xe0\xac\xbe"), sv("\xe0\xad\x8b")), "two starters that compose (Oriya o)", "");
+        PROVEN_TEST_ASSERT(norm_is(true, sv("\xcc\x81" "a"), sv("\xcc\x81" "a")) && norm_is(true, sv(""), sv("")), "a mark with nothing before it; the empty text", "");
+        PROVEN_TEST_ASSERT(norm_is(true, sv("caf\xc3\xa9 na\xc3\xafve"), sv("caf\xc3\xa9 na\xc3\xafve")) && proven_u8str_view_is_nfc(sv("plain ascii")) && proven_u8str_view_is_nfd(sv("plain ascii")),
+                           "text already in NFC is copied, and the check says so", "");
+        /* 100,000 marks, an acute and a dot below by turns: canonical order puts every dot first. */
+        const proven_size_t pairs = 50000;
+        proven_byte_t *t = malloc(1 + 4 * pairs);
+        t[0] = 'a';
+        for (proven_size_t i = 0; i < pairs; ++i) { t[1 + 4 * i] = 0xcc; t[2 + 4 * i] = 0x81; t[3 + 4 * i] = 0xcc; t[4 + 4 * i] = 0xa3; }
+        const proven_u8str_view_t in = { .ptr = t, .size = 1 + 4 * pairs };
+        proven_u8str_t d = { 0 }, c = { 0 };
+        PROVEN_TEST_ASSERT(proven_u8str_append_nfd(g_heap, &d, in) == PROVEN_OK && proven_u8str_append_nfc(g_heap, &c, in) == PROVEN_OK, "100,000 marks after one letter", "");
+        const proven_u8str_view_t dv = proven_u8str_as_view(&d), cv = proven_u8str_as_view(&c);
+        PROVEN_TEST_ASSERT(dv.size == in.size && dv.ptr[2] == 0xa3 && dv.ptr[2 * pairs] == 0xa3 && dv.ptr[2 * pairs + 2] == 0x81 && proven_u8str_view_is_nfd(dv) && !proven_u8str_view_is_nfd(in),
+                           "NFD: the dots, then the acutes", "");
+        PROVEN_TEST_ASSERT(cv.size == in.size && cv.ptr[0] == 0xe1 && proven_u8str_view_is_nfc(cv) && !proven_u8str_view_is_nfc(in) && !proven_u8str_view_is_nfc(dv), "NFC: the first dot composes with the a", "");
+        proven_u8str_destroy(g_heap, &d);
+        proven_u8str_destroy(g_heap, &c);
+        free(t);
+    }
+
+    PROVEN_TEST_SECTION("normalization: memory", "All or nothing, refusals, no memory at each request, a borrowed string, text cut at every byte.", "uni_append_form, uni_push, uni_sort_run.");
+    {
+        proven_u8str_t s = { 0 };
+        PROVEN_TEST_ASSERT(proven_u8str_append_grow(g_heap, &s, sv("kept ")) == PROVEN_OK, "a string", "");
+        static const char *const bad[] = { "a\xff", "\xc3", "\xed\xa0\x80", "e\xcc", "\xc0\x80" };
+        bool ok = true;
+        for (int i = 0; i < 5; ++i)
+            ok = ok && proven_u8str_append_nfc(g_heap, &s, sv(bad[i])) == PROVEN_ERR_INVALID_ENCODING && proven_u8str_append_nfd(g_heap, &s, sv(bad[i])) == PROVEN_ERR_INVALID_ENCODING &&
+                 !proven_u8str_view_is_nfc(sv(bad[i])) && !proven_u8str_view_is_nfd(sv(bad[i])) && proven_u8str_view_eq(proven_u8str_as_view(&s), sv("kept "));
+        PROVEN_TEST_ASSERT(ok, "malformed text: INVALID_ENCODING, the string as it was, and in neither form", "");
+        PROVEN_TEST_ASSERT(proven_u8str_append_nfc(g_heap, &s, proven_u8str_as_view(&s)) == PROVEN_ERR_INVALID_ARG && proven_u8str_append_nfd(g_heap, NULL, sv("a")) == PROVEN_ERR_INVALID_ARG &&
+                           proven_u8str_append_nfc(g_heap, &s, (proven_u8str_view_t){ .ptr = NULL, .size = 1 }) == PROVEN_ERR_INVALID_ARG && !proven_u8str_view_is_nfc((proven_u8str_view_t){ .ptr = NULL, .size = 1 }),
+                           "its own text, NULL", "");
+        proven_u8str_destroy(g_heap, &s);
+        proven_byte_t room[8];
+        proven_u8str_t fixed = proven_u8str_borrow(room, sizeof room);
+        PROVEN_TEST_ASSERT(proven_u8str_append_nfd(g_heap, &fixed, sv("ab")) == PROVEN_OK && proven_u8str_append_nfd(g_heap, &fixed, sv("\xc3\xa9\xc3\xa9")) == PROVEN_ERR_OUT_OF_BOUNDS &&
+                           proven_u8str_view_eq(proven_u8str_as_view(&fixed), sv("ab")) && room[2] == 0, "a borrowed buffer too small: OUT_OF_BOUNDS, as it was", "");
+        /* A borrowed string and no allocator at all, as the case functions take: enough while nothing needs working memory. */
+        proven_byte_t room2[16];
+        proven_u8str_t lone = proven_u8str_borrow(room2, sizeof room2);
+        const proven_allocator_t nothing = { 0 };
+        PROVEN_TEST_ASSERT(proven_u8str_append_nfc(nothing, &lone, sv("e\xcc\x81")) == PROVEN_OK && proven_u8str_append_nfd(nothing, &lone, sv("\xc3\xa9")) == PROVEN_OK &&
+                           proven_u8str_view_eq(proven_u8str_as_view(&lone), sv("\xc3\xa9" "e\xcc\x81")), "a borrowed string, no allocator: converted in place", "");
+        proven_byte_t many[1 + 2 * 70];
+        many[0] = 'o';
+        for (int i = 0; i < 70; ++i) { many[1 + 2 * i] = 0xcc; many[2 + 2 * i] = 0x81; }
+        proven_byte_t room3[256];
+        proven_u8str_t lone2 = proven_u8str_borrow(room3, sizeof room3);
+        PROVEN_TEST_ASSERT(proven_u8str_append_nfd(nothing, &lone2, (proven_u8str_view_t){ .ptr = many, .size = sizeof many }) == PROVEN_OK,
+                           "70 marks of one class already in order: in NFD already, copied", "");
+        many[4] = 0xa3;   /* the second mark a dot below (220) after an acute (230): out of order */
+        PROVEN_TEST_ASSERT(proven_u8str_append_nfd(nothing, &lone2, (proven_u8str_view_t){ .ptr = many, .size = sizeof many }) == PROVEN_ERR_INVALID_ARG && proven_u8str_as_view(&lone2).size == sizeof many,
+                           "but 70 marks to put in order need working memory: INVALID_ARG without an allocator, the string as it was", "");
+        /* No memory at the first request, then the second, ...: NOMEM and nothing appended, until it is enough. */
+        proven_allocator_t few = g_heap;
+        few.realloc_fn = limited;
+        few.alloc_fn = limited_alloc;
+        proven_byte_t marks[1 + 2 * 300];
+        marks[0] = 'o';
+        for (int i = 0; i < 300; ++i) { marks[1 + 2 * i] = 0xcc; marks[2 + 2 * i] = i % 2 ? 0x81 : 0xa3; }
+        const proven_u8str_view_t mv = { .ptr = marks, .size = sizeof marks };
+        int nomem = 0, wrong = 0;
+        for (int allow = 0; allow < 40; ++allow) for (int form = 0; form < 2; ++form) {
+            proven_u8str_t t = { 0 };
+            g_allow = allow;
+            const proven_err_t e = form ? proven_u8str_append_nfd(few, &t, mv) : proven_u8str_append_nfc(few, &t, mv);
+            if (e == PROVEN_ERR_NOMEM) { nomem++; if (proven_u8str_as_view(&t).size != 0) wrong++; }
+            else if (e != PROVEN_OK || !(form ? proven_u8str_view_is_nfd(proven_u8str_as_view(&t)) : proven_u8str_view_is_nfc(proven_u8str_as_view(&t)))) wrong++;
+            proven_u8str_destroy(g_heap, &t);
+        }
+        PROVEN_TEST_ASSERT(wrong == 0 && nomem >= 4, "no memory at each request in turn: NOMEM with nothing appended, then the whole text", "");
+        /* Cut at every byte: whole characters normalize, a cut one is refused; the check agrees. */
+        static const char text[] = "A\xcc\x8a\xe2\x84\xab\xea\xb0\x80\xe1\x86\xa8\xe1\x84\x80\xe1\x85\xa1" "e\xcc\x81\xcc\xa3\xf0\x9d\x85\x9e";
+        int cut_wrong = 0, taken = 0;
+        for (proven_size_t n = 0; n < sizeof text; ++n) for (int form = 0; form < 2; ++form) {
+            proven_byte_t *copy = malloc(n ? n : 1);
+            memcpy(copy, text, n);
+            proven_u8str_t o = { 0 };
+            const proven_u8str_view_t v = { .ptr = copy, .size = n };
+            const bool valid = proven_utf8_validate(v, NULL) == PROVEN_OK;
+            const proven_err_t e = form ? proven_u8str_append_nfd(g_heap, &o, v) : proven_u8str_append_nfc(g_heap, &o, v);
+            if ((e == PROVEN_OK) != valid) cut_wrong++;
+            if (e == PROVEN_OK && !(form ? proven_u8str_view_is_nfd(proven_u8str_as_view(&o)) : proven_u8str_view_is_nfc(proven_u8str_as_view(&o)))) cut_wrong++;
+            taken += valid;
+            proven_u8str_destroy(g_heap, &o);
+            free(copy);
+        }
+        PROVEN_TEST_ASSERT(cut_wrong == 0 && taken > 20, "cut at every byte, both forms", "");
+    }
+
+    PROVEN_TEST_PASS("case, classes and normalization answer as the Unicode Character Database says.");
     return 0;
 }
