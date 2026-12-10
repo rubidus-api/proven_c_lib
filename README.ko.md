@@ -1,8 +1,8 @@
-**한국어** | [English](README.md) — **Proven C library v0.134.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-v0.134.0.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-ko.pdf)
+**한국어** | [English](README.md) — **Proven C library v0.134.1** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-v0.134.1.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-ko.pdf)
 
 # Proven C library
 
-**[매뉴얼 웹으로 읽기](https://rubidus-api.github.io/proven_c_lib/ko/)** · [9단계 튜토리얼](https://rubidus-api.github.io/proven_c_lib/ko/manual-t-tutorial.html) · [처음 읽기 (0장)](https://rubidus-api.github.io/proven_c_lib/ko/manual-00-start-here.html) · [English](README.md)
+**[매뉴얼 웹으로 읽기](https://rubidus-api.github.io/proven_c_lib/ko/manual/)** · [9단계 튜토리얼](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-t-tutorial.html) · [처음 읽기 (0장)](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-00-start-here.html) · [English](README.md)
 
 C의 첫 표준은 1989년에 나왔고, 그 골자가 된 K&R(*The C Programming Language*, 1978년)은 그보다도 오래되었습니다. 그사이 하드웨어와 컴퓨터 구조, 소프트웨어의 규모와 복잡도는 크게 바뀌었지만, 표준 라이브러리의 핵심 인터페이스는 거의 그대로입니다.
 
@@ -16,7 +16,7 @@ Proven C는 명시적으로 넘기는 할당기, 길이를 가진 문자열과 �
 
 > C 라이브러리 전체를 C23 기반으로 밑바닥부터 다시 쌓은 6-모듈 시스템 스택입니다. 중심 규칙은 하나입니다: **메모리는 자기가 어디서 왔는지 알아야 합니다.**
 
-- 버전: proven_c_lib-v0.134.0 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
+- 버전: proven_c_lib-v0.134.1 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
 - 버전은 v0.0.1(2026-09-04)부터 시맨틱 버전(`MAJOR.MINOR.PATCH`)을 따르며, 그 이전의 `v26.MM.DDx` 릴리스는 발표된 그대로 유지합니다.
 
 ---
@@ -115,7 +115,7 @@ int main(void) {
 
 ## 아직 C 라이브러리에서 가져다 쓰는 것
 
-C 라이브러리를 가리지 않고 그 옆에 섞여 씁니다. `main`을 요구하지 않고, `atexit` 핸들러를 등록하지 않으며, 프로세스를 바꾸는 일은 시킬 때만 합니다(종료 요청 감시 `stop.h`는 없앨 때까지 Ctrl-C와 SIGTERM을 받고, 없애면 전에 있던 것을 되돌립니다). 그리고 아직 곳곳에서 C 라이브러리에 기댑니다. 기본 할당기는 `malloc`, `calloc`, `realloc`, `free`이고, `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`을 부르며, `getenv`, `remove`, `rename`, `errno`를 씁니다. 프로그램은 C 런타임을 거쳐 시작하고, 스레드는 플랫폼의 것입니다. 파일, 콘솔, 시간, 소켓, 난수는 stdio를 거치지 않는 시스템 호출입니다. 익숙한 libc 호출마다 무엇을 대신 쓰는지는 [부록 D](https://rubidus-api.github.io/proven_c_lib/ko/manual-00-start-here.html#15-부록-d-libc-대응표)에 있습니다.
+C 라이브러리를 가리지 않고 그 옆에 섞여 씁니다. `main`을 요구하지 않고, `atexit` 핸들러를 등록하지 않으며, 프로세스를 바꾸는 일은 시킬 때만 합니다(종료 요청 감시 `stop.h`는 없앨 때까지 Ctrl-C와 SIGTERM을 받고, 없애면 전에 있던 것을 되돌립니다). 그리고 아직 곳곳에서 C 라이브러리에 기댑니다. 기본 할당기는 `malloc`, `calloc`, `realloc`, `free`이고, `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`을 부르며, `getenv`, `remove`, `rename`, `errno`를 씁니다. 프로그램은 C 런타임을 거쳐 시작하고, 스레드는 플랫폼의 것입니다. 파일, 콘솔, 시간, 소켓, 난수는 stdio를 거치지 않는 시스템 호출입니다. 익숙한 libc 호출마다 무엇을 대신 쓰는지는 [부록 D](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-00-start-here.html#15-부록-d-libc-대응표)에 있습니다.
 
 ## 실제로 프로젝트에 적용했을 때의 효용성
 
@@ -174,10 +174,10 @@ cc -std=c23 -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L \
 
 ## 다음 읽을거리
 
-- **직접 쳐 보며 익히기:** [9개 프로그램 튜토리얼](https://rubidus-api.github.io/proven_c_lib/ko/manual-t-tutorial.html)
-- **전체 아키텍처와 libc 대응표(부록 D):** [0장 - 처음 읽기](https://rubidus-api.github.io/proven_c_lib/ko/manual-00-start-here.html)
+- **직접 쳐 보며 익히기:** [9개 프로그램 튜토리얼](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-t-tutorial.html)
+- **전체 아키텍처와 libc 대응표(부록 D):** [0장 - 처음 읽기](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-00-start-here.html)
 - **왜 provenance와 모던 C인가:** [왜 provenance인가](docs/why-provenance.ko.md)
-- **온라인 매뉴얼 및 함수 검색:** [한국어](https://rubidus-api.github.io/proven_c_lib/ko/index.html) · [English](https://rubidus-api.github.io/proven_c_lib/en/index.html) · [프리스탠딩 가이드](https://rubidus-api.github.io/proven_c_lib/ko/manual-freestanding.html)
+- **온라인 매뉴얼 및 함수 검색:** [한국어](https://rubidus-api.github.io/proven_c_lib/ko/manual/index.html) · [English](https://rubidus-api.github.io/proven_c_lib/en/manual/index.html) · [프리스탠딩 가이드](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-freestanding.html)
 - **심화 문서와 기준표:** [부동소수점 정확성과 성능 (영문)](docs/float-correctness-and-performance.md) · [테스트 매트릭스 (`TEST.md`)](TEST.md) · [변경 이력 (`CHANGELOG.md`)](CHANGELOG.md)
 - **모듈 분리 마이그레이션 안내 (v0.111.0 / v0.113.0, 영문):** [migrating-to-proven-net.md](docs/migrating-to-proven-net.md) · [migrating-to-proven-crypto-and-codec.md](docs/migrating-to-proven-crypto-and-codec.md)
 

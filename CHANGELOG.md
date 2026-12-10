@@ -18,6 +18,24 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.134.1] - 2026-12-10
+
+### Changed
+
+- **The web site's addresses are language first:** each language's home page is at `/en/` and `/ko/`,
+  the manual at `/en/manual/` and `/ko/manual/`, and the site root chooses the language (the saved
+  choice, then the browser's, then English). Every old address still answers and leads to the same
+  page: `/ko.html`, and each `/en/<page>.html` and `/ko/<page>.html` of the manual. The README's links
+  name the new addresses. The manual's HTML packages are laid out as before. No code changed.
+- **The project icon** has one colouring in light and dark themes: the rubidus red (#9b1b30) behind
+  it, a white C and a gold check.
+
+### Fixed
+
+- **Links between the two editions of the manual:** the language switch and three links from one
+  edition's text to the other's now open the page in the other language; the three had pointed at the
+  Markdown sources.
+
 ## [0.134.0] - 2026-12-09
 
 ### Added

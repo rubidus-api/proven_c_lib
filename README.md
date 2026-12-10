@@ -1,8 +1,8 @@
-[한국어](README.ko.md) | **English** — **Proven C library v0.134.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-v0.134.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.0/proven_c_lib-manual-v0.134.0-ko-html.zip)
+[한국어](README.ko.md) | **English** — **Proven C library v0.134.1** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-v0.134.1.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-ko-html.zip)
 
 # Proven C library
 
-**[Read the manual online](https://rubidus-api.github.io/proven_c_lib/en/)** | [Tutorial (9 programs)](https://rubidus-api.github.io/proven_c_lib/en/manual-t-tutorial.html) | [Start here (Ch. 0)](https://rubidus-api.github.io/proven_c_lib/en/manual-00-start-here.html) | [Korean](README.ko.md)
+**[Read the manual online](https://rubidus-api.github.io/proven_c_lib/en/manual/)** | [Tutorial (9 programs)](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-t-tutorial.html) | [Start here (Ch. 0)](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-00-start-here.html) | [Korean](README.ko.md)
 
 C's first standard came out in 1989, and K&R (*The C Programming Language*, 1978), the book it grew from, is older still. Hardware, machine architecture and the size and complexity of software have changed a great deal since; the core interface of the standard library has hardly changed at all.
 
@@ -16,7 +16,7 @@ Proven C began in order to bring three ideas in from the bottom up - allocators 
 
 > A six-library C23 stack rebuilding the C library from the bottom up - built on one rule: **memory should know where it came from.**
 
-- Version: proven_c_lib-v0.134.0 | Standard: C23 | License: MIT | No dependencies beyond the C library
+- Version: proven_c_lib-v0.134.1 | Standard: C23 | License: MIT | No dependencies beyond the C library
 - Versions are semantic (`MAJOR.MINOR.PATCH` from v0.0.1, 2026-09-04); earlier `v26.MM.DDx` releases stay as published.
 
 ---
@@ -115,7 +115,7 @@ Note on records: design labels (`RFC-XXXX`, `B-XXX`) and raw measurement logs li
 
 ## What it still takes from the C library
 
-It mixes with the C library rather than hiding it. It does not want your `main`, registers no `atexit` handler, and changes the process only when you ask (a stop watch, `stop.h`, takes Ctrl-C and SIGTERM until it is destroyed and puts back what was there). It still stands on the C library in places: the default allocator is `malloc`, `calloc`, `realloc` and `free`; `memcpy`, `memmove`, `memset`, `memcmp`, `memchr` and `strlen` are called; `getenv`, `remove`, `rename` and `errno` are used; the program starts through the C runtime; and threads are the platform's. Files, consoles, time, sockets and randomness do not go through stdio: they are system calls. [Appendix D](https://rubidus-api.github.io/proven_c_lib/en/manual-00-start-here.html#15-appendix-d-the-libc-map) maps each libc call you know to what to use instead.
+It mixes with the C library rather than hiding it. It does not want your `main`, registers no `atexit` handler, and changes the process only when you ask (a stop watch, `stop.h`, takes Ctrl-C and SIGTERM until it is destroyed and puts back what was there). It still stands on the C library in places: the default allocator is `malloc`, `calloc`, `realloc` and `free`; `memcpy`, `memmove`, `memset`, `memcmp`, `memchr` and `strlen` are called; `getenv`, `remove`, `rename` and `errno` are used; the program starts through the C runtime; and threads are the platform's. Files, consoles, time, sockets and randomness do not go through stdio: they are system calls. [Appendix D](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-00-start-here.html#15-appendix-d-the-libc-map) maps each libc call you know to what to use instead.
 
 ## Using it in a real project
 
@@ -174,10 +174,10 @@ cc -std=c23 -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L \
 
 ## Where to read next
 
-- **Learn by typing:** [9-program tutorial](https://rubidus-api.github.io/proven_c_lib/en/manual-t-tutorial.html)
-- **Full architecture & libc map (Appendix D):** [Chapter 0 - Start here](https://rubidus-api.github.io/proven_c_lib/en/manual-00-start-here.html)
+- **Learn by typing:** [9-program tutorial](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-t-tutorial.html)
+- **Full architecture & libc map (Appendix D):** [Chapter 0 - Start here](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-00-start-here.html)
 - **Why provenance & modern C:** [Why provenance matters](docs/why-provenance.md)
-- **Online manual & function search:** [English](https://rubidus-api.github.io/proven_c_lib/en/index.html) | [Korean](https://rubidus-api.github.io/proven_c_lib/ko/index.html) | [Freestanding guide](https://rubidus-api.github.io/proven_c_lib/en/manual-freestanding.html)
+- **Online manual & function search:** [English](https://rubidus-api.github.io/proven_c_lib/en/manual/index.html) | [Korean](https://rubidus-api.github.io/proven_c_lib/ko/manual/index.html) | [Freestanding guide](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-freestanding.html)
 - **Deep dives & references:** [Float correctness and performance](docs/float-correctness-and-performance.md) | [Test matrix (`TEST.md`)](TEST.md) | [Changelog (`CHANGELOG.md`)](CHANGELOG.md)
 - **Migration guides (for v0.111.0 / v0.113.0 module splits):** [migrating-to-proven-net.md](docs/migrating-to-proven-net.md) | [migrating-to-proven-crypto-and-codec.md](docs/migrating-to-proven-crypto-and-codec.md)
 

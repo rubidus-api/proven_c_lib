@@ -2,7 +2,7 @@
 
 # Why provenance: C's memory model and proven
 
-[Back to the README](../README.md) | [Manual, Chapter 0](https://rubidus-api.github.io/proven_c_lib/en/manual-00-start-here.html)
+[Back to the README](../README.md) | [Manual, Chapter 0](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-00-start-here.html)
 
 This essay was the first half of the README through v0.132.1; it explains the name and the rules the library is built around.
 
@@ -352,4 +352,4 @@ result was mostly a list of things already done and one genuine gap.
 
 ---
 
-Next: the [9-program tutorial](https://rubidus-api.github.io/proven_c_lib/en/manual-t-tutorial.html), [Chapter 0](https://rubidus-api.github.io/proven_c_lib/en/manual-00-start-here.html), or [back to the README](../README.md).
+Next: the [9-program tutorial](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-t-tutorial.html), [Chapter 0](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-00-start-here.html), or [back to the README](../README.md).

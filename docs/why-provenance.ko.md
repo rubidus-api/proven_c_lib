@@ -2,7 +2,7 @@
 
 # 왜 provenance인가: C의 메모리 모델과 proven
 
-[README로 돌아가기](../README.ko.md) | [매뉴얼 0장](https://rubidus-api.github.io/proven_c_lib/ko/manual-00-start-here.html)
+[README로 돌아가기](../README.ko.md) | [매뉴얼 0장](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-00-start-here.html)
 
 이 글은 v0.132.1까지 README의 앞부분이었습니다. 라이브러리의 이름과, 라이브러리가 지키는 규칙을 설명합니다.
 
@@ -333,4 +333,4 @@ Luca Sas의 ACCU 2021 발표 **Modern C and What We Can Learn From It**
 
 ---
 
-다음 읽을거리: [9단계 튜토리얼](https://rubidus-api.github.io/proven_c_lib/ko/manual-t-tutorial.html), [0장](https://rubidus-api.github.io/proven_c_lib/ko/manual-00-start-here.html), 또는 [README로 돌아가기](../README.ko.md).
+다음 읽을거리: [9단계 튜토리얼](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-t-tutorial.html), [0장](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-00-start-here.html), 또는 [README로 돌아가기](../README.ko.md).
