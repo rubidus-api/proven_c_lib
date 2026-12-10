@@ -52,7 +52,11 @@ typedef enum {
     PROVEN_SYS_FS_OPEN_EXISTS,     /**< an exclusive create found the name already there */
     PROVEN_SYS_FS_OPEN_ERROR,      /**< anything else */
     PROVEN_SYS_FS_OPEN_NOT_EMPTY,  /**< a directory to be removed still holds entries */
-    PROVEN_SYS_FS_OPEN_CROSS_DEVICE /**< a link or rename would have to cross file systems */
+    PROVEN_SYS_FS_OPEN_CROSS_DEVICE, /**< a link or rename would have to cross file systems */
+    PROVEN_SYS_FS_OPEN_IS_LINK,    /**< a link stands at a name the call does not follow (the _at calls) */
+    PROVEN_SYS_FS_OPEN_IS_DIR,     /**< a directory where the call wants anything else */
+    PROVEN_SYS_FS_OPEN_NOT_DIR,    /**< anything else where the call wants a directory */
+    PROVEN_SYS_FS_OPEN_UNSUPPORTED /**< this system or file system does not do it (a no-replace rename) */
 } proven_sys_fs_open_result_t;
 
 /**
@@ -212,6 +216,11 @@ typedef struct {
      * following one can leave the tree it was asked to walk. */
     bool is_symlink;
     size_t size;
+    /* The entry's own identity, as the directory lists it: POSIX d_ino and the directory's st_dev,
+     * Windows the file id and the volume serial number. A link's own, while is_dir and is_regular
+     * follow it (POSIX). */
+    unsigned long long dev;
+    unsigned long long ino;
 } proven_sys_dir_entry_t;
 
 [[nodiscard]]
@@ -312,6 +321,12 @@ typedef struct {
     unsigned long long ino;
     unsigned long long uid;   /* owner id (POSIX st_uid; 0 on Windows) */
     unsigned long long gid;   /* group id (POSIX st_gid; 0 on Windows) */
+    long long atime;          /* last access, seconds; and the rest */
+    unsigned int atime_ns;
+    long long ctime;          /* last change of the file's metadata (POSIX ctime, Windows ChangeTime) */
+    unsigned int ctime_ns;
+    unsigned long long nlink; /* hard links */
+    bool is_link;             /* the name itself is a link (only from a call that does not follow) */
 } proven_sys_fs_stat_t;
 
 /** @brief What a metadata lookup found: the file, nothing, or an error that is not "nothing". */
@@ -365,6 +380,88 @@ bool proven_sys_fs_symlink(const char *target, const char *linkpath);
  */
 [[nodiscard]]
 proven_sys_fs_open_result_t proven_sys_fs_symlink_checked(const char *target, const char *linkpath);
+
+// --- A directory handle and calls under it (RFC-0070 P1) ---
+//
+// `name` is always one component, checked by fs.c before it gets here. Nothing under a handle follows
+// a link at `name`: an open or create refuses it (IS_LINK), a stat reports it, a remove or rename acts
+// on the link itself. Windows reaches these through ntdll's NtCreateFile and NtSetInformationFile,
+// looked up at run time (ntdll is in every process), so a program links nothing new.
+
+typedef struct {
+#if defined(_WIN32) || defined(_WIN64)
+    void *handle;
+#else
+    int fd;
+#endif
+} proven_sys_dirh_t;
+
+/** @brief Open a directory by path; the path's links are followed: the root is the caller's choice. */
+[[nodiscard]]
+proven_sys_dirh_t proven_sys_fs_dirh_open(const char *path, proven_sys_fs_open_result_t *reason);
+
+/** @brief Open the subdirectory `name` of `dir`, not following a link there. */
+[[nodiscard]]
+proven_sys_dirh_t proven_sys_fs_dirh_open_at(proven_sys_dirh_t dir, const char *name, proven_sys_fs_open_result_t *reason);
+
+/** @brief Valid: an open directory handle. */
+[[nodiscard]]
+bool proven_sys_fs_dirh_valid(proven_sys_dirh_t dir);
+
+void proven_sys_fs_dirh_close(proven_sys_dirh_t dir);
+
+/** @brief Open the file `name` of `dir` with proven_sys_fs_mode_t flags; never a link (IS_LINK), never a
+ *         directory (IS_DIR). A truncating open truncates only after the name is known to be no link. */
+[[nodiscard]]
+proven_sys_file_handle_t proven_sys_fs_open_at(proven_sys_dirh_t dir, const char *name, int flags,
+                                               proven_sys_fs_open_result_t *reason);
+
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_mkdir_at(proven_sys_dirh_t dir, const char *name);
+
+/** @brief Remove `name`: a file or a link when `is_dir` is false (IS_DIR for a directory), an empty
+ *         directory when true (NOT_DIR for anything else, a link included; NOT_EMPTY). */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_remove_at(proven_sys_dirh_t dir, const char *name, bool is_dir);
+
+/** @brief Rename `from_name` of `from` to `to_name` of `to`. Without `replace` a taken name is EXISTS,
+ *         decided by the system in the one call; where it cannot be, UNSUPPORTED. */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_rename_at(proven_sys_dirh_t from, const char *from_name,
+                                                    proven_sys_dirh_t to, const char *to_name, bool replace);
+
+/** @brief Stat `name` of `dir` without following it (is_link says when it is one). */
+[[nodiscard]]
+proven_sys_fs_stat_result_t proven_sys_fs_stat_at(proven_sys_dirh_t dir, const char *name, proven_sys_fs_stat_t *out);
+
+[[nodiscard]]
+bool proven_sys_fs_fstat(proven_sys_file_handle_t file, proven_sys_fs_stat_t *out);
+
+[[nodiscard]]
+bool proven_sys_fs_dirh_stat(proven_sys_dirh_t dir, proven_sys_fs_stat_t *out);
+
+/** @brief The times of an open file. A `*_ns` of PROVEN_SYS_FS_TIME_KEEP leaves that time as it is. */
+#define PROVEN_SYS_FS_TIME_KEEP 0xFFFFFFFFu
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_set_times(proven_sys_file_handle_t file, long long atime, unsigned int atime_ns,
+                                                    long long mtime, unsigned int mtime_ns);
+
+/** @brief The times of `name` of `dir` - of a link itself, never of what it points to. */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_set_times_at(proven_sys_dirh_t dir, const char *name, long long atime,
+                                                       unsigned int atime_ns, long long mtime, unsigned int mtime_ns);
+
+/** @brief An iterator over what `dir` holds, from its own position (a fresh open, not a shared one). */
+[[nodiscard]]
+proven_sys_dir_handle_t proven_sys_fs_dir_open_dirh(proven_sys_dirh_t dir);
+
+/**
+ * @brief The name on disk of an open file, as an absolute path in UTF-8, into `out` (NUL-terminated).
+ * @return the length it needs without the NUL - more than `cap - 1` means call again with more room -
+ *         or 0 when the system cannot say (*unsupported set when it never can).
+ */
+[[nodiscard]]
+size_t proven_sys_fs_final_name(proven_sys_file_handle_t file, char *out, size_t cap, bool *unsupported);
 
 // --- Memory Mapping PAL ---
 typedef struct {

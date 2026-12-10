@@ -121,6 +121,7 @@
 #define XCV_ERR_AGAIN PROVEN_ERR_AGAIN
 #define XCV_ERR_BUSY PROVEN_ERR_BUSY
 #define XCV_ERR_CANCELLED PROVEN_ERR_CANCELLED
+#define XCV_ERR_IS_LINK PROVEN_ERR_IS_LINK
 #define XCV_ERR_EOF PROVEN_ERR_EOF
 #define XCV_ERR_EXISTS PROVEN_ERR_EXISTS
 #define XCV_ERR_EXPIRED PROVEN_ERR_EXPIRED
@@ -151,6 +152,7 @@
 #define XCV_FS_LOCK_EXCLUSIVE PROVEN_FS_LOCK_EXCLUSIVE
 #define XCV_FS_LOCK_SHARED PROVEN_FS_LOCK_SHARED
 #define XCV_FS_LOCK_UNLOCK PROVEN_FS_LOCK_UNLOCK
+#define XCV_FS_NAME_MAX PROVEN_FS_NAME_MAX
 #define XCV_FS_PATH_SEP PROVEN_FS_PATH_SEP
 #define XCV_FS_PERM_DEFAULT PROVEN_FS_PERM_DEFAULT
 #define XCV_FS_PERM_GROUP_R PROVEN_FS_PERM_GROUP_R
@@ -163,6 +165,7 @@
 #define XCV_FS_PERM_OWNER_W PROVEN_FS_PERM_OWNER_W
 #define XCV_FS_PERM_OWNER_X PROVEN_FS_PERM_OWNER_X
 #define XCV_FS_READ PROVEN_FS_READ
+#define XCV_FS_TIME_KEEP PROVEN_FS_TIME_KEEP
 #define XCV_FS_TRUNC PROVEN_FS_TRUNC
 #define XCV_FS_TYPE_DIR PROVEN_FS_TYPE_DIR
 #define XCV_FS_TYPE_FILE PROVEN_FS_TYPE_FILE
@@ -728,7 +731,15 @@
 #define xcv_fs_dir_close proven_fs_dir_close
 #define xcv_fs_dir_next proven_fs_dir_next
 #define xcv_fs_dir_open proven_fs_dir_open
+#define xcv_fs_dir_open_dirh proven_fs_dir_open_dirh
+#define xcv_fs_dirh_close proven_fs_dirh_close
+#define xcv_fs_dirh_open proven_fs_dirh_open
+#define xcv_fs_dirh_open_at proven_fs_dirh_open_at
+#define xcv_fs_dirh_stat proven_fs_dirh_stat
+#define xcv_fs_dirh_t proven_fs_dirh_t
 #define xcv_fs_entry_t proven_fs_entry_t
+#define xcv_fs_final_name proven_fs_final_name
+#define xcv_fs_fstat proven_fs_fstat
 #define xcv_fs_handle_t proven_fs_handle_t
 #define xcv_fs_is_absolute proven_fs_is_absolute
 #define xcv_fs_is_staging_name proven_fs_is_staging_name
@@ -739,8 +750,10 @@
 #define xcv_fs_lock_type_t proven_fs_lock_type_t
 #define xcv_fs_mkdir proven_fs_mkdir
 #define xcv_fs_mkdir_all proven_fs_mkdir_all
+#define xcv_fs_mkdir_at proven_fs_mkdir_at
 #define xcv_fs_mode_t proven_fs_mode_t
 #define xcv_fs_open proven_fs_open
+#define xcv_fs_open_at proven_fs_open_at
 #define xcv_fs_perms_t proven_fs_perms_t
 #define xcv_fs_pread proven_fs_pread
 #define xcv_fs_pwrite proven_fs_pwrite
@@ -749,11 +762,16 @@
 #define xcv_fs_read_all_bounded proven_fs_read_all_bounded
 #define xcv_fs_read_all_u8str proven_fs_read_all_u8str
 #define xcv_fs_remove proven_fs_remove
+#define xcv_fs_remove_at proven_fs_remove_at
 #define xcv_fs_rename proven_fs_rename
+#define xcv_fs_rename_at proven_fs_rename_at
 #define xcv_fs_rmdir proven_fs_rmdir
 #define xcv_fs_seek proven_fs_seek
+#define xcv_fs_set_times proven_fs_set_times
+#define xcv_fs_set_times_at proven_fs_set_times_at
 #define xcv_fs_size proven_fs_size
 #define xcv_fs_stat proven_fs_stat
+#define xcv_fs_stat_at proven_fs_stat_at
 #define xcv_fs_stat_t proven_fs_stat_t
 #define xcv_fs_symlink proven_fs_symlink
 #define xcv_fs_sync proven_fs_sync
@@ -765,8 +783,8 @@
 #define xcv_fs_temp_discard proven_fs_temp_discard
 #define xcv_fs_temp_forget proven_fs_temp_forget
 #define xcv_fs_temp_keep proven_fs_temp_keep
-#define xcv_fs_temp_unnamed proven_fs_temp_unnamed
 #define xcv_fs_temp_t proven_fs_temp_t
+#define xcv_fs_temp_unnamed proven_fs_temp_unnamed
 #define xcv_fs_truncate proven_fs_truncate
 #define xcv_fs_type_t proven_fs_type_t
 #define xcv_fs_walk_close proven_fs_walk_close
@@ -1267,6 +1285,7 @@
 #define xcv_result_array_t proven_result_array_t
 #define xcv_result_buf_t proven_result_buf_t
 #define xcv_result_cstr_t proven_result_cstr_t
+#define xcv_result_dirh_t proven_result_dirh_t
 #define xcv_result_f64_t proven_result_f64_t
 #define xcv_result_file_t proven_result_file_t
 #define xcv_result_fs_temp_t proven_result_fs_temp_t

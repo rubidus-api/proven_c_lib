@@ -106,10 +106,10 @@ static int require_header_dir_in_manifest(const char *dir_path) {
 
 int main(void) {
     char *fs = read_text_file("platform/proven_sys_fs.c");
-    require(contains(fs, "if (!fd)"), "Windows directory open checks fd allocation before FindFirstFileW");
+    require(contains(fs, "if (!w) return (proven_sys_dir_handle_t){ .internal = NULL };"), "Windows directory open checks the wide path before CreateFileW");
     require(contains(fs, "if (!wd)"), "Windows directory open checks win_dir allocation before dereference");
-    require(contains(fs, "116444736000000000ULL"), "Windows FILETIME conversion uses the Unix epoch delta");
-    require(contains(fs, "ull.QuadPart < 116444736000000000ULL"), "Windows FILETIME conversion checks pre-1970 underflow");
+    require(contains(fs, "q - 116444736000000000LL"), "Windows FILETIME conversion uses the Unix epoch delta");
+    require(contains(fs, "if (r < 0) { r += 10000000LL; s -= 1; }"), "Windows FILETIME conversion floors a pre-1970 time, nanoseconds kept positive");
     require(contains(fs, "off_t mmap_offset"), "POSIX mmap stores offset in an off_t temporary");
     require(contains(fs, "(size_t)mmap_offset != offset"), "POSIX mmap rejects size_t to off_t truncation");
     require(contains(fs, "FILE_APPEND_DATA"), "Windows append opens with FILE_APPEND_DATA");

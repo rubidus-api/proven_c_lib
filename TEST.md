@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.134.1)
+# proven Test Matrix (v0.135.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 159 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 160 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -347,12 +347,12 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 v0.134.0, 2026-12-09, partial (NFC and NFD; portable code, no platform change): the 15 tests and manual examples whose path names unicode or ex_03, x86-64 15 PASS and i686 15 PASS, 0 FAIL (run again on the final commit, the same). v0.133.1, 2026-12-09: documentation only (the README's opening), no Windows run. v0.133.0, 2026-12-09, partial again (the TLS exporter): the same 49, x86-64 48 PASS and 1 FAIL - `test_unit_http_event`, an idle TLS connection quiet for a second held 1,184 bytes against a bound of 1,152, the exporter's 48 bytes; the bound raised to 1,216 - then the 20 whose path names the event server, x86-64 20 PASS and i686 20 PASS; i686 49 PASS on the first run. v0.132.1, 2026-12-09, again partial (the TLS 1.3 client only), x86-64 49 PASS and i686 49 PASS, 0 FAIL. v0.132.0, 2026-12-08, a partial run (as D-64 for v0.131.0: the release changed TLS and certificate code only, not the platform layer): the 49 tests and manual examples whose path names TLS, QUIC, HTTP/3, certificates, random or the event server, `test_unit_tls_adversary` among them, x86-64 49 PASS and i686 49 PASS, 0 FAIL. The last full run follows.
 
-Last full run, 2026-12-07, Windows 11 test VM (v0.130.0): x86-64 444 PASS, 0 FAIL, 11 SKIP; i686 443 PASS, 0 FAIL, 11 SKIP and one NOCODE (`test_unit_buffer_u8str_basics`: its own output said it passed, no exit code could be read; it passed 5 of 5 when run again). The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
+Last full run, 2026-12-10, Windows 11 test VM (v0.135.0 before one fix): x86-64 446 PASS, 1 FAIL, 11 SKIP and one NOCODE (`test_unit_memory_views`: its own output said it passed, no exit code could be read; it passed with its code when run again); i686 447 PASS, 1 FAIL, 11 SKIP. The FAIL, on both, was `test_unit_fs_dirh` renaming to a one-character name (the rename buffer was sized below the structure Windows expects); after the fix the file-system tests (`fs_`, 20 programs, the link, junction and race sections included) passed on both word sizes - a partial run. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
 ## Test catalog
 
 
-The hosted full run builds and executes 223 registered tests - 223 executables in all. The manual's 224 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 236 test files: the 223 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 224 registered tests - 224 executables in all. The manual's 226 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 237 test files: the 224 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -3014,6 +3014,22 @@ Sub-checks:
 - Refusals: prefixes with a separator, a NUL, a staging name's end or too long, and on Windows what is no name there; a directory that is not there; each allocation failing in turn; nothing made and no memory kept.
 
 Failure tip: inspect the last section of `src/proven/fs.c`.
+
+### `tests/test_unit_fs_dirh` - names under a directory handle
+
+RFC-0070 P1. Every check runs under a temporary root that the test makes and removes; the links point out of it, at a file the test then reads back unchanged.
+
+Sub-checks:
+
+- The root: opened, a file in place of a directory refused, closed twice-safe (a zeroed handle).
+- The name rule: empty, `.`, `..`, a separator, a NUL, invalid UTF-8, 1,024 bytes; on Windows also `\`, `:`, the reserved characters, a control character, a trailing dot or space, and the device names with and without an extension. Nothing is made.
+- Files and directories: made, opened, written and read, removed by kind, the other kind refused, a full directory refused; a listing's `dev` and `ino` equal `proven_fs_stat_at`'s, and two listings of one handle each start at the beginning.
+- Links not followed: a link to a file, to a directory and a dangling one (on Windows also a junction, when the system lets the test make one) - opened in every mode, made over, opened as a directory: `IS_LINK`, and the target untouched; stat reports it; removed and renamed as itself.
+- Rename across two handles: moved, a taken name `EXISTS` without `replace`, replaced with it, a read-only file not replaced.
+- Times: set in seconds and nanoseconds and read back as the file system keeps them, one kept with `PROVEN_FS_TIME_KEEP`, an out-of-range nanosecond count refused; the link count of a hard-linked file; `proven_fs_final_name` ends with the name as stored.
+- The swap race: 4,000 rounds of another thread swapping a directory and a link at one name while this one opens under it; no open ever reaches the target.
+
+Failure tip: inspect the last section of `src/proven/fs.c` (the name rule and the error mapping) and of `platform/proven_sys_fs.c` (the calls per platform).
 
 ### `tests/test_unit_fs_unnamed` - a file with no name, a file's time, processor time
 

@@ -34,7 +34,9 @@ typedef enum {
 /*
  * Raw filesystem helpers do not sanitize untrusted paths, enforce root
  * confinement, or defend against symlink-race TOCTOU. Callers handling
- * untrusted paths must validate them first.
+ * untrusted paths must validate them first - or use the calls under a
+ * directory handle (proven_fs_dirh_t, below), which take one name at a time
+ * and never follow a link at it.
  */
 
 typedef enum {
@@ -330,6 +332,19 @@ typedef struct {
      * walk it straight out of the tree it was asked about.
      */
     bool is_symlink;
+
+    /**
+     * @brief The entry's own identity as the directory lists it (since v0.135.0): on POSIX the entry's
+     *        inode number (d_ino) and the directory's device, on Windows the file id and the volume
+     *        serial number - the `dev` and `ino` proven_fs_stat_at gives for that name.
+     *
+     * A link's own, not its target's. Compare them with proven_fs_fstat of what you opened to know it is
+     * this entry and not another name for it (a case-folded or 8.3 name on Windows). On POSIX `ino` is
+     * what the directory says, which differs from the stat of the name at a mount point and on some
+     * union file systems.
+     */
+    unsigned long long dev;
+    unsigned long long ino;
 } proven_fs_dir_entry_t;
 
 /**
@@ -573,6 +588,14 @@ typedef struct {
     unsigned long long uid;   /* owner id: POSIX st_uid; 0 on Windows (no uid/gid) */
     unsigned long long gid;   /* group id: POSIX st_gid; 0 on Windows */
     proven_u32 modified_ns;   /* nanoseconds past `modified_at`, 0 to 999,999,999, as fine as the file system keeps */
+    /* Since v0.135.0 (RFC-0070): */
+    proven_i64 accessed_at;   /* last access, seconds since 1970 - as the file system keeps it (often lazily) */
+    proven_u32 accessed_ns;
+    proven_i64 changed_at;    /* last change to the file's metadata: POSIX ctime, Windows ChangeTime */
+    proven_u32 changed_ns;
+    unsigned long long links; /* hard links to the file */
+    bool is_link;             /* the name is a link: only proven_fs_stat_at says so - the other forms follow, or
+                                 have an open file, which is never a link */
 } proven_fs_stat_t;
 
 /**
@@ -889,5 +912,153 @@ proven_result_file_t proven_fs_temp_unnamed(proven_allocator_t scratch, proven_u
  *         Windows what GetTempPath2 says. Not made, and not checked. */
 [[nodiscard]]
 proven_result_u8str_t proven_fs_temp_dir(proven_allocator_t alloc);
+
+// -------------------------------------------------------------
+// A directory handle, and one name at a time under it (RFC-0070 P1)
+// -------------------------------------------------------------
+/*
+ * For a program handed names by others - a file server, an archive extractor: it opens a root it
+ * chose, and then opens, makes, removes, renames and inspects one NAME at a time under that handle.
+ * Nothing under the handle follows a link at the name, and there is no window between "is this a
+ * link?" and the open, because the open itself refuses one.
+ *
+ * THE NAME RULE, before any system call, on every platform: `name` is one component - not empty, not
+ * `.` or `..`, no `/`, no NUL, valid UTF-8 (PROVEN_ERR_INVALID_ENCODING), at most
+ * PROVEN_FS_NAME_MAX bytes (PROVEN_ERR_OUT_OF_BOUNDS). On Windows also no `\`, `:` (a stream),
+ * `*?"<>|` or control character, no trailing `.` or space, and not a device name (CON, PRN, AUX,
+ * NUL, COM1-9, LPT1-9, with or without an extension): Windows would make those, through these calls,
+ * as names no other program can reach. Anything else is PROVEN_ERR_INVALID_ARG.
+ *
+ * THE LINK RULE: a symlink, a junction or any other reparse point at `name` is never followed.
+ * Opening it (as a file or a directory) or making something where it stands is PROVEN_ERR_IS_LINK;
+ * proven_fs_stat_at reports it (`is_link`); removing it, renaming it and setting its times act on the
+ * link itself, which follows nothing. The links in the path given to proven_fs_dirh_open are followed:
+ * the root is the caller's choice.
+ *
+ * A name that holds the other kind - a directory where a file is wanted, or the reverse - is
+ * PROVEN_ERR_INVALID_STATE. The calls take no allocator: the name is copied to the stack.
+ *
+ * On macOS these are the POSIX calls, built and run by no one here (no machine, B-035).
+ */
+
+/** @brief The longest name the calls under a directory handle take, in bytes. */
+#define PROVEN_FS_NAME_MAX ((proven_size_t)1023)
+
+/** @brief An open directory: a place to open names under, not an iterator (proven_fs_dir_t is that). */
+typedef struct {
+    union {
+        void *ptr;
+        int   fd;
+    } internal;
+} proven_fs_dirh_t;
+
+typedef struct {
+    proven_err_t     err;
+    proven_fs_dirh_t value;
+} proven_result_dirh_t;
+
+/**
+ * @brief Open the directory at `path`, following links in it.
+ * @return PROVEN_ERR_NOT_FOUND, PROVEN_ERR_PERMISSION, PROVEN_ERR_INVALID_STATE when it is not a
+ *         directory, PROVEN_ERR_IO otherwise. Close it with proven_fs_dirh_close.
+ */
+[[nodiscard]]
+proven_result_dirh_t proven_fs_dirh_open(proven_allocator_t scratch, proven_u8str_view_t path);
+
+/** @brief Open the subdirectory `name` of `dir`: PROVEN_ERR_IS_LINK for a link there. */
+[[nodiscard]]
+proven_result_dirh_t proven_fs_dirh_open_at(proven_fs_dirh_t dir, proven_u8str_view_t name);
+
+/** @brief Close it. A zeroed handle from a failed open is nothing to do. */
+void proven_fs_dirh_close(proven_fs_dirh_t dir);
+
+/**
+ * @brief Open the file `name` of `dir` with the modes of proven_fs_open.
+ *
+ * A link at `name` is PROVEN_ERR_IS_LINK - with PROVEN_FS_CREATE_NEW too, and with
+ * PROVEN_FS_TRUNC nothing is truncated; a directory is PROVEN_ERR_INVALID_STATE. Otherwise the
+ * results of proven_fs_open. The file is closed with proven_fs_close as any other.
+ */
+[[nodiscard]]
+proven_result_file_t proven_fs_open_at(proven_fs_dirh_t dir, proven_u8str_view_t name, proven_fs_mode_t mode);
+
+/** @brief Make the directory `name` in `dir`. PROVEN_ERR_EXISTS when the name is taken - by a link,
+ *         PROVEN_ERR_IS_LINK. */
+[[nodiscard]]
+proven_err_t proven_fs_mkdir_at(proven_fs_dirh_t dir, proven_u8str_view_t name);
+
+/**
+ * @brief Remove `name` from `dir`: with `kind` PROVEN_FS_TYPE_FILE a file or a link (the link, never
+ *        its target); with PROVEN_FS_TYPE_DIR an empty directory.
+ * @return PROVEN_ERR_INVALID_STATE when the name holds the other kind, or a directory is not empty;
+ *         PROVEN_ERR_INVALID_ARG for another `kind`; PROVEN_ERR_PERMISSION as proven_fs_remove (Windows
+ *         will not remove a read-only file).
+ */
+[[nodiscard]]
+proven_err_t proven_fs_remove_at(proven_fs_dirh_t dir, proven_u8str_view_t name, proven_fs_type_t kind);
+
+/**
+ * @brief Rename `from_name` of `from` to `to_name` of `to` (the same handle twice is fine).
+ *
+ * With `replace` an existing `to_name` is replaced, as proven_fs_rename does, and under the same rule:
+ * a file whose owner-write bit is clear is not replaced (PROVEN_ERR_PERMISSION). Without it a taken
+ * `to_name` is PROVEN_ERR_EXISTS, decided by the system in the same step as the rename - where the
+ * system or file system cannot do that, PROVEN_ERR_UNSUPPORTED, never a check followed by a rename.
+ * A link at `from_name` is renamed itself. Different file systems: PROVEN_ERR_UNSUPPORTED.
+ */
+[[nodiscard]]
+proven_err_t proven_fs_rename_at(proven_fs_dirh_t from, proven_u8str_view_t from_name,
+                                 proven_fs_dirh_t to, proven_u8str_view_t to_name, bool replace);
+
+/** @brief Metadata of `name` in `dir`, never following it: a link is reported as one (`is_link`, its
+ *         `type` PROVEN_FS_TYPE_OTHER). PROVEN_ERR_NOT_FOUND when the name is not there. */
+[[nodiscard]]
+proven_err_t proven_fs_stat_at(proven_fs_dirh_t dir, proven_u8str_view_t name, proven_fs_stat_t *out);
+
+/** @brief Metadata of an open file. */
+[[nodiscard]]
+proven_err_t proven_fs_fstat(proven_file_t file, proven_fs_stat_t *out);
+
+/** @brief Metadata of the directory a handle holds. */
+[[nodiscard]]
+proven_err_t proven_fs_dirh_stat(proven_fs_dirh_t dir, proven_fs_stat_t *out);
+
+/** @brief A `*_ns` argument of the set-times calls that leaves that time as it is. */
+#define PROVEN_FS_TIME_KEEP 0xFFFFFFFFu
+
+/**
+ * @brief Set the access and modification times of an open file, in seconds since 1970 and nanoseconds
+ *        (0 to 999,999,999, or PROVEN_FS_TIME_KEEP to leave that one).
+ *
+ * The file system keeps what it can: Windows in units of 100 ns, FAT in 2 s. Reading them back gives
+ * what was kept. PROVEN_ERR_INVALID_ARG for a nanosecond count out of range.
+ */
+[[nodiscard]]
+proven_err_t proven_fs_set_times(proven_file_t file, proven_i64 atime, proven_u32 atime_ns,
+                                 proven_i64 mtime, proven_u32 mtime_ns);
+
+/** @brief The same for `name` in `dir`, without opening it: a link's own times, never its target's. */
+[[nodiscard]]
+proven_err_t proven_fs_set_times_at(proven_fs_dirh_t dir, proven_u8str_view_t name, proven_i64 atime,
+                                    proven_u32 atime_ns, proven_i64 mtime, proven_u32 mtime_ns);
+
+/**
+ * @brief List what `dir` holds, as proven_fs_dir_open lists a path: an iterator of its own, from the
+ *        start, which does not move the handle and outlives nothing (close it before the handle).
+ */
+[[nodiscard]]
+proven_result_dir_t proven_fs_dir_open_dirh(proven_fs_dirh_t dir);
+
+/**
+ * @brief The name on disk of an open file, as an absolute path: the names as the file system stores
+ *        them, so a file opened by a case-folded or (Windows) 8.3 short name answers with its real name.
+ *
+ * Linux reads /proc/self/fd (a file removed since says so, as Linux writes it: " (deleted)"); macOS asks
+ * F_GETPATH; Windows GetFinalPathNameByHandleW, without its `\\?\` prefix. PROVEN_ERR_UNSUPPORTED on
+ * a system with none of these, PROVEN_ERR_IO when the system cannot say (no /proc). The string is
+ * `alloc`'s.
+ */
+[[nodiscard]]
+proven_result_u8str_t proven_fs_final_name(proven_allocator_t alloc, proven_file_t file);
 
 #endif /* PROVEN_FS_H */

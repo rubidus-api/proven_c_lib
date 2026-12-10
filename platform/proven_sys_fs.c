@@ -20,6 +20,7 @@
 #if defined(_WIN32) || defined(_WIN64)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <winternl.h>                  /* UNICODE_STRING, OBJECT_ATTRIBUTES: the calls under a handle */
 #include <string.h>
 #include <direct.h>
 #include <io.h>
@@ -34,6 +35,27 @@
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
+#include <limits.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
+#endif
+
+#if !defined(_WIN32) && !defined(_WIN64)
+/* A directory iterator: the stream, and its directory's device, which every entry it lists shares
+ * (read once at the open, not once per entry). */
+typedef struct { DIR *d; unsigned long long dev; } posix_dir_t;
+
+static proven_sys_dir_handle_t posix_dir_wrap(DIR *d) {
+    if (!d) return (proven_sys_dir_handle_t){ .internal = NULL };
+    posix_dir_t *pd = malloc(sizeof *pd);
+    if (!pd) { closedir(d); return (proven_sys_dir_handle_t){ .internal = NULL }; }
+    struct stat st;
+    pd->d = d;
+    pd->dev = (dirfd(d) >= 0 && fstat(dirfd(d), &st) == 0) ? (unsigned long long)st.st_dev : 0;
+    return (proven_sys_dir_handle_t){ .internal = pd };
+}
+#define POSIX_DIR(h) (((posix_dir_t *)(h).internal)->d)
 #endif
 
 // Internal helper for UTF-8 to Wide conversion on Windows
@@ -698,51 +720,54 @@ bool proven_sys_fs_rmdir(const char *path) {
     return proven_sys_fs_rmdir_checked(path) == PROVEN_SYS_FS_OPEN_OK;
 }
 
-proven_sys_dir_handle_t proven_sys_fs_dir_open(const char *path) {
 #if defined(_WIN32) || defined(_WIN64)
-    wchar_t *wpath_orig = utf8_to_wide_alloc(path);
-    if (!wpath_orig) return (proven_sys_dir_handle_t){ .internal = NULL };
-    
-    size_t len = (size_t)lstrlenW(wpath_orig);
-    wchar_t *wpath = HeapAlloc(GetProcessHeap(), 0, (len + 3) * sizeof(wchar_t));
-    if (!wpath) {
-        HeapFree(GetProcessHeap(), 0, wpath_orig);
-        return (proven_sys_dir_handle_t){ .internal = NULL };
-    }
-    lstrcpyW(wpath, wpath_orig);
-    lstrcatW(wpath, L"\\*");
-    HeapFree(GetProcessHeap(), 0, wpath_orig);
+/* A directory listing on Windows: a handle read in blocks of FILE_ID_BOTH_DIR_INFO, which carries each
+ * entry's file id; the volume serial number is the directory's, read once. */
+#define WIN_DIR_BUF 65536u
+typedef struct {
+    HANDLE h;
+    unsigned long long dev;
+    bool first, done, ids;
+    const unsigned char *entry;   /* the next entry in buf, or NULL: read the next block */
+    char *utf8_name;
+    size_t utf8_cap;
+    _Alignas(8) unsigned char buf[WIN_DIR_BUF];
+} win_dir_t;
 
-    WIN32_FIND_DATAW *fd = HeapAlloc(GetProcessHeap(), 0, sizeof(WIN32_FIND_DATAW));
-    if (!fd) {
-        HeapFree(GetProcessHeap(), 0, wpath);
-        return (proven_sys_dir_handle_t){ .internal = NULL };
-    }
-
-    HANDLE h = FindFirstFileW(wpath, fd);
-    HeapFree(GetProcessHeap(), 0, wpath);
-    if (h == INVALID_HANDLE_VALUE) {
-        HeapFree(GetProcessHeap(), 0, fd);
-        return (proven_sys_dir_handle_t){ .internal = NULL };
-    }
-    // We store the handle and the first result
-    struct win_dir { HANDLE h; WIN32_FIND_DATAW fd; bool first; char *utf8_name; size_t utf8_cap; };
-    struct win_dir *wd = HeapAlloc(GetProcessHeap(), 0, sizeof(struct win_dir));
-    if (!wd) {
-        FindClose(h);
-        HeapFree(GetProcessHeap(), 0, fd);
-        return (proven_sys_dir_handle_t){ .internal = NULL };
-    }
+static proven_sys_dir_handle_t win_dir_from_handle(HANDLE h) {
+    win_dir_t *wd = HeapAlloc(GetProcessHeap(), 0, sizeof *wd);
+    if (!wd) { CloseHandle(h); return (proven_sys_dir_handle_t){ .internal = NULL }; }
+    BY_HANDLE_FILE_INFORMATION info;
     wd->h = h;
-    wd->fd = *fd;
+    wd->dev = GetFileInformationByHandle(h, &info) ? (unsigned long long)info.dwVolumeSerialNumber : 0;
     wd->first = true;
+    wd->done = false;
+    wd->ids = true;
+    wd->entry = NULL;
     wd->utf8_name = NULL;
     wd->utf8_cap = 0;
-    HeapFree(GetProcessHeap(), 0, fd);
-    return (proven_sys_dir_handle_t){ .internal = (void*)wd };
+    return (proven_sys_dir_handle_t){ .internal = wd };
+}
+#endif
+
+proven_sys_dir_handle_t proven_sys_fs_dir_open(const char *path) {
+#if defined(_WIN32) || defined(_WIN64)
+    /* By handle, not FindFirstFileW: the handle's listing carries each entry's file id (RFC-0070 Q5). */
+    wchar_t *w = utf8_to_wide_alloc(path);
+    if (!w) return (proven_sys_dir_handle_t){ .internal = NULL };
+    HANDLE h = CreateFileW(w, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    HeapFree(GetProcessHeap(), 0, w);
+    if (h == INVALID_HANDLE_VALUE) return (proven_sys_dir_handle_t){ .internal = NULL };
+    FILE_ATTRIBUTE_TAG_INFO t;
+    if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &t, sizeof t) || !(t.FileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        CloseHandle(h);   /* backup semantics opens a file as well: a file is not a directory to list */
+        return (proven_sys_dir_handle_t){ .internal = NULL };
+    }
+    return win_dir_from_handle(h);
 #else
-    DIR *d = opendir(path);
-    return (proven_sys_dir_handle_t){ .internal = (void*)d };
+    return posix_dir_wrap(opendir(path));
 #endif
 }
 
@@ -752,8 +777,7 @@ proven_sys_dir_handle_t proven_sys_fs_dir_open_at(proven_sys_dir_handle_t parent
     return (proven_sys_dir_handle_t){ .internal = NULL };
 #else
     if (!parent.internal || !name) return (proven_sys_dir_handle_t){ .internal = NULL };
-    DIR *pd = (DIR *)parent.internal;
-    int pfd = dirfd(pd);
+    int pfd = dirfd(POSIX_DIR(parent));
     if (pfd < 0) return (proven_sys_dir_handle_t){ .internal = NULL };
 
     /* O_NOFOLLOW is the whole point: if `name` is a symlink now (whatever it was when it
@@ -763,7 +787,7 @@ proven_sys_dir_handle_t proven_sys_fs_dir_open_at(proven_sys_dir_handle_t parent
 
     DIR *d = fdopendir(fd);
     if (!d) { close(fd); return (proven_sys_dir_handle_t){ .internal = NULL }; }
-    return (proven_sys_dir_handle_t){ .internal = (void *)d };
+    return posix_dir_wrap(d);
 #endif
 }
 
@@ -781,8 +805,7 @@ bool proven_sys_fs_dir_ids(proven_sys_dir_handle_t handle, unsigned long long *d
     return false;
 #else
     if (!handle.internal) return false;
-    DIR *d = (DIR *)handle.internal;
-    int fd = dirfd(d);
+    int fd = dirfd(POSIX_DIR(handle));
     if (fd < 0) return false;
     struct stat st;
     if (fstat(fd, &st) != 0) return false;
@@ -795,74 +818,85 @@ bool proven_sys_fs_dir_ids(proven_sys_dir_handle_t handle, unsigned long long *d
 void proven_sys_fs_dir_close(proven_sys_dir_handle_t handle) {
     if (!handle.internal) return;
 #if defined(_WIN32) || defined(_WIN64)
-    struct win_dir { HANDLE h; WIN32_FIND_DATAW fd; bool first; char *utf8_name; size_t utf8_cap; } *wd = handle.internal;
-    FindClose(wd->h);
+    win_dir_t *wd = handle.internal;
+    CloseHandle(wd->h);
     if (wd->utf8_name) HeapFree(GetProcessHeap(), 0, wd->utf8_name);
     HeapFree(GetProcessHeap(), 0, wd);
 #else
-    closedir((DIR*)handle.internal);
+    closedir(POSIX_DIR(handle));
+    free(handle.internal);
 #endif
 }
 
 int proven_sys_fs_dir_step(proven_sys_dir_handle_t handle, proven_sys_dir_entry_t *out_entry) {
     if (!handle.internal || !out_entry) return -1;
 #if defined(_WIN32) || defined(_WIN64)
-    struct win_dir { HANDLE h; WIN32_FIND_DATAW fd; bool first; char *utf8_name; size_t utf8_cap; } *wd = handle.internal;
-    if (!wd->first) {
-        if (!FindNextFileW(wd->h, &wd->fd)) {
-            return (GetLastError() == ERROR_NO_MORE_FILES) ? 0 : -1;
-        }
-    }
-    wd->first = false;
-
-    // Skip . and ..
-    while (wd->fd.cFileName[0] == L'.') {
-        if (wd->fd.cFileName[1] == L'\0' || (wd->fd.cFileName[1] == L'.' && wd->fd.cFileName[2] == L'\0')) {
-            if (!FindNextFileW(wd->h, &wd->fd)) {
-                return (GetLastError() == ERROR_NO_MORE_FILES) ? 0 : -1;
-            }
-            continue;
-        }
-        break;
-    }
-
-    out_entry->is_symlink = (wd->fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-    out_entry->is_dir = (wd->fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    out_entry->is_regular = !out_entry->is_dir && !out_entry->is_symlink;
-    uint64_t sz = ((uint64_t)wd->fd.nFileSizeHigh << 32) | wd->fd.nFileSizeLow;
-    if (sz > (uint64_t)PROVEN_SIZE_MAX) out_entry->size = PROVEN_SIZE_MAX;
-    else out_entry->size = (size_t)sz;
-
-    /* Convert back from UTF-16 to UTF-8. WC_ERR_INVALID_CHARS: NTFS allows a lone surrogate
-     * in a name, and without the flag it became U+FFFD - a name that, opened, reaches a
-     * different file or none (RFC-0009 D-003). Such an entry is reported, not renamed. */
-    int required_size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wd->fd.cFileName, -1, NULL, 0, NULL, NULL);
-    if (required_size <= 0) {
-        if (GetLastError() == ERROR_NO_UNICODE_TRANSLATION) {
-            out_entry->name = NULL;
-            return 2;
-        }
-        return -1; // Conversion failed
-    } else {
-        if (!wd->utf8_name || wd->utf8_cap < (size_t)required_size) {
-            if (wd->utf8_name) HeapFree(GetProcessHeap(), 0, wd->utf8_name);
-            wd->utf8_name = HeapAlloc(GetProcessHeap(), 0, (size_t)required_size);
-            wd->utf8_cap = (size_t)required_size;
-        }
-        if (wd->utf8_name) {
-            int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wd->fd.cFileName, -1, wd->utf8_name, required_size, NULL, NULL);
-            if (n <= 0) {
+    win_dir_t *wd = handle.internal;
+    for (;;) {
+        if (!wd->entry) {
+            if (wd->done) return 0;
+            const FILE_INFO_BY_HANDLE_CLASS cls = wd->ids ? (wd->first ? FileIdBothDirectoryRestartInfo : FileIdBothDirectoryInfo)
+                                                          : (wd->first ? FileFullDirectoryRestartInfo : FileFullDirectoryInfo);
+            if (!GetFileInformationByHandleEx(wd->h, cls, wd->buf, WIN_DIR_BUF)) {
+                const DWORD e = GetLastError();
+                if (e == ERROR_NO_MORE_FILES) { wd->done = true; return 0; }
+                /* A file system without the id class (some network ones): the same listing without ids. */
+                if (wd->ids && wd->first && (e == ERROR_INVALID_PARAMETER || e == ERROR_NOT_SUPPORTED || e == ERROR_INVALID_LEVEL)) {
+                    wd->ids = false;
+                    continue;
+                }
                 return -1;
-            } else {
-                out_entry->name = wd->utf8_name;
             }
-        } else {
-            return -1; // Allocation failed
+            wd->first = false;
+            wd->entry = wd->buf;
         }
+        const unsigned char *e = wd->entry;
+        ULONG next, attrs, name_bytes;
+        LARGE_INTEGER eof, id = { 0 };
+        const WCHAR *name;
+        if (wd->ids) {
+            const FILE_ID_BOTH_DIR_INFO *x = (const FILE_ID_BOTH_DIR_INFO *)e;
+            next = x->NextEntryOffset; attrs = x->FileAttributes; eof = x->EndOfFile; id = x->FileId;
+            name = x->FileName; name_bytes = x->FileNameLength;
+        } else {
+            const FILE_FULL_DIR_INFO *x = (const FILE_FULL_DIR_INFO *)e;
+            next = x->NextEntryOffset; attrs = x->FileAttributes; eof = x->EndOfFile;
+            name = x->FileName; name_bytes = x->FileNameLength;
+        }
+        wd->entry = next ? e + next : NULL;
+        const int wlen = (int)(name_bytes / sizeof(WCHAR));   /* counted, not terminated */
+        if ((wlen == 1 && name[0] == L'.') || (wlen == 2 && name[0] == L'.' && name[1] == L'.')) continue;
+
+        out_entry->is_symlink = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        out_entry->is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        out_entry->is_regular = !out_entry->is_dir && !out_entry->is_symlink;
+        const uint64_t sz = (uint64_t)eof.QuadPart;
+        out_entry->size = out_entry->is_dir ? 0 : sz > (uint64_t)PROVEN_SIZE_MAX ? PROVEN_SIZE_MAX : (size_t)sz;
+        out_entry->dev = wd->dev;
+        out_entry->ino = (unsigned long long)id.QuadPart;
+
+        /* UTF-16 to UTF-8 with WC_ERR_INVALID_CHARS: NTFS allows a lone surrogate in a name, and without
+         * the flag it became U+FFFD - a name that, opened, reaches a different file or none (RFC-0009
+         * D-003). Such an entry is reported, not renamed. */
+        const int need = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name, wlen, NULL, 0, NULL, NULL);
+        if (need <= 0) {
+            if (GetLastError() == ERROR_NO_UNICODE_TRANSLATION) { out_entry->name = NULL; return 2; }
+            return -1;
+        }
+        if (!wd->utf8_name || wd->utf8_cap < (size_t)need + 1) {
+            if (wd->utf8_name) HeapFree(GetProcessHeap(), 0, wd->utf8_name);
+            wd->utf8_name = HeapAlloc(GetProcessHeap(), 0, (size_t)need + 1);
+            wd->utf8_cap = wd->utf8_name ? (size_t)need + 1 : 0;
+            if (!wd->utf8_name) return -1;
+        }
+        if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name, wlen, wd->utf8_name, need, NULL, NULL) != need) return -1;
+        wd->utf8_name[need] = '\0';
+        out_entry->name = wd->utf8_name;
+        return 1;
     }
-    return 1;
 #else
-    DIR *d = (DIR*)handle.internal;
+    DIR *d = POSIX_DIR(handle);
+    const unsigned long long dir_dev = ((posix_dir_t *)handle.internal)->dev;
     struct dirent *entry;
     /* readdir() returns NULL for both end-of-directory and failure. errno is the only
      * thing that tells them apart, and it is only meaningful if we clear it first. */
@@ -872,7 +906,9 @@ int proven_sys_fs_dir_step(proven_sys_dir_handle_t handle, proven_sys_dir_entry_
             if (entry->d_name[1] == '\0' || (entry->d_name[1] == '.' && entry->d_name[2] == '\0')) continue;
         }
         out_entry->name = entry->d_name;
-        
+        out_entry->dev = dir_dev;
+        out_entry->ino = (unsigned long long)entry->d_ino;
+
         struct stat st;
         /*
          * FOLLOW the symlink, the way stat() does.
@@ -1027,6 +1063,45 @@ bool proven_sys_fs_lock(proven_sys_file_handle_t handle, int type, bool wait) {
     return proven_sys_fs_lock_checked(handle, type, wait) == PROVEN_SYS_FS_OPEN_OK;
 }
 
+#if !defined(_WIN32) && !defined(_WIN64)
+/* One struct stat into the platform's record: the path form, the _at form and the handle forms
+ * all answer through here. False for a regular file too large for size_t. */
+static bool posix_fill_stat(const struct stat *st, proven_sys_fs_stat_t *out) {
+    if (S_ISREG(st->st_mode)) {
+        if (st->st_size < 0 || (uintmax_t)st->st_size > (uintmax_t)PROVEN_SIZE_MAX) return false;
+        out->size = (size_t)st->st_size;
+    } else {
+        out->size = 0;
+    }
+    out->is_dir = S_ISDIR(st->st_mode);
+    out->is_regular = S_ISREG(st->st_mode) != 0;
+    out->is_link = S_ISLNK(st->st_mode) != 0;
+    out->mode = (unsigned int)st->st_mode;
+    out->mtime = (long long)st->st_mtime;
+    out->atime = (long long)st->st_atime;
+    out->ctime = (long long)st->st_ctime;
+#if defined(__APPLE__)
+    out->mtime_ns = (unsigned int)st->st_mtimespec.tv_nsec;
+    out->atime_ns = (unsigned int)st->st_atimespec.tv_nsec;
+    out->ctime_ns = (unsigned int)st->st_ctimespec.tv_nsec;
+#else
+    out->mtime_ns = (unsigned int)st->st_mtim.tv_nsec;
+    out->atime_ns = (unsigned int)st->st_atim.tv_nsec;
+    out->ctime_ns = (unsigned int)st->st_ctim.tv_nsec;
+#endif
+    out->dev = (unsigned long long)st->st_dev;
+    out->ino = (unsigned long long)st->st_ino;
+    out->uid = (unsigned long long)st->st_uid;
+    out->gid = (unsigned long long)st->st_gid;
+    out->nlink = (unsigned long long)st->st_nlink;
+    return true;
+}
+#endif
+
+#if defined(_WIN32) || defined(_WIN64)
+static bool pv_fill_stat(HANDLE h, proven_sys_fs_stat_t *out);   /* with the calls under a handle, below */
+#endif
+
 proven_sys_fs_stat_result_t proven_sys_fs_stat_checked(const char *path, proven_sys_fs_stat_t *out_stat) {
     if (!path || !out_stat) return PROVEN_SYS_FS_STAT_ERROR;
 #if defined(_WIN32) || defined(_WIN64)
@@ -1050,43 +1125,12 @@ proven_sys_fs_stat_result_t proven_sys_fs_stat_checked(const char *path, proven_
             ? PROVEN_SYS_FS_STAT_NOT_FOUND : PROVEN_SYS_FS_STAT_ERROR;
     }
 
-    BY_HANDLE_FILE_INFORMATION info;
-    if (!GetFileInformationByHandle(h, &info)) {
-        CloseHandle(h);
-        return PROVEN_SYS_FS_STAT_ERROR;
-    }
+    /* One record for every stat form (RFC-0070): pv_fill_stat, with the access and change times and
+     * the link count. Opened following a link, so is_link is false here. */
+    const bool filled = pv_fill_stat(h, out_stat);
     CloseHandle(h);
-
-    out_stat->is_dir = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    out_stat->is_regular = !out_stat->is_dir &&
-        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
-    if (out_stat->is_dir) {
-        out_stat->size = 0;
-    } else {
-        uint64_t sz = ((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
-        if (sz > (uint64_t)PROVEN_SIZE_MAX) return PROVEN_SYS_FS_STAT_ERROR;
-        out_stat->size = (size_t)sz;
-    }
-    out_stat->mode = out_stat->is_dir ? 0755u : 0644u;
-    if (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) out_stat->mode &= (unsigned int)~0222u;
-    
-    // Convert FILETIME to Unix timestamp. Pre-1970 values are represented
-    // as negative seconds instead of underflowing the unsigned subtraction.
-    ULARGE_INTEGER ull;
-    ull.LowPart = info.ftLastWriteTime.dwLowDateTime;
-    ull.HighPart = info.ftLastWriteTime.dwHighDateTime;
-    if (ull.QuadPart < 116444736000000000ULL) {
-        out_stat->mtime = -(long long)((116444736000000000ULL - ull.QuadPart + 9999999ULL) / 10000000ULL);
-    } else {
-        out_stat->mtime = (long long)((ull.QuadPart - 116444736000000000ULL) / 10000000ULL);
-    }
-    /* 1970 is a whole second of FILETIME: the part below one is the same on both sides of it. */
-    out_stat->mtime_ns = (unsigned int)(ull.QuadPart % 10000000ULL) * 100u;
-
-    out_stat->dev = (unsigned long long)info.dwVolumeSerialNumber;
-    out_stat->ino = ((unsigned long long)info.nFileIndexHigh << 32) | (unsigned long long)info.nFileIndexLow;
-    out_stat->uid = 0;   /* Windows has no POSIX uid/gid; see proven_fs_stat_t docs */
-    out_stat->gid = 0;
+    if (!filled) return PROVEN_SYS_FS_STAT_ERROR;
+    out_stat->is_link = false;
     return PROVEN_SYS_FS_STAT_OK;
 #else
     struct stat st;
@@ -1096,29 +1140,7 @@ proven_sys_fs_stat_result_t proven_sys_fs_stat_checked(const char *path, proven_
         return (errno == ENOENT || errno == ENOTDIR)
             ? PROVEN_SYS_FS_STAT_NOT_FOUND : PROVEN_SYS_FS_STAT_ERROR;
     }
-    
-    if (S_ISREG(st.st_mode)) {
-        if (st.st_size < 0) return PROVEN_SYS_FS_STAT_ERROR;
-        if ((uintmax_t)st.st_size > (uintmax_t)PROVEN_SIZE_MAX) return PROVEN_SYS_FS_STAT_ERROR;
-        out_stat->size = (size_t)st.st_size;
-    } else {
-        out_stat->size = 0;
-    }
-    
-    out_stat->is_dir = S_ISDIR(st.st_mode);
-    out_stat->is_regular = S_ISREG(st.st_mode) != 0;
-    out_stat->mode = (unsigned int)st.st_mode;
-    out_stat->mtime = (long long)st.st_mtime;
-#if defined(__APPLE__)
-    out_stat->mtime_ns = (unsigned int)st.st_mtimespec.tv_nsec;
-#else
-    out_stat->mtime_ns = (unsigned int)st.st_mtim.tv_nsec;
-#endif
-    out_stat->dev = (unsigned long long)st.st_dev;
-    out_stat->ino = (unsigned long long)st.st_ino;
-    out_stat->uid = (unsigned long long)st.st_uid;
-    out_stat->gid = (unsigned long long)st.st_gid;
-    return PROVEN_SYS_FS_STAT_OK;
+    return posix_fill_stat(&st, out_stat) ? PROVEN_SYS_FS_STAT_OK : PROVEN_SYS_FS_STAT_ERROR;
 #endif
 }
 
@@ -1319,3 +1341,629 @@ bool proven_sys_fs_sync(void *ptr, size_t size) {
     return msync(ptr, size, MS_SYNC) == 0;
 #endif
 }
+
+/* ===========================================================================================
+ * A directory handle and calls under it (RFC-0070 P1). POSIX: the *at calls with O_NOFOLLOW; a
+ * refusal is then classified by looking at the name without following it, because the errno a
+ * system gives for "a link was there" differs (ELOOP, EMLINK, ENOTDIR with O_DIRECTORY).
+ * =========================================================================================== */
+#if !defined(_WIN32) && !defined(_WIN64)
+
+#define DIRH_NONE ((proven_sys_dirh_t){ .fd = -1 })
+
+/* What `name` of `dfd` is, not following it: 'l' a link, 'd' a directory, 'o' anything else, 0 nothing
+ * (or it could not be told). */
+static char posix_kind_at(int dfd, const char *name) {
+    struct stat st;
+    if (fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) return 0;
+    return S_ISLNK(st.st_mode) ? 'l' : S_ISDIR(st.st_mode) ? 'd' : 'o';
+}
+
+bool proven_sys_fs_dirh_valid(proven_sys_dirh_t dir) { return dir.fd > 0; }
+
+/* Never fd 0 for a directory handle: fs.c reads a zeroed handle as "none". A program that closed stdin
+ * gets 0 from the next open, so that one is moved up. */
+static proven_sys_dirh_t posix_dirh(int fd) {
+    if (fd == 0) {
+        int moved = fcntl(fd, F_DUPFD_CLOEXEC, 1);
+        (void)close(fd);
+        fd = moved;
+    }
+    return (proven_sys_dirh_t){ .fd = fd };
+}
+
+proven_sys_dirh_t proven_sys_fs_dirh_open(const char *path, proven_sys_fs_open_result_t *reason) {
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd >= 0) {
+        proven_sys_dirh_t h = posix_dirh(fd);
+        *reason = h.fd > 0 ? PROVEN_SYS_FS_OPEN_OK : PROVEN_SYS_FS_OPEN_ERROR;
+        return h;
+    }
+    int e = errno;
+    struct stat st;
+    /* ENOTDIR is both "a component on the way is not a directory" and "the last one is not": ask. */
+    if (e == ENOTDIR && stat(path, &st) == 0 && !S_ISDIR(st.st_mode)) *reason = PROVEN_SYS_FS_OPEN_NOT_DIR;
+    else *reason = open_reason(e);
+    return DIRH_NONE;
+}
+
+proven_sys_dirh_t proven_sys_fs_dirh_open_at(proven_sys_dirh_t dir, const char *name, proven_sys_fs_open_result_t *reason) {
+    int fd = openat(dir.fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0) {
+        proven_sys_dirh_t h = posix_dirh(fd);
+        *reason = h.fd > 0 ? PROVEN_SYS_FS_OPEN_OK : PROVEN_SYS_FS_OPEN_ERROR;
+        return h;
+    }
+    int e = errno;
+    char k = posix_kind_at(dir.fd, name);
+    *reason = k == 'l' ? PROVEN_SYS_FS_OPEN_IS_LINK : k == 'o' ? PROVEN_SYS_FS_OPEN_NOT_DIR : open_reason(e);
+    return DIRH_NONE;
+}
+
+void proven_sys_fs_dirh_close(proven_sys_dirh_t dir) {
+    if (dir.fd >= 0) (void)close(dir.fd);
+}
+
+proven_sys_file_handle_t proven_sys_fs_open_at(proven_sys_dirh_t dir, const char *name, int flags,
+                                               proven_sys_fs_open_result_t *reason) {
+    const bool wants_read = (flags & PROVEN_SYS_FS_READ) != 0;
+    const bool wants_write = (flags & (PROVEN_SYS_FS_WRITE | PROVEN_SYS_FS_APPEND)) != 0;
+    int o = (wants_read && wants_write) ? O_RDWR : wants_write ? O_WRONLY : O_RDONLY;
+    if (flags & PROVEN_SYS_FS_APPEND) o |= O_APPEND;
+    if (flags & PROVEN_SYS_FS_CREATE_NEW) o |= O_CREAT | O_EXCL;
+    else if (flags & PROVEN_SYS_FS_CREATE) o |= O_CREAT;
+    /* O_NOFOLLOW refuses a link at `name` before O_TRUNC can touch anything. */
+    if (flags & PROVEN_SYS_FS_TRUNC) o |= O_TRUNC;
+    int fd = openat(dir.fd, name, o | O_NOFOLLOW | O_CLOEXEC, (flags & PROVEN_SYS_FS_PRIVATE) ? 0600 : 0666);
+    if (fd < 0) {
+        int e = errno;
+        char k = posix_kind_at(dir.fd, name);
+        *reason = k == 'l' ? PROVEN_SYS_FS_OPEN_IS_LINK
+                : (e == EISDIR || k == 'd') ? PROVEN_SYS_FS_OPEN_IS_DIR : open_reason(e);
+        return (proven_sys_file_handle_t){ .fd = -1 };
+    }
+    struct stat st;
+    const bool known = fstat(fd, &st) == 0;
+    if (!known || S_ISDIR(st.st_mode)) {   /* a read-only open of a directory succeeds */
+        int e = errno;
+        (void)close(fd);
+        *reason = known ? PROVEN_SYS_FS_OPEN_IS_DIR : open_reason(e);
+        return (proven_sys_file_handle_t){ .fd = -1 };
+    }
+    *reason = PROVEN_SYS_FS_OPEN_OK;
+    return (proven_sys_file_handle_t){ .fd = fd };
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_mkdir_at(proven_sys_dirh_t dir, const char *name) {
+    if (mkdirat(dir.fd, name, 0777) == 0) return PROVEN_SYS_FS_OPEN_OK;
+    int e = errno;
+    if (e == EEXIST && posix_kind_at(dir.fd, name) == 'l') return PROVEN_SYS_FS_OPEN_IS_LINK;
+    return path_refusal(e);
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_remove_at(proven_sys_dirh_t dir, const char *name, bool is_dir) {
+    if (unlinkat(dir.fd, name, is_dir ? AT_REMOVEDIR : 0) == 0) return PROVEN_SYS_FS_OPEN_OK;
+    int e = errno;
+    char k = posix_kind_at(dir.fd, name);
+    if (!is_dir && k == 'd') return PROVEN_SYS_FS_OPEN_IS_DIR;          /* EISDIR, or EPERM on some */
+    if (is_dir && (k == 'l' || k == 'o')) return PROVEN_SYS_FS_OPEN_NOT_DIR;
+    if (e == EEXIST || e == ENOTEMPTY) return PROVEN_SYS_FS_OPEN_NOT_EMPTY;  /* POSIX allows either */
+    return path_refusal(e);
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_rename_at(proven_sys_dirh_t from, const char *from_name,
+                                                    proven_sys_dirh_t to, const char *to_name, bool replace) {
+    int r;
+    if (replace) {
+        r = renameat(from.fd, from_name, to.fd, to_name);
+    } else {
+#if defined(__linux__) && defined(SYS_renameat2)
+        r = (int)syscall(SYS_renameat2, from.fd, from_name, to.fd, to_name, 1u /* RENAME_NOREPLACE */);
+        if (r != 0 && (errno == EINVAL || errno == ENOSYS)) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+        r = renameatx_np(from.fd, from_name, to.fd, to_name, RENAME_EXCL);
+        if (r != 0 && (errno == ENOTSUP || errno == EINVAL)) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+#else
+        /* No system call that refuses a taken name in the same step: checking first and renaming
+         * after would be the race this API exists to close. */
+        return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+#endif
+    }
+    if (r == 0) return PROVEN_SYS_FS_OPEN_OK;
+    int e = errno;
+    if (e == EEXIST) return replace ? PROVEN_SYS_FS_OPEN_NOT_EMPTY : PROVEN_SYS_FS_OPEN_EXISTS;
+    if (e == ENOTEMPTY) return PROVEN_SYS_FS_OPEN_NOT_EMPTY;
+    if (e == EISDIR) return PROVEN_SYS_FS_OPEN_IS_DIR;
+    if (e == ENOTDIR && posix_kind_at(from.fd, from_name) != 0) return PROVEN_SYS_FS_OPEN_NOT_DIR;
+    return path_refusal(e);
+}
+
+proven_sys_fs_stat_result_t proven_sys_fs_stat_at(proven_sys_dirh_t dir, const char *name, proven_sys_fs_stat_t *out) {
+    struct stat st;
+    if (fstatat(dir.fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+        return (errno == ENOENT || errno == ENOTDIR) ? PROVEN_SYS_FS_STAT_NOT_FOUND : PROVEN_SYS_FS_STAT_ERROR;
+    return posix_fill_stat(&st, out) ? PROVEN_SYS_FS_STAT_OK : PROVEN_SYS_FS_STAT_ERROR;
+}
+
+bool proven_sys_fs_fstat(proven_sys_file_handle_t file, proven_sys_fs_stat_t *out) {
+    struct stat st;
+    return file.fd >= 0 && fstat(file.fd, &st) == 0 && posix_fill_stat(&st, out);
+}
+
+bool proven_sys_fs_dirh_stat(proven_sys_dirh_t dir, proven_sys_fs_stat_t *out) {
+    struct stat st;
+    return dir.fd >= 0 && fstat(dir.fd, &st) == 0 && posix_fill_stat(&st, out);
+}
+
+static void posix_times(struct timespec ts[2], long long as, unsigned int ans, long long ms, unsigned int mns) {
+    ts[0].tv_sec = (time_t)as;
+    ts[0].tv_nsec = ans == PROVEN_SYS_FS_TIME_KEEP ? UTIME_OMIT : (long)ans;
+    ts[1].tv_sec = (time_t)ms;
+    ts[1].tv_nsec = mns == PROVEN_SYS_FS_TIME_KEEP ? UTIME_OMIT : (long)mns;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_set_times(proven_sys_file_handle_t file, long long atime, unsigned int atime_ns,
+                                                    long long mtime, unsigned int mtime_ns) {
+    struct timespec ts[2];
+    posix_times(ts, atime, atime_ns, mtime, mtime_ns);
+    return futimens(file.fd, ts) == 0 ? PROVEN_SYS_FS_OPEN_OK : path_refusal(errno);
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_set_times_at(proven_sys_dirh_t dir, const char *name, long long atime,
+                                                       unsigned int atime_ns, long long mtime, unsigned int mtime_ns) {
+    struct timespec ts[2];
+    posix_times(ts, atime, atime_ns, mtime, mtime_ns);
+    return utimensat(dir.fd, name, ts, AT_SYMLINK_NOFOLLOW) == 0 ? PROVEN_SYS_FS_OPEN_OK : path_refusal(errno);
+}
+
+proven_sys_dir_handle_t proven_sys_fs_dir_open_dirh(proven_sys_dirh_t dir) {
+    /* Not dup(): a duplicate shares the directory's read position, so a second listing would start
+     * where the first stopped. "." opened again is a description of its own. */
+    int fd = openat(dir.fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return (proven_sys_dir_handle_t){ .internal = NULL };
+    DIR *d = fdopendir(fd);
+    if (!d) { (void)close(fd); return (proven_sys_dir_handle_t){ .internal = NULL }; }
+    return posix_dir_wrap(d);
+}
+
+size_t proven_sys_fs_final_name(proven_sys_file_handle_t file, char *out, size_t cap, bool *unsupported) {
+    *unsupported = false;
+    if (file.fd < 0) return 0;
+#if defined(__linux__)
+    char link[64];
+    (void)snprintf(link, sizeof link, "/proc/self/fd/%d", file.fd);
+    /* readlink does not say how long the name is when it does not fit: give it room and ask again. */
+    char buf[4096];
+    ssize_t n = readlink(link, buf, sizeof buf);
+    if (n <= 0) return 0;
+    if ((size_t)n >= sizeof buf) {
+        for (size_t room = sizeof buf * 2; room <= ((size_t)1 << 20); room *= 2) {
+            char *big = malloc(room);
+            if (!big) return 0;
+            n = readlink(link, big, room);
+            if (n > 0 && (size_t)n < room) {
+                if ((size_t)n < cap) { memcpy(out, big, (size_t)n); out[n] = '\0'; }
+                free(big);
+                return (size_t)n;
+            }
+            free(big);
+            if (n <= 0) return 0;
+        }
+        return 0;
+    }
+    if ((size_t)n < cap) { memcpy(out, buf, (size_t)n); out[n] = '\0'; }
+    return (size_t)n;
+#elif defined(__APPLE__) && defined(F_GETPATH)
+    char buf[PATH_MAX];
+    if (fcntl(file.fd, F_GETPATH, buf) == -1) return 0;
+    size_t n = strlen(buf);
+    if (n < cap) memcpy(out, buf, n + 1);
+    return n;
+#else
+    (void)out; (void)cap;
+    *unsupported = true;
+    return 0;
+#endif
+}
+
+#else /* Windows */
+
+/*
+ * Windows. The calls under a handle are ntdll's NtCreateFile (RootDirectory: the handle; the name: one
+ * component) and NtSetInformationFile, found at run time - ntdll is mapped into every process, and a
+ * program linking this library then links nothing new. Every open says FILE_OPEN_REPARSE_POINT, so a
+ * reparse point (a symlink, a junction, any other) is opened as itself and refused when it is one.
+ *
+ * Measured on Windows 11, x86-64 and i686 (RFC-0070 probe, 2026-12-10): a file opened this way works with
+ * ReadFile, WriteFile and the positioned reads; FILE_OVERWRITE_IF with FILE_OPEN_REPARSE_POINT turns a
+ * symlink into an empty regular file - so a truncating open opens without truncating, checks that the
+ * name is no link, and truncates through the handle; FILE_CREATE over a link is a name collision; the
+ * Ex rename and disposition classes work with a RootDirectory; an empty name relative to a directory is
+ * a fresh handle on it (ReOpenFile refuses a directory); `nul` and `a.` are made as names under a root.
+ */
+typedef NTSTATUS (NTAPI *pv_NtCreateFile_t)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PLARGE_INTEGER,
+                                            ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+typedef NTSTATUS (NTAPI *pv_NtSetInformationFile_t)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, ULONG);
+typedef ULONG (NTAPI *pv_RtlNtStatusToDosError_t)(NTSTATUS);
+static pv_NtCreateFile_t pv_NtCreateFile;
+static pv_NtSetInformationFile_t pv_NtSetInformationFile;
+static pv_RtlNtStatusToDosError_t pv_RtlNtStatusToDosError;
+static INIT_ONCE pv_nt_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK pv_nt_load(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once; (void)param; (void)ctx;
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    if (!nt) return TRUE;
+    pv_NtCreateFile = (pv_NtCreateFile_t)(void *)GetProcAddress(nt, "NtCreateFile");
+    pv_NtSetInformationFile = (pv_NtSetInformationFile_t)(void *)GetProcAddress(nt, "NtSetInformationFile");
+    pv_RtlNtStatusToDosError = (pv_RtlNtStatusToDosError_t)(void *)GetProcAddress(nt, "RtlNtStatusToDosError");
+    return TRUE;
+}
+static bool pv_nt(void) {
+    (void)InitOnceExecuteOnce(&pv_nt_once, pv_nt_load, NULL, NULL);
+    return pv_NtCreateFile && pv_NtSetInformationFile && pv_RtlNtStatusToDosError;
+}
+
+#define PV_ST_COLLISION        ((NTSTATUS)0xC0000035L)
+#define PV_ST_NAME_NOT_FOUND   ((NTSTATUS)0xC0000034L)
+#define PV_ST_PATH_NOT_FOUND   ((NTSTATUS)0xC000003AL)
+#define PV_ST_IS_A_DIRECTORY   ((NTSTATUS)0xC00000BAL)
+#define PV_ST_NOT_A_DIRECTORY  ((NTSTATUS)0xC0000103L)
+#define PV_ST_INVALID_PARAM    ((NTSTATUS)0xC000000DL)
+#define PV_ST_NOT_SUPPORTED    ((NTSTATUS)0xC00000BBL)
+#define PV_ST_INVALID_CLASS    ((NTSTATUS)0xC0000003L)
+#define PV_FILE_OPEN           1u
+#define PV_FILE_CREATE         2u
+#define PV_FILE_OPEN_IF        3u
+#define PV_DIRECTORY_FILE      0x00000001u
+#define PV_SYNC_NONALERT       0x00000020u
+#define PV_NON_DIRECTORY_FILE  0x00000040u
+#define PV_OPEN_REPARSE_POINT  0x00200000u
+
+static proven_sys_fs_open_result_t pv_reason(NTSTATUS st) {
+    if (st == PV_ST_COLLISION) return PROVEN_SYS_FS_OPEN_EXISTS;
+    if (st == PV_ST_NAME_NOT_FOUND || st == PV_ST_PATH_NOT_FOUND) return PROVEN_SYS_FS_OPEN_NOT_FOUND;
+    if (st == PV_ST_IS_A_DIRECTORY) return PROVEN_SYS_FS_OPEN_IS_DIR;
+    if (st == PV_ST_NOT_A_DIRECTORY) return PROVEN_SYS_FS_OPEN_NOT_DIR;
+    const DWORD e = pv_RtlNtStatusToDosError(st);
+    SetLastError(e);
+    return path_refusal(e);   /* ACCESS_DENIED (a read-only file deleted), SHARING, DIR_NOT_EMPTY, NOT_SAME_DEVICE */
+}
+
+/* The name (checked by fs.c: one component, at most 1,023 bytes of UTF-8) as UTF-16 on the stack. */
+typedef struct { wchar_t w[1024]; USHORT bytes; } pv_name_t;
+static bool pv_name(const char *name, pv_name_t *out) {
+    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, out->w, 1024);
+    if (n <= 0) return false;
+    out->bytes = (USHORT)((n - 1) * (int)sizeof(wchar_t));
+    return true;
+}
+
+/* NtCreateFile relative to `root`: share everything (as proven_fs_open), synchronous, a reparse point as
+ * itself, the name compared without case as Win32 does. */
+static HANDLE pv_open(HANDLE root, const wchar_t *name, USHORT bytes, ACCESS_MASK access, ULONG disposition,
+                      ULONG options, NTSTATUS *status) {
+    UNICODE_STRING us;
+    us.Buffer = (PWSTR)name;
+    us.Length = bytes;
+    us.MaximumLength = bytes;
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE, root, NULL);
+    IO_STATUS_BLOCK io;
+    HANDLE h = NULL;
+    *status = pv_NtCreateFile(&h, access | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, disposition,
+                              options | PV_SYNC_NONALERT | PV_OPEN_REPARSE_POINT, NULL, 0);
+    return *status >= 0 ? h : NULL;
+}
+
+static DWORD pv_attrs(HANDLE h) {
+    FILE_ATTRIBUTE_TAG_INFO t;
+    return GetFileInformationByHandleEx(h, FileAttributeTagInfo, &t, sizeof t) ? t.FileAttributes : INVALID_FILE_ATTRIBUTES;
+}
+
+/* What `name` of `dir` is, not following it: 'l' a link, 'd' a directory, 'o' anything else, 0 nothing. */
+static char pv_kind_at(HANDLE dir, const pv_name_t *n) {
+    NTSTATUS st;
+    HANDLE h = pv_open(dir, n->w, n->bytes, FILE_READ_ATTRIBUTES, PV_FILE_OPEN, 0, &st);
+    if (!h) return 0;
+    const DWORD a = pv_attrs(h);
+    CloseHandle(h);
+    if (a == INVALID_FILE_ATTRIBUTES) return 0;
+    return (a & FILE_ATTRIBUTE_REPARSE_POINT) ? 'l' : (a & FILE_ATTRIBUTE_DIRECTORY) ? 'd' : 'o';
+}
+
+/* FILE_RENAME_INFORMATION(_EX): a ULONG of flags (the older class: a BOOLEAN in its first byte), the
+ * target's directory, the name. */
+typedef struct { ULONG flags; HANDLE root; ULONG bytes; WCHAR name[1024]; } pv_rename_t;
+
+/* FILETIME counts (100 ns since 1601) and seconds plus nanoseconds since 1970. */
+static void pv_split(long long q, long long *sec, unsigned int *ns) {
+    const long long d = q - 116444736000000000LL;
+    long long s = d / 10000000LL, r = d % 10000000LL;
+    if (r < 0) { r += 10000000LL; s -= 1; }
+    *sec = s;
+    *ns = (unsigned int)r * 100u;
+}
+static bool pv_join(long long sec, unsigned int ns, LARGE_INTEGER *out) {
+    if (sec < -11644473600LL || sec > 910692730085LL) return false;   /* 1601 .. 30828 */
+    out->QuadPart = (sec + 11644473600LL) * 10000000LL + (long long)(ns / 100u);
+    return true;
+}
+
+/* An open handle's record: the path form, the _at form and the handle forms all answer through here. */
+static bool pv_fill_stat(HANDLE h, proven_sys_fs_stat_t *out) {
+    BY_HANDLE_FILE_INFORMATION info;
+    FILE_BASIC_INFO basic;
+    if (!GetFileInformationByHandle(h, &info) || !GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof basic)) return false;
+    out->is_link = (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    out->is_dir = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    out->is_regular = !out->is_dir && !out->is_link;
+    /* A reparse point that is no link (dedup, a cloud placeholder) keeps its size, as before RFC-0070:
+     * only a directory reads as 0. */
+    if (out->is_dir) {
+        out->size = 0;
+    } else {
+        const uint64_t sz = ((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+        if (sz > (uint64_t)PROVEN_SIZE_MAX) return false;
+        out->size = (size_t)sz;
+    }
+    out->mode = out->is_dir ? 0755u : 0644u;
+    if (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) out->mode &= (unsigned int)~0222u;
+    pv_split(basic.LastWriteTime.QuadPart, &out->mtime, &out->mtime_ns);
+    pv_split(basic.LastAccessTime.QuadPart, &out->atime, &out->atime_ns);
+    pv_split(basic.ChangeTime.QuadPart, &out->ctime, &out->ctime_ns);
+    out->dev = (unsigned long long)info.dwVolumeSerialNumber;
+    out->ino = ((unsigned long long)info.nFileIndexHigh << 32) | (unsigned long long)info.nFileIndexLow;
+    out->uid = 0;
+    out->gid = 0;
+    out->nlink = (unsigned long long)info.nNumberOfLinks;
+    return true;
+}
+
+bool proven_sys_fs_dirh_valid(proven_sys_dirh_t dir) { return dir.handle != NULL; }
+
+proven_sys_dirh_t proven_sys_fs_dirh_open(const char *path, proven_sys_fs_open_result_t *reason) {
+    wchar_t *w = utf8_to_wide_alloc(path);
+    if (!w) { *reason = PROVEN_SYS_FS_OPEN_ERROR; return (proven_sys_dirh_t){ 0 }; }
+    HANDLE h = CreateFileW(w, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    const DWORD e = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    HeapFree(GetProcessHeap(), 0, w);
+    if (h == INVALID_HANDLE_VALUE) { *reason = open_reason(e); return (proven_sys_dirh_t){ 0 }; }
+    const DWORD a = pv_attrs(h);
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) {   /* backup semantics opens a file too */
+        CloseHandle(h);
+        *reason = a == INVALID_FILE_ATTRIBUTES ? PROVEN_SYS_FS_OPEN_ERROR : PROVEN_SYS_FS_OPEN_NOT_DIR;
+        return (proven_sys_dirh_t){ 0 };
+    }
+    *reason = PROVEN_SYS_FS_OPEN_OK;
+    return (proven_sys_dirh_t){ .handle = h };
+}
+
+proven_sys_dirh_t proven_sys_fs_dirh_open_at(proven_sys_dirh_t dir, const char *name, proven_sys_fs_open_result_t *reason) {
+    pv_name_t n;
+    if (!pv_nt() || !pv_name(name, &n)) { *reason = PROVEN_SYS_FS_OPEN_ERROR; return (proven_sys_dirh_t){ 0 }; }
+    NTSTATUS st;
+    HANDLE h = pv_open((HANDLE)dir.handle, n.w, n.bytes, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+                       PV_FILE_OPEN, PV_DIRECTORY_FILE, &st);
+    if (!h) {
+        *reason = pv_kind_at((HANDLE)dir.handle, &n) == 'l' ? PROVEN_SYS_FS_OPEN_IS_LINK : pv_reason(st);
+        return (proven_sys_dirh_t){ 0 };
+    }
+    const DWORD a = pv_attrs(h);
+    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        CloseHandle(h);
+        *reason = a == INVALID_FILE_ATTRIBUTES ? PROVEN_SYS_FS_OPEN_ERROR : PROVEN_SYS_FS_OPEN_IS_LINK;
+        return (proven_sys_dirh_t){ 0 };
+    }
+    *reason = PROVEN_SYS_FS_OPEN_OK;
+    return (proven_sys_dirh_t){ .handle = h };
+}
+
+void proven_sys_fs_dirh_close(proven_sys_dirh_t dir) {
+    if (dir.handle) CloseHandle((HANDLE)dir.handle);
+}
+
+proven_sys_file_handle_t proven_sys_fs_open_at(proven_sys_dirh_t dir, const char *name, int flags,
+                                               proven_sys_fs_open_result_t *reason) {
+    pv_name_t n;
+    if (!pv_nt() || !pv_name(name, &n)) { *reason = PROVEN_SYS_FS_OPEN_ERROR; return (proven_sys_file_handle_t){ 0 }; }
+    ACCESS_MASK access = FILE_READ_ATTRIBUTES;
+    if (flags & PROVEN_SYS_FS_READ) access |= GENERIC_READ;
+    if (flags & PROVEN_SYS_FS_APPEND) access |= FILE_APPEND_DATA;
+    else if (flags & (PROVEN_SYS_FS_WRITE | PROVEN_SYS_FS_TRUNC)) access |= GENERIC_WRITE;
+    /* Never an overwriting disposition: it would replace a link at the name before it could be refused. */
+    const ULONG disposition = (flags & PROVEN_SYS_FS_CREATE_NEW) ? PV_FILE_CREATE
+                            : (flags & PROVEN_SYS_FS_CREATE) ? PV_FILE_OPEN_IF : PV_FILE_OPEN;
+    NTSTATUS st;
+    HANDLE h = pv_open((HANDLE)dir.handle, n.w, n.bytes, access, disposition, PV_NON_DIRECTORY_FILE, &st);
+    if (!h) {
+        const char k = pv_kind_at((HANDLE)dir.handle, &n);
+        *reason = k == 'l' ? PROVEN_SYS_FS_OPEN_IS_LINK : k == 'd' ? PROVEN_SYS_FS_OPEN_IS_DIR : pv_reason(st);
+        return (proven_sys_file_handle_t){ 0 };
+    }
+    const DWORD a = pv_attrs(h);
+    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        CloseHandle(h);
+        *reason = a == INVALID_FILE_ATTRIBUTES ? PROVEN_SYS_FS_OPEN_ERROR : PROVEN_SYS_FS_OPEN_IS_LINK;
+        return (proven_sys_file_handle_t){ 0 };
+    }
+    if (flags & PROVEN_SYS_FS_TRUNC) {
+        FILE_END_OF_FILE_INFO eof;
+        eof.EndOfFile.QuadPart = 0;
+        if (!SetFileInformationByHandle(h, FileEndOfFileInfo, &eof, sizeof eof)) {
+            const DWORD e = GetLastError();
+            CloseHandle(h);
+            *reason = open_reason(e);
+            return (proven_sys_file_handle_t){ 0 };
+        }
+    }
+    *reason = PROVEN_SYS_FS_OPEN_OK;
+    return (proven_sys_file_handle_t){ .handle = h };
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_mkdir_at(proven_sys_dirh_t dir, const char *name) {
+    pv_name_t n;
+    if (!pv_nt() || !pv_name(name, &n)) return PROVEN_SYS_FS_OPEN_ERROR;
+    NTSTATUS st;
+    HANDLE h = pv_open((HANDLE)dir.handle, n.w, n.bytes, FILE_LIST_DIRECTORY, PV_FILE_CREATE, PV_DIRECTORY_FILE, &st);
+    if (h) { CloseHandle(h); return PROVEN_SYS_FS_OPEN_OK; }
+    if (pv_kind_at((HANDLE)dir.handle, &n) == 'l') return PROVEN_SYS_FS_OPEN_IS_LINK;
+    /* A name taken by a file answers "not a directory" with FILE_CREATE: it is taken all the same. */
+    return st == PV_ST_IS_A_DIRECTORY || st == PV_ST_NOT_A_DIRECTORY ? PROVEN_SYS_FS_OPEN_EXISTS : pv_reason(st);
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_remove_at(proven_sys_dirh_t dir, const char *name, bool is_dir) {
+    pv_name_t n;
+    if (!pv_nt() || !pv_name(name, &n)) return PROVEN_SYS_FS_OPEN_ERROR;
+    NTSTATUS st;
+    HANDLE h = pv_open((HANDLE)dir.handle, n.w, n.bytes, DELETE | FILE_READ_ATTRIBUTES, PV_FILE_OPEN, 0, &st);
+    if (!h) return pv_reason(st);
+    const DWORD a = pv_attrs(h);
+    proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
+    if (a == INVALID_FILE_ATTRIBUTES) why = PROVEN_SYS_FS_OPEN_ERROR;
+    else if (a & FILE_ATTRIBUTE_REPARSE_POINT) { if (is_dir) why = PROVEN_SYS_FS_OPEN_NOT_DIR; }   /* a link goes as a file */
+    else if ((a & FILE_ATTRIBUTE_DIRECTORY) && !is_dir) why = PROVEN_SYS_FS_OPEN_IS_DIR;
+    else if (!(a & FILE_ATTRIBUTE_DIRECTORY) && is_dir) why = PROVEN_SYS_FS_OPEN_NOT_DIR;
+    if (why == PROVEN_SYS_FS_OPEN_OK) {
+        IO_STATUS_BLOCK io;
+        ULONG ex = 0x1u | 0x2u;   /* FILE_DISPOSITION_DELETE | FILE_DISPOSITION_POSIX_SEMANTICS */
+        st = pv_NtSetInformationFile(h, &io, &ex, sizeof ex, 64 /* FileDispositionInformationEx */);
+        if (st == PV_ST_INVALID_PARAM || st == PV_ST_NOT_SUPPORTED || st == PV_ST_INVALID_CLASS) {
+            BOOLEAN del = TRUE;   /* older Windows, FAT: the name goes at the last close */
+            st = pv_NtSetInformationFile(h, &io, &del, sizeof del, 13 /* FileDispositionInformation */);
+        }
+        if (st < 0) why = pv_reason(st);
+    }
+    CloseHandle(h);
+    return why;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_rename_at(proven_sys_dirh_t from, const char *from_name,
+                                                    proven_sys_dirh_t to, const char *to_name, bool replace) {
+    pv_name_t f, t;
+    if (!pv_nt() || !pv_name(from_name, &f) || !pv_name(to_name, &t)) return PROVEN_SYS_FS_OPEN_ERROR;
+    NTSTATUS st;
+    HANDLE h = pv_open((HANDLE)from.handle, f.w, f.bytes, DELETE | FILE_READ_ATTRIBUTES, PV_FILE_OPEN, 0, &st);
+    if (!h) return pv_reason(st);
+    pv_rename_t r;
+    memset(&r, 0, sizeof r);
+    r.flags = 0x2u | (replace ? 0x1u : 0u);   /* POSIX_SEMANTICS | REPLACE_IF_EXISTS */
+    r.root = (HANDLE)to.handle;
+    r.bytes = t.bytes;
+    memcpy(r.name, t.w, t.bytes);
+    /* The whole buffer, not offsetof(name) + bytes: the system wants at least the declared structure
+     * (FileName[1], padded), so a one-character name sized exactly is STATUS_INFO_LENGTH_MISMATCH -
+     * measured: "h" failed where "h2" did not. FileNameLength says how much of it is the name. */
+    const ULONG size = (ULONG)sizeof r;
+    IO_STATUS_BLOCK io;
+    st = pv_NtSetInformationFile(h, &io, &r, size, 65 /* FileRenameInformationEx */);
+    if (st == PV_ST_INVALID_PARAM || st == PV_ST_NOT_SUPPORTED || st == PV_ST_INVALID_CLASS) {
+        r.flags = replace ? 1u : 0u;   /* the older class: ReplaceIfExists in the first byte */
+        st = pv_NtSetInformationFile(h, &io, &r, size, 10 /* FileRenameInformation */);
+    }
+    CloseHandle(h);
+    if (st >= 0) return PROVEN_SYS_FS_OPEN_OK;
+    if (st == PV_ST_COLLISION) return replace ? PROVEN_SYS_FS_OPEN_DENIED : PROVEN_SYS_FS_OPEN_EXISTS;
+    return pv_reason(st);
+}
+
+proven_sys_fs_stat_result_t proven_sys_fs_stat_at(proven_sys_dirh_t dir, const char *name, proven_sys_fs_stat_t *out) {
+    pv_name_t n;
+    if (!pv_nt() || !pv_name(name, &n)) return PROVEN_SYS_FS_STAT_ERROR;
+    NTSTATUS st;
+    HANDLE h = pv_open((HANDLE)dir.handle, n.w, n.bytes, FILE_READ_ATTRIBUTES, PV_FILE_OPEN, 0, &st);
+    if (!h) return (st == PV_ST_NAME_NOT_FOUND || st == PV_ST_PATH_NOT_FOUND) ? PROVEN_SYS_FS_STAT_NOT_FOUND : PROVEN_SYS_FS_STAT_ERROR;
+    const bool ok = pv_fill_stat(h, out);
+    CloseHandle(h);
+    return ok ? PROVEN_SYS_FS_STAT_OK : PROVEN_SYS_FS_STAT_ERROR;
+}
+
+bool proven_sys_fs_fstat(proven_sys_file_handle_t file, proven_sys_fs_stat_t *out) {
+    return file.handle && pv_fill_stat((HANDLE)file.handle, out);
+}
+
+bool proven_sys_fs_dirh_stat(proven_sys_dirh_t dir, proven_sys_fs_stat_t *out) {
+    return dir.handle && pv_fill_stat((HANDLE)dir.handle, out);
+}
+
+/* Zero in a FILE_BASIC_INFO time means "leave it". */
+static bool pv_times(FILE_BASIC_INFO *b, long long as, unsigned int ans, long long ms, unsigned int mns) {
+    memset(b, 0, sizeof *b);
+    if (ans != PROVEN_SYS_FS_TIME_KEEP && !pv_join(as, ans, &b->LastAccessTime)) return false;
+    if (mns != PROVEN_SYS_FS_TIME_KEEP && !pv_join(ms, mns, &b->LastWriteTime)) return false;
+    return true;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_set_times(proven_sys_file_handle_t file, long long atime, unsigned int atime_ns,
+                                                    long long mtime, unsigned int mtime_ns) {
+    FILE_BASIC_INFO b;
+    if (!pv_times(&b, atime, atime_ns, mtime, mtime_ns)) return PROVEN_SYS_FS_OPEN_ERROR;
+    if (SetFileInformationByHandle((HANDLE)file.handle, FileBasicInfo, &b, sizeof b)) return PROVEN_SYS_FS_OPEN_OK;
+    DWORD e = GetLastError();
+    if (e == ERROR_ACCESS_DENIED) {
+        /* A file opened only to read may not write its attributes through that handle; POSIX lets its
+         * owner set the times anyway. Ask for that one right on a handle of its own. */
+        HANDLE w = ReOpenFile((HANDLE)file.handle, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+        if (w != INVALID_HANDLE_VALUE) {
+            const BOOL ok = SetFileInformationByHandle(w, FileBasicInfo, &b, sizeof b);
+            e = ok ? 0 : GetLastError();
+            CloseHandle(w);
+            if (ok) return PROVEN_SYS_FS_OPEN_OK;
+        }
+    }
+    return path_refusal(e);
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_set_times_at(proven_sys_dirh_t dir, const char *name, long long atime,
+                                                       unsigned int atime_ns, long long mtime, unsigned int mtime_ns) {
+    pv_name_t n;
+    FILE_BASIC_INFO b;
+    if (!pv_nt() || !pv_name(name, &n) || !pv_times(&b, atime, atime_ns, mtime, mtime_ns)) return PROVEN_SYS_FS_OPEN_ERROR;
+    NTSTATUS st;
+    HANDLE h = pv_open((HANDLE)dir.handle, n.w, n.bytes, FILE_WRITE_ATTRIBUTES | FILE_READ_ATTRIBUTES, PV_FILE_OPEN, 0, &st);
+    if (!h) return pv_reason(st);
+    const BOOL ok = SetFileInformationByHandle(h, FileBasicInfo, &b, sizeof b);
+    const DWORD e = ok ? 0 : GetLastError();
+    CloseHandle(h);
+    return ok ? PROVEN_SYS_FS_OPEN_OK : path_refusal(e);
+}
+
+proven_sys_dir_handle_t proven_sys_fs_dir_open_dirh(proven_sys_dirh_t dir) {
+    if (!pv_nt()) return (proven_sys_dir_handle_t){ .internal = NULL };
+    NTSTATUS st;
+    /* The empty name relative to the directory: a handle of its own, so this listing has its own place. */
+    HANDLE h = pv_open((HANDLE)dir.handle, L"", 0, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | FILE_TRAVERSE,
+                       PV_FILE_OPEN, PV_DIRECTORY_FILE, &st);
+    if (!h) return (proven_sys_dir_handle_t){ .internal = NULL };
+    return win_dir_from_handle(h);
+}
+
+size_t proven_sys_fs_final_name(proven_sys_file_handle_t file, char *out, size_t cap, bool *unsupported) {
+    *unsupported = false;
+    if (!file.handle) return 0;
+    const DWORD need = GetFinalPathNameByHandleW((HANDLE)file.handle, NULL, 0, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (need == 0) return 0;
+    wchar_t *w = HeapAlloc(GetProcessHeap(), 0, ((size_t)need + 1) * sizeof(wchar_t));
+    if (!w) return 0;
+    const DWORD got = GetFinalPathNameByHandleW((HANDLE)file.handle, w, need + 1, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    size_t result = 0;
+    if (got > 0 && got <= need) {
+        /* \\?\C:\x -> C:\x; \\?\UNC\server\share -> \\server\share */
+        const wchar_t *v = w;
+        int len = (int)got;
+        if (len >= 8 && wcsncmp(w, L"\\\\?\\UNC\\", 8) == 0) { w[6] = L'\\'; v = w + 6; len -= 6; }
+        else if (len >= 4 && wcsncmp(w, L"\\\\?\\", 4) == 0) { v = w + 4; len -= 4; }
+        const int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, v, len, NULL, 0, NULL, NULL);
+        if (n > 0) {
+            result = (size_t)n;
+            if (result < cap && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, v, len, out, n, NULL, NULL) == n) out[n] = '\0';
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, w);
+    return result;
+}
+
+#endif

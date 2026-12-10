@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) — **Proven C library v0.134.1** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-v0.134.1.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.134.1/proven_c_lib-manual-v0.134.1-ko.pdf)
+**한국어** | [English](README.md) — **Proven C library v0.135.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.135.0/proven_c_lib-v0.135.0.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.135.0/proven_c_lib-manual-v0.135.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.135.0/proven_c_lib-manual-v0.135.0-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.135.0/proven_c_lib-manual-v0.135.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.135.0/proven_c_lib-manual-v0.135.0-ko.pdf)
 
 # Proven C library
 
@@ -16,7 +16,7 @@ Proven C는 명시적으로 넘기는 할당기, 길이를 가진 문자열과 �
 
 > C 라이브러리 전체를 C23 기반으로 밑바닥부터 다시 쌓은 6-모듈 시스템 스택입니다. 중심 규칙은 하나입니다: **메모리는 자기가 어디서 왔는지 알아야 합니다.**
 
-- 버전: proven_c_lib-v0.134.1 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
+- 버전: proven_c_lib-v0.135.0 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
 - 버전은 v0.0.1(2026-09-04)부터 시맨틱 버전(`MAJOR.MINOR.PATCH`)을 따르며, 그 이전의 `v26.MM.DDx` 릴리스는 발표된 그대로 유지합니다.
 
 ---
@@ -86,7 +86,7 @@ int main(void) {
 | 영역 | 실제로 확인한 내용 |
 |---|---|
 | **빌드 및 새니타이저 게이트** | C23 (`-std=c23`, 안 되면 `-std=c2x`), `-Werror` (`strict-error`), ASan, UBSan, TSan, `PROVEN_FREESTANDING`; 12항목 교차 빌드 행렬(컴파일·링크만); Windows MinGW-w64 x86-64와 i686은 Windows 코드에 닿는 릴리스 전에 Windows 11에서 실행(마지막 전체 실행 v0.130.0: 둘 다 FAIL 0) |
-| **테스트와 문서** | 전체 실행마다 테스트 실행 파일 223개(프리스탠딩 전용·벤치마크·교차 전용까지 테스트 파일 236개), 하나하나를 `TEST.md`가 설명; 매뉴얼의 예제 프로그램 224개는 릴리스 전마다 관리자 빌드가 컴파일하고 실행 |
+| **테스트와 문서** | 전체 실행마다 테스트 실행 파일 224개(프리스탠딩 전용·벤치마크·교차 전용까지 테스트 파일 237개), 하나하나를 `TEST.md`가 설명; 매뉴얼의 예제 프로그램 226개는 릴리스 전마다 관리자 빌드가 컴파일하고 실행 |
 | **10진 수 변환** | 유한 `binary32` 전수 **4,278,190,080개** 불일치 0건(호스트 `strtod`/`snprintf` 기준), 무작위 `binary64` **2,560,000,000개** 불일치 0건; x86-64 한 대에서 파싱은 glibc보다 약 1.15~1.7배, 최단 포맷은 약 3.7배 빠름([자세히, 영문](docs/float-correctness-and-performance.md)) |
 | **수학 함수** | `float_math.h`의 함수 35개를 binary64와 binary32, FPU 경로와 정수 전용 경로 모두에서 GNU MPFR로 계산한 기대값과 대조 |
 | **메모리 부족과 디코더 상한** | N = 1, 2, ...번째 할당을 실패시키며 교환 하나가 끝까지 돌 때까지 반복하는 테스트(HTTP 클라이언트, 이벤트 루프 등); 디코더는 출력·윈도·헤더 크기의 상한을 호출자에게서 받음 |

@@ -18,6 +18,33 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.135.0] - 2026-12-10
+
+### Added
+
+- **Names under a directory handle** (`fs.h`): `proven_fs_dirh_open` opens a directory once, and
+  `proven_fs_open_at`, `_mkdir_at`, `_remove_at`, `_rename_at`, `_stat_at`, `_set_times_at` and
+  `proven_fs_dirh_open_at` then take one name under it. The name is one component, checked before any
+  system call (on Windows also no `\`, `:`, reserved character, trailing dot or space, or device name).
+  A link (a symlink, a junction, any reparse point) at the name is never followed: opening it, or making
+  something where it stands, is the new `PROVEN_ERR_IS_LINK`, decided by the open itself, so a link put
+  there between a check and the open is refused too; removing, renaming and setting times act on the
+  link. `proven_fs_rename_at` without `replace` refuses a taken name in the same step as the rename
+  (Linux, Windows) or says `UNSUPPORTED`. Also `proven_fs_fstat`, `proven_fs_dirh_stat`,
+  `proven_fs_set_times`, `proven_fs_dir_open_dirh` (a listing of a handle) and `proven_fs_final_name`
+  (an open file's name on disk). Every new name has its `xcv_` alias.
+- **`proven_fs_stat_t`** carries the access and change times (`accessed_at`, `changed_at`, each with its
+  `_ns`), the link count `links`, and `is_link`; **`proven_fs_dir_entry_t`** carries `dev` and `ino`,
+  equal to what `proven_fs_stat_at` gives for that name. Both structures grew: code built against an
+  earlier header must be rebuilt.
+- `PROVEN_ERR_IS_LINK` is the last error code; `PROVEN_ERR_LAST` names it.
+
+### Changed
+
+- On Windows a directory is listed through its handle (`GetFileInformationByHandleEx`) rather than
+  `FindFirstFileW`, so that each entry carries its file id. Entry names, kinds and sizes, and the handling of
+  a name that is not valid UTF-16 are as before.
+
 ## [0.134.1] - 2026-12-10
 
 ### Changed

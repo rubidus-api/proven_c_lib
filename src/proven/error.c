@@ -37,6 +37,7 @@ static const struct { const char *name, *message; } ERRS[] = {
     { "PROVEN_ERR_NAME_MISMATCH", "the name does not match" },
     { "PROVEN_ERR_PROTOCOL", "protocol error" },
     { "PROVEN_ERR_CANCELLED", "cancelled" },
+    { "PROVEN_ERR_IS_LINK", "a link is there, and it is not followed" },
 };
 
 _Static_assert(sizeof ERRS / sizeof ERRS[0] == (unsigned)PROVEN_ERR_LAST + 1,
