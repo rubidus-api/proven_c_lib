@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T · Tutorial — proven_c_lib manual</title>
+<link rel="stylesheet" href="manual.css">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<script>(function(){try{var L=localStorage,o='';if(o&&o!=='doc-read'&&L.getItem(o)!==null&&L.getItem('doc-read')===null){var v=JSON.parse(L.getItem(o)||'{}');delete v.width;L.setItem('doc-read',JSON.stringify(v));L.removeItem(o);}var s=JSON.parse(L.getItem('doc-read')||'{}');var r=document.documentElement;if(s.theme&&s.theme!=='auto')r.setAttribute('data-theme',s.theme);if(s.fg)r.style.setProperty('--fg',s.fg);if(s.bg)r.style.setProperty('--bg',s.bg);if(s.link)r.style.setProperty('--link',s.link);if(s.width==='fit')r.setAttribute('data-measure','fit');if(s.layout==='desktop'||s.layout==='mobile')r.setAttribute('data-layout',s.layout);if(s.layout==='desktop'){var m=document.querySelector('meta[name=viewport]');if(m)m.setAttribute('content','width=1100');}}catch(e){}})();</script>
+</head>
+<body id="top">
+<a class="skip" href="#content">Skip to content</a>
+<div class="bar"><button class="menu-btn" id="set-open" type="button" aria-expanded="false" aria-controls="here-panel" aria-label="Menu" title="Menu">☰</button><a class="back" href="index.html" title="Back">← <span class="lbl">Back</span></a><span class="place"><strong><a href="index.html">proven_c_lib manual</a></strong><span class="cur"> › T · Tutorial</span></span><span class="bar-nav"><a class="nb prev" href="index.html">‹ <span class="lbl">Prev</span></a><a class="nb toc" href="index.html"><span class="lbl">TOC</span></a><a class="nb next" href="manual-00-start-here.html"><span class="lbl">Next</span> ›</a></span></div><div id="here-panel" class="here-panel" hidden><div class="setbox" id="setbox"><div class="setrow"><span class="setlbl">Language</span><span class="seg"><a class="segb" href="../../ko/manual/manual-t-tutorial.html">한국어</a></span></div><div class="setrow"><span class="setlbl">Text width</span><span class="seg" id="s-width"><button type="button" class="segb" data-width="960">960</button><button type="button" class="segb" data-width="fit">Fit the window</button></span></div><div class="setrow"><span class="setlbl">Layout</span><span class="seg" id="s-layout"><button type="button" class="segb" data-layout="auto">Auto</button><button type="button" class="segb" data-layout="desktop">PC</button><button type="button" class="segb" data-layout="mobile">Mobile</button></span></div><div class="setrow"><span class="setlbl">Theme</span><span class="seg"><button type="button" class="segb" data-theme="auto">System</button><button type="button" class="segb" data-theme="light">Light</button><button type="button" class="segb" data-theme="dark">Dark</button></span></div><div class="setrow"><span class="setlbl">Colours</span><label class="col"><span>Text</span><input type="color" id="s-fg"></label><label class="col"><span>Background</span><input type="color" id="s-bg"></label><label class="col"><span>Link</span><input type="color" id="s-link"></label></div><p class="setnote">Settings are kept in this browser only.</p></div><div class="tools"><span class="ver">v0.136.0</span><a class="tool" href="index.html">▤ Detailed contents</a><a class="tool" href="https://github.com/rubidus-api/proven_c_lib/releases/download/v0.136.0/proven_c_lib-manual-v0.136.0-en.pdf">⤓ PDF</a><a class="tool" href="https://github.com/rubidus-api/proven_c_lib" title="This project on GitHub">Git</a><a class="tool" href="https://rubidus-api.github.io/" title="rubidus-api.github.io — every published project">⌂ All projects</a><a class="tool" href="https://github.com/rubidus-api" title="github.com/rubidus-api — every repository">≡ All repos</a></div><div class="search"><label class="setlbl" for="q">Search</label> <input type="search" id="q" placeholder="Find a function or a heading" autocomplete="off"><p class="hint">Searches every public function and every heading — not the full text.</p><ul id="qr"></ul></div><div class="here-sec"><div class="setlbl">On this page</div><a href="#why-this-exists">Why this exists</a><a href="#table-of-contents">Table of contents</a><a href="#lesson-1---printing-and-a-build-that-works">Lesson 1 - printing, and a build that works</a><a href="#lesson-2---text-that-knows-how-long-it-is">Lesson 2 - text that knows how long it is</a><a href="#lesson-3---a-call-that-can-fail-says-so">Lesson 3 - a call that can fail says so</a><a href="#lesson-4---the-value-and-the-error-arrive-together">Lesson 4 - the value and the error arrive together</a><a href="#lesson-5---who-gives-out-the-memory-is-an-argument">Lesson 5 - who gives out the memory is an argument</a><a href="#lesson-6---the-chapter-0-program-read-line-by-line">Lesson 6 - the Chapter 0 program, read line by line</a><a href="#lesson-7---memory-that-is-freed-all-at-once">Lesson 7 - memory that is freed all at once</a><a href="#lesson-8---a-container-remembers-its-allocator">Lesson 8 - a container remembers its allocator</a><a href="#lesson-9---the-outside-world-fails-too-and-says-so-the-same-way">Lesson 9 - the outside world fails too, and says so the same way</a><a href="#where-to-go-next">Where to go next</a></div></div>
+<div class="page">
+<main id="content"><div class="content">
+<div class="masthead">proven_c_lib-v0.136.0 · generated from the Markdown manual</div>
+<h1 id="tutorial-the-library-in-nine-short-programs">Tutorial: the library in nine short programs<a class="anchor" href="#tutorial-the-library-in-nine-short-programs" aria-hidden="true">#</a></h1><p><strong>Part I - Start here.</strong> No prerequisites beyond one introductory C book. <strong>After lesson 6</strong> you can read the greeting program in <a href="manual-00-start-here.html">Chapter 0</a> line by line, and the reference chapters stop looking like a wall of new words. <strong>After lesson 9</strong> you have used an arena, a growable container and a file - the first things most programs need once they can handle text.</p><h2 id="why-this-exists">Why this exists<a class="anchor" href="#why-this-exists" aria-hidden="true">#</a></h2><p>Chapter 0 shows a working program on its first page. That program is thirty lines long and every one of them is a new idea: an allocator you pass in, a result you have to check, a view that carries its length, an append that refuses rather than truncates, a destroy paired with the allocator that created it. If you have finished one C book and no more, five new ideas arriving together is four too many.</p><p>So this tutorial takes them one at a time. Nine programs, each introducing exactly one thing. The first six lead up to the Chapter 0 program; the last three go past it, into arenas, containers and files. Every one of them is a real file under <code>manual/examples/</code> that the build compiles and runs, so what you read here is what actually ran.</p><p>Build any of them the way you build any C program - the library is source you compile with your own code, so there is nothing to install:</p><pre><code data-lang="text">cc -std=c23 -Iinclude your_program.c src/proven/*.c platform/*.c -o your_program</code></pre><p>If that line is unfamiliar, read <a href="manual-00-start-here.html#4-building-and-including">Chapter 0 section 4</a> first and come back.</p><h2 id="table-of-contents">Table of contents<a class="anchor" href="#table-of-contents" aria-hidden="true">#</a></h2><ol><li><a href="#lesson-1---printing-and-a-build-that-works">Lesson 1 - printing, and a build that works</a></li><li><a href="#lesson-2---text-that-knows-how-long-it-is">Lesson 2 - text that knows how long it is</a></li><li><a href="#lesson-3---a-call-that-can-fail-says-so">Lesson 3 - a call that can fail says so</a></li><li><a href="#lesson-4---the-value-and-the-error-arrive-together">Lesson 4 - the value and the error arrive together</a></li><li><a href="#lesson-5---who-gives-out-the-memory-is-an-argument">Lesson 5 - who gives out the memory is an argument</a></li><li><a href="#lesson-6---the-chapter-0-program-read-line-by-line">Lesson 6 - the Chapter 0 program, read line by line</a></li><li><a href="#lesson-7---memory-that-is-freed-all-at-once">Lesson 7 - memory that is freed all at once</a></li><li><a href="#lesson-8---a-container-remembers-its-allocator">Lesson 8 - a container remembers its allocator</a></li><li><a href="#lesson-9---the-outside-world-fails-too-and-says-so-the-same-way">Lesson 9 - the outside world fails too, and says so the same way</a></li><li><a href="#where-to-go-next">Where to go next</a></li></ol><h2 id="lesson-1---printing-and-a-build-that-works">Lesson 1 - printing, and a build that works<a class="anchor" href="#lesson-1---printing-and-a-build-that-works" aria-hidden="true">#</a></h2><p><strong>The one new thing:</strong> <code>proven_println</code>, and the fact that its arguments are checked.</p><p><code>printf("%d", 3.5)</code> compiles. It is wrong, and on a bad day it prints garbage or crashes, because the format string is a <em>string</em> - nothing connects it to the arguments that follow. <code>proven_println</code> uses <code>{}</code> as the placeholder and wraps each argument in <code>PROVEN_ARG</code>, which records the argument's type. The two cannot disagree, because the type travels with the value.</p><pre><code data-lang="c"><span style="color: #74747c">/*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Lesson 1 - get one line to build and run.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Nothing here is about the library's ideas yet. The only question this program</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> answers is "does my build command work?", and it is worth answering on its</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> own, because every later lesson assumes it.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> printf(fmt, ...) is not checked: the compiler cannot tell you that "%d" was</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> handed a double. proven_println checks, because every argument is wrapped by</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> PROVEN_ARG and carries its own type.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*/</span>
+
+<span style="color: #d73948">int</span> <span style="color: #4b69c6">main</span>(<span style="color: #d73948">void</span>) {
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">hello from proven</span><span style="color: #198810">"</span>);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> {} is the placeholder. The value goes through PROVEN_ARG, which records</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> what type it is, so the format string and the argument cannot disagree. </span><span style="color: #74747c">*/</span>
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">one number: {}</span><span style="color: #198810">"</span>, <span style="color: #4b69c6">PROVEN_ARG</span>(<span style="color: #b60157">42</span>));
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">two of them: {} and {}</span><span style="color: #198810">"</span>, <span style="color: #4b69c6">PROVEN_ARG</span>(<span style="color: #b60157">1</span>), <span style="color: #4b69c6">PROVEN_ARG</span>(<span style="color: #b60157">2</span>));
+
+    <span style="color: #d73948">return</span> <span style="color: #4b69c6">EXAMPLE_OK</span>();
+}</code></pre><p>Running it prints three lines. If it built and ran, your include path and your source list are right, and everything after this is about the library rather than about your build.</p><p><strong>Common first stumble.</strong> <code>{}</code> is not <code>%s</code>. There is no letter to get wrong, and there is nothing to remember about <code>long</code> versus <code>int</code>: <code>PROVEN_ARG</code> knows.</p><h2 id="lesson-2---text-that-knows-how-long-it-is">Lesson 2 - text that knows how long it is<a class="anchor" href="#lesson-2---text-that-knows-how-long-it-is" aria-hidden="true">#</a></h2><p><strong>The one new thing:</strong> the <em>view</em> - a pointer and a size that travel together.</p><p>In the C you know, a string is a pointer, and its length is wherever the first zero byte happens to be. Every function that touches it has to walk the bytes to find out how much there is; if the zero is missing, it walks off the end. That single design decision is behind a large share of the security advisories in the language's history.</p><p>A view makes the missing half explicit. It does not own the bytes - it borrows them, and it never frees anything.</p><pre><code data-lang="c"><span style="color: #74747c">/*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Lesson 2 - text that knows how long it is.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> In the C you already know, a string is a pointer and the length is wherever</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> the first zero byte happens to be. Every function has to walk the bytes to</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> find out how much there is, and if the zero is missing it walks off the end.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> A view is the pair that C leaves implicit: a pointer AND a size, travelling</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> together. It borrows - it does not own the bytes and never frees them.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*/</span>
+
+<span style="color: #d73948">int</span> <span style="color: #4b69c6">main</span>(<span style="color: #d73948">void</span>) {
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> PROVEN_LIT makes a view from a literal. The size is computed at compile</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> time, so no scan happens here - unlike strlen. </span><span style="color: #74747c">*/</span>
+    proven_u8str_view_t hello <span style="color: #d73948">=</span> <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">hello</span><span style="color: #198810">"</span>);
+
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(hello.size <span style="color: #d73948">==</span> <span style="color: #b60157">5</span>, <span style="color: #198810">"</span><span style="color: #198810">the view already knows its own length</span><span style="color: #198810">"</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(hello.ptr <span style="color: #d73948">!=</span> <span style="color: #d73948">NULL</span>, <span style="color: #198810">"</span><span style="color: #198810">and it points at the literal's bytes</span><span style="color: #198810">"</span>);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> Because the length travels with the pointer, comparing is a size check</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> plus a memcmp. No walking, and no way to run off the end. </span><span style="color: #74747c">*/</span>
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_u8str_view_eq</span>(hello, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">hello</span><span style="color: #198810">"</span>)), <span style="color: #198810">"</span><span style="color: #198810">same text</span><span style="color: #198810">"</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_u8str_view_eq</span>(hello, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">hell</span><span style="color: #198810">"</span>)), <span style="color: #198810">"</span><span style="color: #198810">shorter text differs</span><span style="color: #198810">"</span>);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> A view can name PART of something without copying it. Here is the middle</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> of the literal - still borrowed, still no allocation. </span><span style="color: #74747c">*/</span>
+    proven_u8str_view_t ell <span style="color: #d73948">=</span> { .ptr <span style="color: #d73948">=</span> hello.ptr <span style="color: #d73948">+</span> <span style="color: #b60157">1</span>, .size <span style="color: #d73948">=</span> <span style="color: #b60157">3</span> };
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_u8str_view_eq</span>(ell, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">ell</span><span style="color: #198810">"</span>)), <span style="color: #198810">"</span><span style="color: #198810">a window onto the same bytes</span><span style="color: #198810">"</span>);
+
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">whole: {} (size {})</span><span style="color: #198810">"</span>, <span style="color: #4b69c6">PROVEN_ARG</span>(hello), <span style="color: #4b69c6">PROVEN_ARG</span>(hello.size));
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">part : {} (size {})</span><span style="color: #198810">"</span>, <span style="color: #4b69c6">PROVEN_ARG</span>(ell), <span style="color: #4b69c6">PROVEN_ARG</span>(ell.size));
+
+    <span style="color: #d73948">return</span> <span style="color: #4b69c6">EXAMPLE_OK</span>();
+}</code></pre><p><strong>What to notice.</strong> <code>PROVEN_LIT</code> computes the size at compile time, so it is not <code>strlen</code>. And the third view in the program names the <em>middle</em> of the literal without copying it: a view can describe part of something, which is why splitting and parsing in this library allocate nothing.</p><p><strong>Common first stumble.</strong> A view is borrowed. If the bytes it points at go away - a local buffer that leaves scope, a string you destroyed - the view is dangling, exactly like any other C pointer. The library never extends a lifetime behind your back.</p><h2 id="lesson-3---a-call-that-can-fail-says-so">Lesson 3 - a call that can fail says so<a class="anchor" href="#lesson-3---a-call-that-can-fail-says-so" aria-hidden="true">#</a></h2><p><strong>The one new thing:</strong> <code>proven_err_t</code>, and refusal instead of truncation.</p><p>C reports failure in three unrelated ways: a magic return value, a null pointer, or the global <code>errno</code> that the next call overwrites. All three are easy not to look at, and nothing complains when you do not. Here, a call that can fail returns an error <em>value</em> - and these functions are marked <code>[[nodiscard]]</code>, so throwing it away is a compiler warning rather than a habit.</p><pre><code data-lang="c"><span style="color: #74747c">/*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Lesson 3 - a call that can fail says so, in its return value.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> The C you know reports failure in three different ways: a magic return value</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> (-1), a null pointer, or a global called errno that the next call overwrites.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> All three are easy to not look at, and nothing complains when you don't.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Here a fallible call returns proven_err_t. It is an ordinary value: you can</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> store it, compare it, and pass it upward. And [[nodiscard]] on these</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> functions means ignoring it is a compiler warning, not a habit.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*/</span>
+
+<span style="color: #d73948">int</span> <span style="color: #4b69c6">main</span>(<span style="color: #d73948">void</span>) {
+    proven_allocator_t alloc <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_heap_allocator</span>();
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> Room for exactly 8 bytes. (Chapter 2 is about where that room comes</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> from; for now, notice only that we said how much.) </span><span style="color: #74747c">*/</span>
+    proven_result_u8str_t s <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_create</span>(alloc, <span style="color: #b60157">8</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(s.err), <span style="color: #198810">"</span><span style="color: #198810">8 bytes should be available</span><span style="color: #198810">"</span>);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> This fits. </span><span style="color: #74747c">*/</span>
+    proven_err_t err <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_append</span>(<span style="color: #d73948">&amp;</span>s.value, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">12345678</span><span style="color: #198810">"</span>));
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(err), <span style="color: #198810">"</span><span style="color: #198810">eight bytes into eight bytes fits exactly</span><span style="color: #198810">"</span>);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> This does not - and the library REFUSES it. It does not append the part</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> that would fit, because half a word is not a shorter word, it is a</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> different one. </span><span style="color: #74747c">*/</span>
+    proven_err_t too_much <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_append</span>(<span style="color: #d73948">&amp;</span>s.value, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">9</span><span style="color: #198810">"</span>));
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(too_much), <span style="color: #198810">"</span><span style="color: #198810">one byte more than capacity must fail</span><span style="color: #198810">"</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(too_much <span style="color: #d73948">==</span> PROVEN_ERR_OUT_OF_BOUNDS, <span style="color: #198810">"</span><span style="color: #198810">and it says why: out of bounds</span><span style="color: #198810">"</span>);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> The refusal changed nothing. The string is exactly as it was, which is</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> what "failure-atomic" means: a failed call leaves no half-done state. </span><span style="color: #74747c">*/</span>
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_u8str_view_eq</span>(<span style="color: #4b69c6">proven_u8str_as_view</span>(<span style="color: #d73948">&amp;</span>s.value), <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">12345678</span><span style="color: #198810">"</span>)),
+                    <span style="color: #198810">"</span><span style="color: #198810">the refused append must not have written anything</span><span style="color: #198810">"</span>);
+
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">after the refusal, the string is still: {}</span><span style="color: #198810">"</span>,
+                   <span style="color: #4b69c6">PROVEN_ARG</span>(<span style="color: #4b69c6">proven_u8str_as_view</span>(<span style="color: #d73948">&amp;</span>s.value)));
+
+    <span style="color: #4b69c6">proven_u8str_destroy</span>(alloc, <span style="color: #d73948">&amp;</span>s.value);
+    <span style="color: #d73948">return</span> <span style="color: #4b69c6">EXAMPLE_OK</span>();
+}</code></pre><p><strong>What to notice.</strong> The append that does not fit changes <em>nothing</em>. It does not store the part that would have fit. This is called failure atomicity, and the reason for it is that a truncated string is not a shorter message, it is a different one - a truncated path names a different file, and a truncated command is a different command.</p><p><strong>Common first stumble.</strong> <code>proven_is_ok(err)</code> is the check; <code>err == PROVEN_OK</code> says the same thing. What you must not do is ignore it and read the value anyway.</p><h2 id="lesson-4---the-value-and-the-error-arrive-together">Lesson 4 - the value and the error arrive together<a class="anchor" href="#lesson-4---the-value-and-the-error-arrive-together" aria-hidden="true">#</a></h2><p><strong>The one new thing:</strong> result structs - <code>.err</code> and <code>.value</code> in one return.</p><p>When a call has nothing to give back, an error code is enough. When it does have something, the library returns both in one small struct, and the rule is one sentence: <strong><code>value</code> means nothing until you have looked at <code>err</code>.</strong></p><pre><code data-lang="c"><span style="color: #74747c">/*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Lesson 4 - when the call has a value to give back, the value and the error</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> arrive together.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> proven_err_t alone is enough when there is nothing to return. When there IS</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> something, you get a small struct with two fields: `err` and `value`. The</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> rule is one sentence: `value` means nothing until you have looked at `err`.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> This is the same discipline as checking malloc for NULL, except the checking</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> place is part of the type instead of a convention you have to remember.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*/</span>
+
+<span style="color: #74747c">/*</span><span style="color: #74747c"> A function of your own can return one too. Nothing in the library is magic. </span><span style="color: #74747c">*/</span>
+<span style="color: #d73948">static</span> proven_result_size_t <span style="color: #4b69c6">safe_div</span>(proven_size_t a, proven_size_t b) {
+    proven_result_size_t res <span style="color: #d73948">=</span> {<span style="color: #b60157">0</span>};
+    <span style="color: #d73948">if</span> (b <span style="color: #d73948">==</span> <span style="color: #b60157">0</span>) {
+        res.err <span style="color: #d73948">=</span> PROVEN_ERR_INVALID_ARG;    <span style="color: #74747c">/*</span><span style="color: #74747c"> value stays 0 - and means nothing </span><span style="color: #74747c">*/</span>
+        <span style="color: #d73948">return</span> res;
+    }
+    res.err <span style="color: #d73948">=</span> PROVEN_OK;
+    res.value <span style="color: #d73948">=</span> a <span style="color: #d73948">/</span> b;
+    <span style="color: #d73948">return</span> res;
+}
+
+<span style="color: #d73948">int</span> <span style="color: #4b69c6">main</span>(<span style="color: #d73948">void</span>) {
+    proven_result_size_t ok <span style="color: #d73948">=</span> <span style="color: #4b69c6">safe_div</span>(<span style="color: #b60157">10</span>, <span style="color: #b60157">2</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(ok.err), <span style="color: #198810">"</span><span style="color: #198810">dividing by 2 is fine</span><span style="color: #198810">"</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(ok.value <span style="color: #d73948">==</span> <span style="color: #b60157">5</span>, <span style="color: #198810">"</span><span style="color: #198810">and only now may we read the value</span><span style="color: #198810">"</span>);
+
+    proven_result_size_t bad <span style="color: #d73948">=</span> <span style="color: #4b69c6">safe_div</span>(<span style="color: #b60157">10</span>, <span style="color: #b60157">0</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(bad.err), <span style="color: #198810">"</span><span style="color: #198810">dividing by zero must fail</span><span style="color: #198810">"</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(bad.err <span style="color: #d73948">==</span> PROVEN_ERR_INVALID_ARG, <span style="color: #198810">"</span><span style="color: #198810">and say which rule was broken</span><span style="color: #198810">"</span>);
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> bad.value is 0, but that is not an answer. It is the absence of one. </span><span style="color: #74747c">*/</span>
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> The library's own calls have the same shape. proven_u8str_create hands</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> back the string it made together with the error that guards it. </span><span style="color: #74747c">*/</span>
+    proven_allocator_t alloc <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_heap_allocator</span>();
+    proven_result_u8str_t s <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_create</span>(alloc, <span style="color: #b60157">16</span>);
+    <span style="color: #d73948">if</span> (<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(s.err)) <span style="color: #d73948">return</span> <span style="color: #b60157">1</span>;      <span style="color: #74747c">/*</span><span style="color: #74747c"> nothing was created; nothing to destroy </span><span style="color: #74747c">*/</span>
+
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">10 / 2 = {}</span><span style="color: #198810">"</span>, <span style="color: #4b69c6">PROVEN_ARG</span>(ok.value));
+
+    <span style="color: #4b69c6">proven_u8str_destroy</span>(alloc, <span style="color: #d73948">&amp;</span>s.value);
+    <span style="color: #d73948">return</span> <span style="color: #4b69c6">EXAMPLE_OK</span>();
+}</code></pre><p><strong>What to notice.</strong> <code>safe_div</code> is <em>your</em> function, not the library's. The pattern is a plain struct return; there is no machinery underneath, which is why you can use it in your own code the moment you have read this page.</p><p><strong>Common first stumble.</strong> On failure the <code>value</code> field usually holds a zero. That zero is not an answer - it is the absence of one. Checking <code>err</code> is what tells them apart.</p><h2 id="lesson-5---who-gives-out-the-memory-is-an-argument">Lesson 5 - who gives out the memory is an argument<a class="anchor" href="#lesson-5---who-gives-out-the-memory-is-an-argument" aria-hidden="true">#</a></h2><p><strong>The one new thing:</strong> <code>proven_allocator_t</code>, passed in rather than assumed.</p><p><code>malloc</code> is a decision made for you: one heap, one strategy, and nothing at the call site says so. In this library, anything that needs memory takes an allocator and uses only that one. Two things follow, and both are the point: you can always answer "who allocated this?" by reading the call, and you can hand the same code a different allocator without changing it.</p><pre><code data-lang="c"><span style="color: #74747c">/*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Lesson 5 - who gives out the memory is an argument, not a global.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> malloc is a global decision made for you: one heap, one strategy, invisible</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> at the call site. Here, anything that needs memory takes a</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> proven_allocator_t and uses only that. Two consequences follow, and both are</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> the point.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c">   - You can always answer "who allocated this?" by looking at the call.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c">   - You can hand a different allocator to the same code without changing it.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*/</span>
+
+<span style="color: #74747c">/*</span><span style="color: #74747c"> This function does not know or care where the memory comes from. </span><span style="color: #74747c">*/</span>
+<span style="color: #d73948">static</span> proven_result_u8str_t <span style="color: #4b69c6">make_greeting</span>(proven_allocator_t alloc,
+                                           proven_u8str_view_t name) {
+    proven_result_u8str_t out <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_create</span>(alloc, <span style="color: #b60157">64</span>);
+    <span style="color: #d73948">if</span> (<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(out.err)) <span style="color: #d73948">return</span> out;
+
+    proven_err_t err <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_append</span>(<span style="color: #d73948">&amp;</span>out.value, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">hello, </span><span style="color: #198810">"</span>));
+    <span style="color: #d73948">if</span> (<span style="color: #4b69c6">proven_is_ok</span>(err)) err <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_append</span>(<span style="color: #d73948">&amp;</span>out.value, name);
+    <span style="color: #d73948">if</span> (<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(err)) {
+        <span style="color: #4b69c6">proven_u8str_destroy</span>(alloc, <span style="color: #d73948">&amp;</span>out.value);   <span style="color: #74747c">/*</span><span style="color: #74747c"> undo what we made </span><span style="color: #74747c">*/</span>
+        out.err <span style="color: #d73948">=</span> err;
+        out.value <span style="color: #d73948">=</span> (proven_u8str_t){<span style="color: #b60157">0</span>};
+    }
+    <span style="color: #d73948">return</span> out;
+}
+
+<span style="color: #d73948">int</span> <span style="color: #4b69c6">main</span>(<span style="color: #d73948">void</span>) {
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> (a) the ordinary heap - malloc and free underneath </span><span style="color: #74747c">*/</span>
+    proven_allocator_t heap <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_heap_allocator</span>();
+
+    proven_result_u8str_t a <span style="color: #d73948">=</span> <span style="color: #4b69c6">make_greeting</span>(heap, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">world</span><span style="color: #198810">"</span>));
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(a.err), <span style="color: #198810">"</span><span style="color: #198810">the heap should be able to give 64 bytes</span><span style="color: #198810">"</span>);
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">from the heap : {}</span><span style="color: #198810">"</span>, <span style="color: #4b69c6">PROVEN_ARG</span>(<span style="color: #4b69c6">proven_u8str_as_view</span>(<span style="color: #d73948">&amp;</span>a.value)));
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> Destroyed with the SAME allocator that created it. That pairing is the</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> whole ownership rule of this library. </span><span style="color: #74747c">*/</span>
+    <span style="color: #4b69c6">proven_u8str_destroy</span>(heap, <span style="color: #d73948">&amp;</span>a.value);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> (b) an arena - one block of memory handed out in order, freed all at once.</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c">     Note that make_greeting above did not change at all. </span><span style="color: #74747c">*/</span>
+    <span style="color: #4b69c6">alignas</span>(PROVEN_MAX_ALIGN) proven_byte_t backing[<span style="color: #b60157">512</span>];
+    proven_arena_t arena <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_arena_create</span>((proven_mem_mut_t){
+        .ptr <span style="color: #d73948">=</span> backing, .size <span style="color: #d73948">=</span> <span style="color: #d73948">sizeof</span> backing });
+    proven_allocator_t from_arena <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_arena_as_allocator</span>(<span style="color: #d73948">&amp;</span>arena);
+
+    proven_result_u8str_t b <span style="color: #d73948">=</span> <span style="color: #4b69c6">make_greeting</span>(from_arena, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">arena</span><span style="color: #198810">"</span>));
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(b.err), <span style="color: #198810">"</span><span style="color: #198810">the arena has room for this too</span><span style="color: #198810">"</span>);
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">from an arena : {}</span><span style="color: #198810">"</span>, <span style="color: #4b69c6">PROVEN_ARG</span>(<span style="color: #4b69c6">proven_u8str_as_view</span>(<span style="color: #d73948">&amp;</span>b.value)));
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> No destroy loop here: an arena frees everything by being reset. That is</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> lesson 7's subject; the point now is only that the caller chose. </span><span style="color: #74747c">*/</span>
+    <span style="color: #4b69c6">proven_arena_reset</span>(<span style="color: #d73948">&amp;</span>arena);
+
+    <span style="color: #d73948">return</span> <span style="color: #4b69c6">EXAMPLE_OK</span>();
+}</code></pre><p><strong>What to notice.</strong> <code>make_greeting</code> is written once and runs against the heap and against an arena -- a block of memory you own, handed out by bumping a pointer, and released all at once. The function did not change, and nothing global was configured.</p><p><strong>The ownership rule, in one line:</strong> whatever created it destroys it, with the <em>same</em> allocator.</p><p><strong>Common first stumble.</strong> With an arena, <code>destroy</code> reclaims nothing - an arena frees by being reset. Call it anyway: the pairing is what makes the code correct when the allocator later changes.</p><h2 id="lesson-6---the-chapter-0-program-read-line-by-line">Lesson 6 - the Chapter 0 program, read line by line<a class="anchor" href="#lesson-6---the-chapter-0-program-read-line-by-line" aria-hidden="true">#</a></h2><p><strong>The one new thing:</strong> nothing. That is the exercise.</p><pre><code data-lang="c"><span style="color: #74747c">/*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Lesson 6 - the program from Chapter 0, read line by line.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Nothing new is introduced here. This is the same greeting program the manual</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> opens with, and the point of the lesson is that you can now name every part</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> of it: the allocator you pass in (lesson 5), the result you must check</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> (lesson 4), the error a refusal returns (lesson 3), the view that carries its</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> own length (lesson 2), and the printing that checks its arguments (lesson 1).</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> If that reads as ordinary now, the tutorial has done its job and the</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> reference chapters are open to you.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*/</span>
+
+<span style="color: #d73948">int</span> <span style="color: #4b69c6">main</span>(<span style="color: #d73948">void</span>) {
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> lesson 5 - the caller decides where memory comes from </span><span style="color: #74747c">*/</span>
+    proven_allocator_t alloc <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_heap_allocator</span>();
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> lesson 4 - the string and the error that guards it, together </span><span style="color: #74747c">*/</span>
+    proven_result_u8str_t greeting <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_create</span>(alloc, <span style="color: #b60157">64</span>);
+    <span style="color: #d73948">if</span> (<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(greeting.err)) <span style="color: #d73948">return</span> <span style="color: #b60157">1</span>;
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> lesson 2 - borrowed text that knows its own size </span><span style="color: #74747c">*/</span>
+    proven_u8str_view_t name <span style="color: #d73948">=</span> <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">world</span><span style="color: #198810">"</span>);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> lesson 3 - each append either fits or refuses; none of them truncates </span><span style="color: #74747c">*/</span>
+    proven_err_t err <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_append</span>(<span style="color: #d73948">&amp;</span>greeting.value, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">hello, </span><span style="color: #198810">"</span>));
+    <span style="color: #d73948">if</span> (<span style="color: #4b69c6">proven_is_ok</span>(err)) err <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_append</span>(<span style="color: #d73948">&amp;</span>greeting.value, name);
+    <span style="color: #d73948">if</span> (<span style="color: #4b69c6">proven_is_ok</span>(err)) err <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_append</span>(<span style="color: #d73948">&amp;</span>greeting.value, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">!</span><span style="color: #198810">"</span>));
+
+    <span style="color: #d73948">if</span> (<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(err)) {
+        <span style="color: #4b69c6">proven_u8str_destroy</span>(alloc, <span style="color: #d73948">&amp;</span>greeting.value);
+        <span style="color: #d73948">return</span> <span style="color: #b60157">1</span>;
+    }
+
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_u8str_view_eq</span>(<span style="color: #4b69c6">proven_u8str_as_view</span>(<span style="color: #d73948">&amp;</span>greeting.value),
+                                         <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">hello, world!</span><span style="color: #198810">"</span>)),
+                    <span style="color: #198810">"</span><span style="color: #198810">the three appends should have built the whole greeting</span><span style="color: #198810">"</span>);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> lesson 1 - the format string and the argument cannot disagree </span><span style="color: #74747c">*/</span>
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">{}</span><span style="color: #198810">"</span>, <span style="color: #4b69c6">PROVEN_ARG</span>(<span style="color: #4b69c6">proven_u8str_as_view</span>(<span style="color: #d73948">&amp;</span>greeting.value)));
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> lesson 5 again - destroyed with the allocator that created it </span><span style="color: #74747c">*/</span>
+    <span style="color: #4b69c6">proven_u8str_destroy</span>(alloc, <span style="color: #d73948">&amp;</span>greeting.value);
+    <span style="color: #d73948">return</span> <span style="color: #4b69c6">EXAMPLE_OK</span>();
+}</code></pre><p>If those comments now read as labels for things you know rather than as new information, you are ready for the reference chapters. The next three lessons take the first steps into them - arenas, containers and files - in the same shape: one new idea each.</p><h2 id="lesson-7---memory-that-is-freed-all-at-once">Lesson 7 - memory that is freed all at once<a class="anchor" href="#lesson-7---memory-that-is-freed-all-at-once" aria-hidden="true">#</a></h2><p><strong>The one new thing:</strong> <code>proven_arena_reset</code> - one call that gives back everything an arena handed out.</p><p>Lesson 5 passed an arena to <code>make_greeting</code> and reset it at the end without saying what the reset did. Here is the whole idea. An arena hands out pieces of a block of memory you own by moving a pointer forward. It has no way to give back one piece - <code>destroy</code> on an arena reclaims nothing. It gives back <em>all</em> of them, at once, when you reset it.</p><p>That fits a shape most programs have: a loop where each round builds some temporary text, uses it, and is finished with it. Allocate freely during the round, reset at the end, and there is nothing to track and nothing to leak.</p><pre><code data-lang="c"><span style="color: #74747c">/*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Lesson 7 - memory that is freed all at once.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Lesson 5 handed an arena to make_greeting and then reset it, without saying</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> what the reset was. This lesson is about that one call.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> An arena bumps a pointer through a block of memory you own. There is no</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> per-object free: destroy on an arena reclaims nothing. Everything comes back</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> at once, with proven_arena_reset. That sounds like a restriction, and it is</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> the reason to use one - a loop that builds scratch text for each piece of</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> work can drop all of it with one statement, however many strings it made.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*/</span>
+
+<span style="color: #d73948">int</span> <span style="color: #4b69c6">main</span>(<span style="color: #d73948">void</span>) {
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> The arena does not own this array - we do. It only hands out pieces. </span><span style="color: #74747c">*/</span>
+    <span style="color: #4b69c6">alignas</span>(PROVEN_MAX_ALIGN) proven_byte_t backing[<span style="color: #b60157">256</span>];
+    proven_arena_t arena <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_arena_create</span>((proven_mem_mut_t){
+        .ptr <span style="color: #d73948">=</span> backing, .size <span style="color: #d73948">=</span> <span style="color: #d73948">sizeof</span> backing });
+    proven_allocator_t scratch <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_arena_as_allocator</span>(<span style="color: #d73948">&amp;</span>arena);
+
+    <span style="color: #d73948">static</span> <span style="color: #d73948">const</span> proven_u8str_view_t names[] <span style="color: #d73948">=</span> {
+        <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">ada</span><span style="color: #198810">"</span>), <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">grace</span><span style="color: #198810">"</span>), <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">barbara</span><span style="color: #198810">"</span>),
+    };
+
+    <span style="color: #d73948">for</span> (proven_size_t i <span style="color: #d73948">=</span> <span style="color: #b60157">0</span>; i <span style="color: #d73948">&lt;</span> <span style="color: #d73948">sizeof</span> names <span style="color: #d73948">/</span> <span style="color: #d73948">sizeof</span> names[<span style="color: #b60157">0</span>]; <span style="color: #d73948">++</span>i) {
+        <span style="color: #74747c">/*</span><span style="color: #74747c"> Two strings per round, both out of the arena. </span><span style="color: #74747c">*/</span>
+        proven_result_u8str_t line <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_create</span>(scratch, <span style="color: #b60157">32</span>);
+        proven_result_u8str_t note <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_create</span>(scratch, <span style="color: #b60157">32</span>);
+        <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(line.err) <span style="color: #d73948">&amp;&amp;</span> <span style="color: #4b69c6">proven_is_ok</span>(note.err),
+                        <span style="color: #198810">"</span><span style="color: #198810">each round fits easily in 256 bytes</span><span style="color: #198810">"</span>);
+        <span style="color: #d73948">if</span> (<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(line.err) <span style="color: #d73948">||</span> <span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(note.err)) <span style="color: #d73948">return</span> <span style="color: #b60157">1</span>;
+
+        proven_err_t err <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_append</span>(<span style="color: #d73948">&amp;</span>line.value, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">hello, </span><span style="color: #198810">"</span>));
+        <span style="color: #d73948">if</span> (<span style="color: #4b69c6">proven_is_ok</span>(err)) err <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_append</span>(<span style="color: #d73948">&amp;</span>line.value, names[i]);
+        <span style="color: #d73948">if</span> (<span style="color: #4b69c6">proven_is_ok</span>(err)) err <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_append</span>(<span style="color: #d73948">&amp;</span>note.value, <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">(scratch)</span><span style="color: #198810">"</span>));
+        <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(err), <span style="color: #198810">"</span><span style="color: #198810">the appends fit their capacity</span><span style="color: #198810">"</span>);
+
+        <span style="color: #74747c">/*</span><span style="color: #74747c"> The first allocation of every round lands at the start of `backing`:</span>
+<span style="color: #74747c">         </span><span style="color: #74747c">*</span><span style="color: #74747c"> the reset at the end of the previous round gave all of it back. </span><span style="color: #74747c">*/</span>
+        <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>((<span style="color: #d73948">const</span> <span style="color: #d73948">void</span> <span style="color: #d73948">*</span>)<span style="color: #4b69c6">proven_u8str_as_view</span>(<span style="color: #d73948">&amp;</span>line.value).ptr <span style="color: #d73948">==</span> (<span style="color: #d73948">const</span> <span style="color: #d73948">void</span> <span style="color: #d73948">*</span>)backing,
+                        <span style="color: #198810">"</span><span style="color: #198810">each round starts again at the beginning of the block</span><span style="color: #198810">"</span>);
+
+        <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">round {}: {} {} ({} bytes in use)</span><span style="color: #198810">"</span>,
+                       <span style="color: #4b69c6">PROVEN_ARG</span>(i), <span style="color: #4b69c6">PROVEN_ARG</span>(<span style="color: #4b69c6">proven_u8str_as_view</span>(<span style="color: #d73948">&amp;</span>line.value)),
+                       <span style="color: #4b69c6">PROVEN_ARG</span>(<span style="color: #4b69c6">proven_u8str_as_view</span>(<span style="color: #d73948">&amp;</span>note.value)),
+                       <span style="color: #4b69c6">PROVEN_ARG</span>(arena.offset));
+
+        <span style="color: #74747c">/*</span><span style="color: #74747c"> One statement, and both strings are gone. No destroy loop, nothing to</span>
+<span style="color: #74747c">         </span><span style="color: #74747c">*</span><span style="color: #74747c"> forget. `line` and `note` point at reclaimed memory from here on. </span><span style="color: #74747c">*/</span>
+        <span style="color: #4b69c6">proven_arena_reset</span>(<span style="color: #d73948">&amp;</span>arena);
+        <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(arena.offset <span style="color: #d73948">==</span> <span style="color: #b60157">0</span>, <span style="color: #198810">"</span><span style="color: #198810">reset reclaims everything the round allocated</span><span style="color: #198810">"</span>);
+    }
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> An arena cannot grow. Asking for more than the block holds is an error</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> value, the same kind lesson 3 showed - not a crash, and not a silent</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> fallback to malloc. </span><span style="color: #74747c">*/</span>
+    proven_result_u8str_t too_big <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_u8str_create</span>(scratch, <span style="color: #b60157">1024</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(too_big.err <span style="color: #d73948">==</span> PROVEN_ERR_NOMEM, <span style="color: #198810">"</span><span style="color: #198810">a 256-byte arena refuses 1 KiB</span><span style="color: #198810">"</span>);
+
+    <span style="color: #4b69c6">proven_arena_destroy</span>(<span style="color: #d73948">&amp;</span>arena);
+    <span style="color: #d73948">return</span> <span style="color: #4b69c6">EXAMPLE_OK</span>();
+}</code></pre><p><strong>What to notice.</strong> Every round reports the same number of bytes in use, and the first string of every round lands at the start of <code>backing</code> - the program checks that. The reset did not free two strings; it moved one number back to zero, which costs the same whether the round made two strings or two thousand. And when the arena is too small the answer is <code>PROVEN_ERR_NOMEM</code>, an error value like lesson 3's, not a crash.</p><p><strong>Common first stumble.</strong> After the reset, <code>line</code> and <code>note</code> still hold their old pointers, and those pointers now point at memory the next round will overwrite. A reset leaves every pointer the arena ever gave out dangling, all at once. Keep nothing from a round that you have not copied out of the arena first.</p><h2 id="lesson-8---a-container-remembers-its-allocator">Lesson 8 - a container remembers its allocator<a class="anchor" href="#lesson-8---a-container-remembers-its-allocator" aria-hidden="true">#</a></h2><p><strong>The one new thing:</strong> a container takes the allocator once, at creation, and keeps it.</p><p>The string in lesson 3 had a fixed room, and you passed the allocator both to <code>create</code> and to <code>destroy</code>. A growable array cannot work like that: a push that outgrows its room must allocate again, at a moment the caller did not plan for. So the array keeps the allocator it was created with. You hand it over once; after that, push, get and destroy take only the array.</p><pre><code data-lang="c"><span style="color: #74747c">/*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Lesson 8 - a container remembers its allocator.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> A string is created with an allocator and destroyed with the same one; you</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> pass it both times. A growable array has to allocate again later, whenever a</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> push outgrows its storage, so it keeps the allocator it was created with.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> That is the one new thing: you hand the allocator over once, at creation,</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> and after that push, get and destroy take nothing but the array.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> The PROVEN_ARRAY_* macros take the element type as an argument and build the</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> value as that type, so a value with no conversion to it - a struct pushed</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> into an array of int - does not compile. They cannot tell whether the type</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> you name is the one the array was created with: name the same one each time.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*/</span>
+
+<span style="color: #d73948">int</span> <span style="color: #4b69c6">main</span>(<span style="color: #d73948">void</span>) {
+    proven_allocator_t alloc <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_heap_allocator</span>();
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> 2 is a starting capacity, not a limit. </span><span style="color: #74747c">*/</span>
+    proven_result_array_t made <span style="color: #d73948">=</span> <span style="color: #4b69c6">PROVEN_ARRAY_INIT</span>(alloc, <span style="color: #d73948">int</span>, <span style="color: #b60157">2</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(made.err), <span style="color: #198810">"</span><span style="color: #198810">creating an empty array must succeed</span><span style="color: #198810">"</span>);
+    <span style="color: #d73948">if</span> (<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(made.err)) <span style="color: #d73948">return</span> <span style="color: #b60157">1</span>;
+    proven_array_t squares <span style="color: #d73948">=</span> made.value;
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> Ten pushes into room for two. Each push that does not fit grows the</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> storage through the allocator the array remembered - no allocator here. </span><span style="color: #74747c">*/</span>
+    <span style="color: #d73948">for</span> (<span style="color: #d73948">int</span> i <span style="color: #d73948">=</span> <span style="color: #b60157">1</span>; i <span style="color: #d73948">&lt;=</span> <span style="color: #b60157">10</span>; <span style="color: #d73948">++</span>i) {
+        proven_err_t err <span style="color: #d73948">=</span> <span style="color: #4b69c6">PROVEN_ARRAY_PUSH</span>(<span style="color: #d73948">&amp;</span>squares, <span style="color: #d73948">int</span>, i <span style="color: #d73948">*</span> i);
+        <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(err), <span style="color: #198810">"</span><span style="color: #198810">the heap can grow a ten-int array</span><span style="color: #198810">"</span>);
+        <span style="color: #d73948">if</span> (<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(err)) {
+            <span style="color: #4b69c6">PROVEN_ARRAY_DESTROY</span>(<span style="color: #d73948">&amp;</span>squares);
+            <span style="color: #d73948">return</span> <span style="color: #b60157">1</span>;
+        }
+    }
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(squares.len <span style="color: #d73948">==</span> <span style="color: #b60157">10</span>, <span style="color: #198810">"</span><span style="color: #198810">ten pushes, ten elements</span><span style="color: #198810">"</span>);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> get returns a pointer to the element, or NULL when the index is past the</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> end. An index out of range is an answer you can test, not a wild read. </span><span style="color: #74747c">*/</span>
+    <span style="color: #d73948">const</span> <span style="color: #d73948">int</span> <span style="color: #d73948">*</span>third <span style="color: #d73948">=</span> <span style="color: #4b69c6">PROVEN_ARRAY_GET</span>(<span style="color: #d73948">&amp;</span>squares, <span style="color: #d73948">int</span>, <span style="color: #b60157">2</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(third <span style="color: #d73948">&amp;&amp;</span> <span style="color: #d73948">*</span>third <span style="color: #d73948">==</span> <span style="color: #b60157">9</span>, <span style="color: #198810">"</span><span style="color: #198810">element 2 is 3 * 3</span><span style="color: #198810">"</span>);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">PROVEN_ARRAY_GET</span>(<span style="color: #d73948">&amp;</span>squares, <span style="color: #d73948">int</span>, <span style="color: #b60157">10</span>) <span style="color: #d73948">==</span> <span style="color: #d73948">NULL</span>, <span style="color: #198810">"</span><span style="color: #198810">index 10 is past the end</span><span style="color: #198810">"</span>);
+
+    <span style="color: #d73948">int</span> sum <span style="color: #d73948">=</span> <span style="color: #b60157">0</span>;
+    <span style="color: #d73948">for</span> (proven_size_t i <span style="color: #d73948">=</span> <span style="color: #b60157">0</span>; i <span style="color: #d73948">&lt;</span> squares.len; <span style="color: #d73948">++</span>i) {
+        sum <span style="color: #d73948">+=</span> <span style="color: #d73948">*</span><span style="color: #4b69c6">PROVEN_ARRAY_GET</span>(<span style="color: #d73948">&amp;</span>squares, <span style="color: #d73948">int</span>, i);
+    }
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(sum <span style="color: #d73948">==</span> <span style="color: #b60157">385</span>, <span style="color: #198810">"</span><span style="color: #198810">1 + 4 + 9 + ... + 100</span><span style="color: #198810">"</span>);
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">{} squares, sum {}</span><span style="color: #198810">"</span>, <span style="color: #4b69c6">PROVEN_ARG</span>(squares.len), <span style="color: #4b69c6">PROVEN_ARG</span>(sum));
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> Destroy takes only the array: it frees through the allocator it kept. </span><span style="color: #74747c">*/</span>
+    <span style="color: #4b69c6">PROVEN_ARRAY_DESTROY</span>(<span style="color: #d73948">&amp;</span>squares);
+    <span style="color: #d73948">return</span> <span style="color: #4b69c6">EXAMPLE_OK</span>();
+}</code></pre><p><strong>What to notice.</strong> The array was created with room for two and took ten pushes, and not one of them mentions an allocator. <code>PROVEN_ARRAY_GET</code> past the end is <code>NULL</code> - an answer you can check, not a read of whatever lies beyond the storage. The macros take the element type (<code>int</code>) as an argument, so a value that cannot convert to it, such as a struct, does not compile; naming the same type the array was created with is still your job.</p><p><strong>Common first stumble.</strong> The pointer <code>PROVEN_ARRAY_GET</code> returns points <em>into</em> the array's storage. The next push may move that storage to a bigger block, and the old pointer then dangles. Fetch it, use it, and do not keep it across a push; <a href="manual-04-containers-algorithms.html">Chapter 4</a> shows the mistake in full. It is lesson 7's stumble again, for the same reason: something other than your pointer decides when that memory moves.</p><h2 id="lesson-9---the-outside-world-fails-too-and-says-so-the-same-way">Lesson 9 - the outside world fails too, and says so the same way<a class="anchor" href="#lesson-9---the-outside-world-fails-too-and-says-so-the-same-way" aria-hidden="true">#</a></h2><p><strong>The one new thing:</strong> failures that are not your program's fault arrive as the same error values.</p><p>Until now every failure had a cause inside the program - not enough room, a bad argument. Files bring failures from outside: a name that does not exist, a directory you may not write to, a full disk. None of them is a bug, and all of them happen to working programs. The library reports them with the same <code>proven_err_t</code> values as before, so there is no second error system to learn.</p><p>The calls are the whole-file ones: <code>proven_fs_write_file_atomic</code> writes a file in one call, and <code>proven_fs_read_all_u8str</code> reads one back as an owned string. There is no open, no read loop, and no close to forget.</p><pre><code data-lang="c"><span style="color: #74747c">/*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Lesson 9 - the outside world fails too, and says so the same way.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> Everything so far could only fail for reasons inside the program: not enough</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> room, a bad argument. A file can be missing, unreadable, or on a full disk,</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> and none of that is a bug in your code. The library reports those failures</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> with the same error values as before, so the checking you already learned</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> is all the checking there is.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> The calls here are the whole-file ones: one call writes a file, one call</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*</span><span style="color: #74747c"> reads it back. No open, no read loop, no close to forget.</span>
+<span style="color: #74747c"> </span><span style="color: #74747c">*/</span>
+
+<span style="color: #d73948">int</span> <span style="color: #4b69c6">main</span>(<span style="color: #d73948">void</span>) {
+    proven_allocator_t alloc <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_heap_allocator</span>();
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> A name in the current directory; the program removes it before it ends. </span><span style="color: #74747c">*/</span>
+    proven_u8str_view_t path <span style="color: #d73948">=</span> <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">proven_tutorial_notes.tmp</span><span style="color: #198810">"</span>);
+    proven_u8str_view_t text <span style="color: #d73948">=</span> <span style="color: #4b69c6">PROVEN_LIT</span>(<span style="color: #198810">"</span><span style="color: #198810">buy milk</span><span style="color: #1d6c76">\n</span><span style="color: #198810">call home</span><span style="color: #1d6c76">\n</span><span style="color: #198810">"</span>);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> Atomic: a reader sees the old file or the new one, never half of it.</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> The allocator is scratch space the call may need for the path. </span><span style="color: #74747c">*/</span>
+    proven_err_t err <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_fs_write_file_atomic</span>(alloc, path, <span style="color: #4b69c6">proven_mem_view_from_u8</span>(text));
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(err), <span style="color: #198810">"</span><span style="color: #198810">writing a small file in the current directory should work</span><span style="color: #198810">"</span>);
+    <span style="color: #d73948">if</span> (<span style="color: #d73948">!</span><span style="color: #4b69c6">proven_is_ok</span>(err)) <span style="color: #d73948">return</span> <span style="color: #b60157">1</span>;
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> Reading gives back an owned string - lesson 4's shape, lesson 5's rule:</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> it was made with `alloc`, so it is destroyed with `alloc`. </span><span style="color: #74747c">*/</span>
+    proven_result_u8str_t back <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_fs_read_all_u8str</span>(alloc, path);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(back.err), <span style="color: #198810">"</span><span style="color: #198810">the file we just wrote can be read</span><span style="color: #198810">"</span>);
+    <span style="color: #d73948">if</span> (<span style="color: #4b69c6">proven_is_ok</span>(back.err)) {
+        <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_u8str_view_eq</span>(<span style="color: #4b69c6">proven_u8str_as_view</span>(<span style="color: #d73948">&amp;</span>back.value), text),
+                        <span style="color: #198810">"</span><span style="color: #198810">the bytes come back exactly as written</span><span style="color: #198810">"</span>);
+        <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">read {} bytes back</span><span style="color: #198810">"</span>, <span style="color: #4b69c6">PROVEN_ARG</span>(<span style="color: #4b69c6">proven_u8str_as_view</span>(<span style="color: #d73948">&amp;</span>back.value).size));
+        <span style="color: #4b69c6">proven_u8str_destroy</span>(alloc, <span style="color: #d73948">&amp;</span>back.value);
+    }
+
+    err <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_fs_remove</span>(alloc, path);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(<span style="color: #4b69c6">proven_is_ok</span>(err), <span style="color: #198810">"</span><span style="color: #198810">removing the file we created should work</span><span style="color: #198810">"</span>);
+
+    <span style="color: #74747c">/*</span><span style="color: #74747c"> Now it is gone, and reading it is a failure from outside the program.</span>
+<span style="color: #74747c">     </span><span style="color: #74747c">*</span><span style="color: #74747c"> It arrives as an ordinary value, and it says which failure it is. </span><span style="color: #74747c">*/</span>
+    proven_result_u8str_t missing <span style="color: #d73948">=</span> <span style="color: #4b69c6">proven_fs_read_all_u8str</span>(alloc, path);
+    <span style="color: #4b69c6">EXAMPLE_REQUIRE</span>(missing.err <span style="color: #d73948">==</span> PROVEN_ERR_NOT_FOUND, <span style="color: #198810">"</span><span style="color: #198810">a removed file reads as NOT_FOUND</span><span style="color: #198810">"</span>);
+    <span style="color: #d73948">if</span> (<span style="color: #4b69c6">proven_is_ok</span>(missing.err)) <span style="color: #4b69c6">proven_u8str_destroy</span>(alloc, <span style="color: #d73948">&amp;</span>missing.value);
+    <span style="color: #4b69c6">proven_println</span>(<span style="color: #198810">"</span><span style="color: #198810">reading it again: not found, as expected</span><span style="color: #198810">"</span>);
+
+    <span style="color: #d73948">return</span> <span style="color: #4b69c6">EXAMPLE_OK</span>();
+}</code></pre><p><strong>What to notice.</strong> The string <code>proven_fs_read_all_u8str</code> returns is owned: made with <code>alloc</code>, destroyed with <code>alloc</code> - lesson 5's rule, unchanged. Reading the file after removing it gives <code>PROVEN_ERR_NOT_FOUND</code>, the same kind of value as lesson 3's refusal, and it names what went wrong. <em>Atomic</em> in the write's name means a reader sees the old file or the new one and never a mix; <a href="manual-05-hosted-services.html">Chapter 5</a> says what it does not promise, such as surviving a power cut.</p><p><strong>Common first stumble.</strong> The allocator handed to the write and to <code>proven_fs_remove</code> is scratch space for handling the path, not the owner of anything: those calls give back whatever they took before they return. Only the read, which hands you a string, gives you something to destroy.</p><h2 id="where-to-go-next">Where to go next<a class="anchor" href="#where-to-go-next" aria-hidden="true">#</a></h2><div class="tblwrap"><table><tr><td><strong>If you want to</strong></td><td><strong>Read</strong></td></tr><tr><td>the full version of everything above</td><td><a href="manual-00-start-here.html">Chapter 0</a></td></tr><tr><td>the types, errors and contracts in detail</td><td><a href="manual-01-foundation.html">Chapter 1</a></td></tr><tr><td>arenas, pools and buffers properly</td><td><a href="manual-02-allocation.html">Chapter 2</a></td></tr><tr><td>owned strings, splitting, encodings</td><td><a href="manual-03-strings-text.html">Chapter 3</a></td></tr><tr><td>arrays, maps, lists, hashing</td><td><a href="manual-04-containers-algorithms.html">Chapter 4</a></td></tr><tr><td>files, streams, time, randomness</td><td><a href="manual-05-hosted-services.html">Chapter 5</a></td></tr><tr><td>a server, and the four mistakes handlers make</td><td><a href="manual-15-event-loop.html">Chapter 15</a>, then <a href="manual-17-http2.html#common-mistakes-in-a-handler">Chapter 17, section 6</a></td></tr><tr><td>a word you do not recognise</td><td><a href="manual-00-start-here.html#13-appendix-b-glossary">the glossary</a></td></tr></table></div>
+<div class="nav"><a href="index.html">← The manual</a><a href="manual-00-start-here.html">0 · Start here →</a></div>
+</div></main>
+</div>
+<script>(function(){var b=document.querySelector('.menu-btn'),p=document.getElementById('here-panel');function open(o){if(!p)return;p.hidden=!o;if(b)b.setAttribute('aria-expanded',o);}if(b)b.addEventListener('click',function(){open(p.hidden);});if(p)p.addEventListener('click',function(e){if(e.target.tagName==='A'&&e.target.getAttribute('href').charAt(0)==='#')open(false);});document.addEventListener('keydown',function(e){if(e.key==='Escape'&&p&&!p.hidden){open(false);if(b)b.focus();}});document.addEventListener('click',function(e){if(p&&!p.hidden&&!p.contains(e.target)&&!(b&&b.contains(e.target)))open(false);});var bk=document.querySelector('.bar .back');if(bk)bk.addEventListener('click',function(e){if(history.length>1&&document.referrer){e.preventDefault();history.back();}});var box=document.getElementById('setbox');if(!box)return;var r=document.documentElement;function load(){try{return JSON.parse(localStorage.getItem('doc-read')||'{}');}catch(e){return {};}}function save(s){try{localStorage.setItem('doc-read',JSON.stringify(s));}catch(e){}}function css(n){return getComputedStyle(r).getPropertyValue(n).trim();}function col(i,v){var e=document.getElementById(i);if(e)e.value=v;}function paint(){var s=load();var t=s.theme||'auto',w=s.width==='fit'?'fit':'960';[].forEach.call(box.querySelectorAll('.segb[data-theme]'),function(x){x.setAttribute('aria-pressed',x.dataset.theme===t);});[].forEach.call(box.querySelectorAll('.segb[data-width]'),function(x){x.setAttribute('aria-pressed',x.dataset.width===w);});var ly=s.layout||'auto';[].forEach.call(box.querySelectorAll('.segb[data-layout]'),function(x){x.setAttribute('aria-pressed',x.dataset.layout===ly);});col('s-fg',s.fg||hex(css('--fg')));col('s-bg',s.bg||hex(css('--bg')));col('s-link',s.link||hex(css('--link')));}function hex(v){var m=v.match(/^rgba?\((\d+)[ ,]+(\d+)[ ,]+(\d+)/);if(!m)return v.charAt(0)==='#'?v:'#000000';return '#'+[1,2,3].map(function(i){return ('0'+parseInt(m[i],10).toString(16)).slice(-2);}).join('');}paint();[].forEach.call(box.querySelectorAll('.segb[data-width]'),function(x){x.addEventListener('click',function(){var s=load();if(x.dataset.width==='fit'){s.width='fit';r.setAttribute('data-measure','fit');}else{delete s.width;r.removeAttribute('data-measure');}save(s);setTimeout(paint,0);});});[].forEach.call(box.querySelectorAll('.segb[data-layout]'),function(x){x.addEventListener('click',function(){var s=load(),v=x.dataset.layout;if(v==='auto'){delete s.layout;r.removeAttribute('data-layout');}else{s.layout=v;r.setAttribute('data-layout',v);}save(s);var m=document.querySelector('meta[name=viewport]');var want=v==='desktop'?'width=1100':'width=device-width, initial-scale=1';if(m&&m.getAttribute('content')!==want)location.reload();else setTimeout(paint,0);});});[].forEach.call(box.querySelectorAll('.segb[data-theme]'),function(x){x.addEventListener('click',function(){var s=load();s.theme=x.dataset.theme;delete s.fg;delete s.bg;delete s.link;save(s);['--fg','--bg','--link'].forEach(function(n){r.style.removeProperty(n);});if(s.theme==='auto')r.removeAttribute('data-theme');else r.setAttribute('data-theme',s.theme);setTimeout(paint,0);});});[['s-fg','--fg','fg'],['s-bg','--bg','bg'],['s-link','--link','link']].forEach(function(a){var e=document.getElementById(a[0]);if(e)e.addEventListener('input',function(){var s=load();s[a[2]]=this.value;save(s);r.style.setProperty(a[1],this.value);});});})();</script>
+<script>
+(function(){
+  var q=document.getElementById('q'), out=document.getElementById('qr');
+  if(!q||!out) return;
+  var data=null, NONE="Nothing found";
+  function esc(s){var d=document.createElement('div');d.textContent=s;return d.innerHTML;}
+  function run(){
+    var v=q.value.trim().toLowerCase();
+    out.innerHTML='';
+    if(!v||!data) return;
+    var exact=[], starts=[], rest=[];
+    for(var i=0;i<data.length;i++){
+      var name=data[i][0].toLowerCase(), at=name.indexOf(v);
+      if(at<0) continue;
+      if(name===v) exact.push(data[i]);
+      else if(at===0) starts.push(data[i]);
+      else rest.push(data[i]);
+    }
+    var hits=exact.concat(starts,rest).slice(0,40);
+    if(!hits.length){ out.innerHTML='<li>'+NONE+'</li>'; return; }
+    out.innerHTML=hits.map(function(h){
+      var label=h[3]==='fn' ? '<code>'+esc(h[0])+'</code>' : esc(h[0]);
+      return '<li><a href="'+h[1]+'">'+label+'</a>'+
+             (h[2]?'<span class="where">'+esc(h[2])+'</span>':'')+'</li>';
+    }).join('');
+  }
+  q.addEventListener('input',function(){
+    if(data){ run(); return; }
+    fetch('search-index.json').then(function(r){return r.json();})
+      .then(function(j){ data=j; run(); })
+      .catch(function(){ out.innerHTML='<li>'+NONE+'</li>'; });
+  });
+})();
+</script>
+</body>
+</html>
