@@ -18,6 +18,43 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.136.0] - 2026-12-11
+
+### Added
+
+- Owner-only files and directories (RFC-0070 P2), asked for by a downstream project for its keys
+  and pin files. `PROVEN_FS_OWNER_ONLY`, a `proven_fs_mode_t` bit taken with `PROVEN_FS_CREATE`
+  or `PROVEN_FS_CREATE_NEW`, makes a file owner-only on the call that creates it, through
+  `proven_fs_open` and `proven_fs_open_at`; `proven_fs_mkdir_owner_only` and
+  `proven_fs_mkdir_owner_only_at` make a directory so; `proven_fs_make_owner_only` narrows what
+  exists; `proven_fs_is_owner_only` (an open file) and `proven_fs_path_is_owner_only` check.
+  POSIX: 0600 or 0700 on the creating call, and the check is "owned by the effective user, no group
+  or other bit". Windows: the user as owner and a protected DACL allowing the user and SYSTEM only
+  (Administrators count as others); the check fails closed on no DACL or an entry of an unknown
+  kind. The Windows calls are advapi32's, which mingw-w64 links by default (no change to the link
+  line); for MSVC the source names the library with a pragma (not built with MSVC here). Test `tests/test_unit_fs_owner_only`, manual chapter 5 "Files only
+  the owner may read", five `xcv_` aliases.
+
+### Changed
+
+- TLS's internal byte comparison and Ed25519 verification's last check call
+  `proven_mem_equal_ct` instead of their own copies, and the
+  HTTP/2 frame code reads and writes big-endian fields with `bit.h`'s load and store helpers.
+  No change in behaviour; the HTTP/2 interoperability checks ran before and after.
+- Chapter 0 of the manual and the README say which part of proven_base engine code and
+  application code each lean on.
+- The README, the Pages home and the provenance essay give the current counts: 1,067
+  `[[nodiscard]]` in the public headers (was 1,044), 225 tests and 228 manual examples (the Pages
+  home said 223 and 224). A maintainers' documentation check now derives these counts
+  and fails the build when a quoted one differs.
+
+### Fixed
+
+- `nob.h` (the build driver's vendored nob v3.8.2, changed in one place): on POSIX
+  `nob_needs_rebuild` compared modification times in whole seconds, so an input changed in the
+  second its output was made was taken as up to date. It now compares nanoseconds (`st_mtim`,
+  `st_mtimespec` on macOS) and rebuilds on a tie. Reported by a downstream project.
+
 ## [0.135.0] - 2026-12-10
 
 ### Added

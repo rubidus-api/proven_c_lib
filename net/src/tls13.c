@@ -323,10 +323,10 @@ static proven_rd_t rd_vec(proven_rd_t *r, int prefix) {
     return rd_take(r, n);
 }
 
+/* Two n-byte runs equal, in constant time: proven_mem_equal_ct (memory.h), taking the pointer
+ * and length pairs the wire readers here hold. */
 static bool bytes_eq(const proven_byte_t *a, const proven_byte_t *b, proven_size_t n) {
-    proven_byte_t d = 0;
-    for (proven_size_t i = 0; i < n; ++i) d |= (proven_byte_t)(a[i] ^ b[i]);
-    return d == 0;
+    return proven_mem_equal_ct((proven_mem_view_t){ .ptr = a, .size = n }, (proven_mem_view_t){ .ptr = b, .size = n });
 }
 
 /* ---- Building wire data into the scratch buffer ---- */

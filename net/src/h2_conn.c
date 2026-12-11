@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/h2.h"
+#include "proven/bit.h"
 #include "proven/hpack.h"
 #include "proven_internal_h2.h"
 #include "../platform/proven_sys_net_mem.h"
@@ -150,10 +151,6 @@ struct proven_h2_conn {
     proven_u64 (*grow_now)(void);
 };
 
-static proven_u32 h2c_u32(const proven_byte_t *p) {
-    return ((proven_u32)p[0] << 24) | ((proven_u32)p[1] << 16) | ((proven_u32)p[2] << 8) | (proven_u32)p[3];
-}
-
 /* Through the PAL's block copy: every byte of a DATA frame this side sends passes here, and a
  * loop of single bytes was what the compiler left of it at -O2. */
 static void h2c_copy(proven_byte_t *dst, const proven_byte_t *src, proven_size_t n) {
@@ -225,11 +222,7 @@ static bool h2c_seg_reserve(proven_h2_conn_t *c, proven_size_t n) {
 static void h2c_put_header(proven_byte_t *p, proven_size_t length, proven_u8 type, proven_u8 flags, proven_u32 id) {
     p[0] = (proven_byte_t)(length >> 16); p[1] = (proven_byte_t)(length >> 8); p[2] = (proven_byte_t)length;
     p[3] = type; p[4] = flags;
-    p[5] = (proven_byte_t)(id >> 24); p[6] = (proven_byte_t)(id >> 16); p[7] = (proven_byte_t)(id >> 8); p[8] = (proven_byte_t)id;
-}
-
-static void h2c_put_u32(proven_byte_t *p, proven_u32 v) {
-    p[0] = (proven_byte_t)(v >> 24); p[1] = (proven_byte_t)(v >> 16); p[2] = (proven_byte_t)(v >> 8); p[3] = (proven_byte_t)v;
+    proven_store_u32_be(p + 5, id);
 }
 
 /* Room for `n` more bytes at out[out_len]. False, with the connection over, when there is none
@@ -266,8 +259,8 @@ static void h2c_q_goaway(proven_h2_conn_t *c, proven_u32 code) {
     if (!h2c_out_reserve(c, 17)) return;
     proven_byte_t *p = c->out + c->out_len;
     h2c_put_header(p, 8, PROVEN_H2_GOAWAY, 0, 0);
-    h2c_put_u32(p + 9, c->last_acted);
-    h2c_put_u32(p + 13, code);
+    proven_store_u32_be(p + 9, c->last_acted);
+    proven_store_u32_be(p + 13, code);
     c->out_len += 17;
     c->goaway_sent = true;
 }
@@ -291,7 +284,7 @@ static void h2c_q_u32_frame(proven_h2_conn_t *c, proven_u8 type, proven_u32 id, 
     if (c->closed || !h2c_out_reserve(c, 13)) return;
     proven_byte_t *p = c->out + c->out_len;
     h2c_put_header(p, 4, type, 0, id);
-    h2c_put_u32(p + 9, value);
+    proven_store_u32_be(p + 9, value);
     c->out_len += 13;
     if (counted) h2c_ctl(c, 13);
 }
@@ -996,7 +989,7 @@ static void h2c_on_fixed(proven_h2_conn_t *c, proven_h2_event_t *ev) {
             /* The priority fields are deprecated and ignored (RFC 9113, section 5.3.2) - but a
              * stream that says it depends on itself is still talking nonsense, and RFC 7540's
              * verdict on that costs nothing to keep: an error of the stream. */
-            if ((f.flags & PROVEN_H2_FLAG_PRIORITY) != 0 && (h2c_u32(b + (padded ? 1 : 0)) & 0x7fffffffu) == f.stream_id) c->self_dep = true;
+            if ((f.flags & PROVEN_H2_FLAG_PRIORITY) != 0 && (proven_load_u32_be(b + (padded ? 1 : 0)) & 0x7fffffffu) == f.stream_id) c->self_dep = true;
             if (c->small_need + pad > f.length) { h2c_fail(c, PROVEN_H2_PROTOCOL_ERROR); return; }
             c->content_left = f.length - c->small_need - pad;
             c->pad_left = pad;
@@ -1017,7 +1010,7 @@ static void h2c_on_fixed(proven_h2_conn_t *c, proven_h2_event_t *ev) {
             return;
         }
         case PROVEN_H2_WINDOW_UPDATE: {
-            const proven_u32 inc = h2c_u32(b) & 0x7fffffffu;
+            const proven_u32 inc = proven_load_u32_be(b) & 0x7fffffffu;
             h2c_to_skip(c, 0);
             if (f.stream_id == 0) {
                 if (inc == 0) { h2c_fail(c, PROVEN_H2_PROTOCOL_ERROR); return; }
@@ -1038,7 +1031,7 @@ static void h2c_on_fixed(proven_h2_conn_t *c, proven_h2_event_t *ev) {
             return;
         }
         case PROVEN_H2_RST_STREAM: {
-            const proven_u32 code = h2c_u32(b);
+            const proven_u32 code = proven_load_u32_be(b);
             h2c_to_skip(c, 0);
             proven_h2c_stream_t *s = h2c_find(c, f.stream_id);
             if (!s) {
@@ -1064,7 +1057,7 @@ static void h2c_on_fixed(proven_h2_conn_t *c, proven_h2_event_t *ev) {
         case PROVEN_H2_PRIORITY:
             /* Deprecated and ignored, but for the one thing that was always nonsense. */
             h2c_to_skip(c, 0);
-            if ((h2c_u32(b) & 0x7fffffffu) == f.stream_id) h2c_stream_fault(c, f.stream_id, h2c_find(c, f.stream_id), PROVEN_H2_PROTOCOL_ERROR, false, ev);
+            if ((proven_load_u32_be(b) & 0x7fffffffu) == f.stream_id) h2c_stream_fault(c, f.stream_id, h2c_find(c, f.stream_id), PROVEN_H2_PROTOCOL_ERROR, false, ev);
             return;
         case PROVEN_H2_PING:
             h2c_to_skip(c, 0);
@@ -1072,10 +1065,10 @@ static void h2c_on_fixed(proven_h2_conn_t *c, proven_h2_event_t *ev) {
             *ev = (proven_h2_event_t){ .kind = PROVEN_H2_EVENT_PONG, .data = { .ptr = c->small, .size = 8 } };
             return;
         case PROVEN_H2_GOAWAY: {
-            const proven_u32 last = h2c_u32(b) & 0x7fffffffu;
+            const proven_u32 last = proven_load_u32_be(b) & 0x7fffffffu;
             if (c->goaway_recv && last > c->goaway_last) { h2c_fail(c, PROVEN_H2_PROTOCOL_ERROR); return; }
             c->goaway_last = last;
-            c->goaway_code = h2c_u32(b + 4);
+            c->goaway_code = proven_load_u32_be(b + 4);
             if (c->aux) c->aux->text_len = 0;
             if (f.length > 8) {
                 /* Its debug text first, as much of it as is kept: the event carries it. */
@@ -1306,7 +1299,7 @@ proven_err_t proven_h2_conn_create(const proven_h2_config_t *config, proven_h2_c
     /* The connection's own window is not a setting: it is raised by an update (section 6.9.2). */
     if (window > PROVEN_H2_DEFAULT_WINDOW) {
         h2c_put_header(c->out + c->out_len, 4, PROVEN_H2_WINDOW_UPDATE, 0, 0);
-        h2c_put_u32(c->out + c->out_len + 9, window - PROVEN_H2_DEFAULT_WINDOW);
+        proven_store_u32_be(c->out + c->out_len + 9, window - PROVEN_H2_DEFAULT_WINDOW);
         c->out_len += 13;
         c->recv_win = window;
         c->recv_target = window;
@@ -1816,7 +1809,7 @@ void proven_h2_conn_open_with_streams_(proven_h2_conn_t *c, proven_u32 n) {
     const proven_size_t len = (proven_size_t)p[0] << 16 | (proven_size_t)p[1] << 8 | p[2];
     for (proven_size_t at = 9; at + 6 <= 9 + len; at += 6) {
         if (((proven_u32)p[at] << 8 | p[at + 1]) != PROVEN_H2_SETTINGS_MAX_CONCURRENT_STREAMS) continue;
-        h2c_put_u32(p + at + 2, n);
+        proven_store_u32_be(p + at + 2, n);
         c->adv_streams = c->acked_streams = c->want_streams = n;
         return;
     }

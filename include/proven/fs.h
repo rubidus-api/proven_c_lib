@@ -28,7 +28,15 @@ typedef enum {
     PROVEN_FS_APPEND = 1 << 2,
     PROVEN_FS_CREATE = 1 << 3,
     PROVEN_FS_TRUNC  = 1 << 4,
-    PROVEN_FS_CREATE_NEW = 1 << 5
+    PROVEN_FS_CREATE_NEW = 1 << 5,
+    /**
+     * With PROVEN_FS_CREATE or PROVEN_FS_CREATE_NEW (alone it is PROVEN_ERR_INVALID_ARG): a file this
+     * call creates is owner-only from its first instant, never wider - POSIX 0600 on the creating call
+     * (narrowed further by the umask, never widened), Windows a protected DACL allowing the current
+     * user and SYSTEM, with the user as owner. A file that already exists is opened as it is: check it
+     * with proven_fs_is_owner_only. See the owner-only section below.
+     */
+    PROVEN_FS_OWNER_ONLY = 1 << 6
 } proven_fs_mode_t;
 
 /*
@@ -1060,5 +1068,63 @@ proven_result_dir_t proven_fs_dir_open_dirh(proven_fs_dirh_t dir);
  */
 [[nodiscard]]
 proven_result_u8str_t proven_fs_final_name(proven_allocator_t alloc, proven_file_t file);
+
+/*
+ * Owner-only files and directories: what only the user running the program may read or change - a
+ * private key, a pin file, a list of allowed clients.
+ *
+ * Owner-only means, on POSIX: owned by the effective user, with no group or other permission bit;
+ * on Windows: owned by the process's user, with a DACL whose allow entries give access to no SID but
+ * the user's and SYSTEM's. Administrators count as others, so a file under the user's profile, which
+ * inherits an entry for them, is not owner-only until made so; and in an elevated session a file
+ * made by another program is owned by Administrators, not the user. A check that cannot be sure says
+ * no: no DACL at all, or an entry of a kind it does not know.
+ *
+ * What these do not do: they protect the object, not the path to it. On Windows a directory's DACL
+ * does not stop someone opening, by full path, a file inside whose own DACL lets them (traversal is
+ * not checked), so make each secret file owner-only, not only its directory. A volume that keeps no
+ * permissions (FAT) takes the call and keeps nothing: check after making.
+ */
+
+/**
+ * @brief Make the directory `path`, owner-only from its first instant: POSIX 0700 on the creating
+ *        call; Windows a protected DACL allowing the user and SYSTEM, inherited by what is made inside.
+ * @return as proven_fs_mkdir.
+ */
+[[nodiscard]]
+proven_err_t proven_fs_mkdir_owner_only(proven_allocator_t scratch, proven_u8str_view_t path);
+
+/** @brief proven_fs_mkdir_owner_only for the name `name` in `dir`; a link there is PROVEN_ERR_IS_LINK. */
+[[nodiscard]]
+proven_err_t proven_fs_mkdir_owner_only_at(proven_fs_dirh_t dir, proven_u8str_view_t name);
+
+/**
+ * @brief Narrow the existing file or directory at `path` to owner-only.
+ *
+ * POSIX clears the group and other bits and keeps the owner's; Windows makes the user the owner and
+ * sets the protected DACL of proven_fs_mkdir_owner_only. Only this object changes: what a directory
+ * already holds keeps its permissions (as chmod), while what is made in it afterwards inherits the
+ * owner-only entries on Windows. A link at `path` is followed.
+ * @return PROVEN_ERR_NOT_FOUND, PROVEN_ERR_PERMISSION (not the owner; on Windows no right to change
+ *         the owner or the DACL), PROVEN_ERR_IO otherwise.
+ */
+[[nodiscard]]
+proven_err_t proven_fs_make_owner_only(proven_allocator_t scratch, proven_u8str_view_t path);
+
+/**
+ * @brief Whether the open `file` is owner-only (the rule above), into `*out`.
+ *
+ * The answer is about the open file, whatever its name means now. On Windows a handle opened without
+ * the right to read its security (an append-only open) is reopened for that right alone.
+ * @return PROVEN_ERR_INVALID_ARG for a null `out`; PROVEN_ERR_PERMISSION when the security cannot be
+ *         read; PROVEN_ERR_IO otherwise. `*out` is false unless PROVEN_OK.
+ */
+[[nodiscard]]
+proven_err_t proven_fs_is_owner_only(proven_file_t file, bool *out);
+
+/** @brief Whether the file or directory at `path` is owner-only; a link at `path` is followed.
+ *  @return as proven_fs_is_owner_only, and PROVEN_ERR_NOT_FOUND. */
+[[nodiscard]]
+proven_err_t proven_fs_path_is_owner_only(proven_allocator_t scratch, proven_u8str_view_t path, bool *out);
 
 #endif /* PROVEN_FS_H */

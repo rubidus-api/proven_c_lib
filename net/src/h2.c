@@ -1,18 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/h2.h"
+#include "proven/bit.h"
 #include "../platform/proven_sys_net_mem.h"
 
 /*
  * HTTP/2 (RFC 9113): frames, and the rules for a header list. No state lives here.
  */
-
-static proven_u32 h2_u32(const proven_byte_t *p) {
-    return ((proven_u32)p[0] << 24) | ((proven_u32)p[1] << 16) | ((proven_u32)p[2] << 8) | (proven_u32)p[3];
-}
-
-static void h2_put_u32(proven_byte_t *p, proven_u32 v) {
-    p[0] = (proven_byte_t)(v >> 24); p[1] = (proven_byte_t)(v >> 16); p[2] = (proven_byte_t)(v >> 8); p[3] = (proven_byte_t)v;
-}
 
 // -----------------------------------------------------------------------------
 // Frames
@@ -26,7 +19,7 @@ proven_err_t proven_h2_frame_parse(proven_mem_view_t data, proven_h2_frame_t *ou
         .length = ((proven_u32)p[0] << 16) | ((proven_u32)p[1] << 8) | (proven_u32)p[2],
         .type = p[3],
         .flags = p[4],
-        .stream_id = h2_u32(p + 5) & 0x7fffffffu,      /* the reserved bit is ignored on reading */
+        .stream_id = proven_load_u32_be(p + 5) & 0x7fffffffu,      /* the reserved bit is ignored on reading */
     };
     return PROVEN_OK;
 }
@@ -39,7 +32,7 @@ proven_err_t proven_h2_frame_write(proven_mem_mut_t out, proven_size_t *len, con
     p[0] = (proven_byte_t)(frame->length >> 16); p[1] = (proven_byte_t)(frame->length >> 8); p[2] = (proven_byte_t)frame->length;
     p[3] = frame->type;
     p[4] = frame->flags;
-    h2_put_u32(p + 5, frame->stream_id);
+    proven_store_u32_be(p + 5, frame->stream_id);
     *len += PROVEN_H2_FRAME_HEADER_SIZE;
     return PROVEN_OK;
 }
@@ -121,7 +114,7 @@ proven_err_t proven_h2_settings_next(proven_mem_view_t payload, proven_size_t *p
     if (*pos == payload.size) return PROVEN_ERR_EOF;
     if (payload.size - *pos < 6) { *code = PROVEN_H2_FRAME_SIZE_ERROR; return PROVEN_ERR_INVALID_FORMAT; }
     const proven_byte_t *p = payload.ptr + *pos;
-    proven_h2_setting_t s = { .id = (proven_u16)(((proven_u16)p[0] << 8) | p[1]), .value = h2_u32(p + 2) };
+    proven_h2_setting_t s = { .id = proven_load_u16_be(p), .value = proven_load_u32_be(p + 2) };
     if ((s.id == PROVEN_H2_SETTINGS_ENABLE_PUSH || s.id == PROVEN_H2_SETTINGS_ENABLE_CONNECT_PROTOCOL) && s.value > 1) *code = PROVEN_H2_PROTOCOL_ERROR;
     else if (s.id == PROVEN_H2_SETTINGS_INITIAL_WINDOW_SIZE && s.value > PROVEN_H2_MAX_WINDOW) *code = PROVEN_H2_FLOW_CONTROL_ERROR;
     else if (s.id == PROVEN_H2_SETTINGS_MAX_FRAME_SIZE && (s.value < PROVEN_H2_MIN_MAX_FRAME_SIZE || s.value > PROVEN_H2_MAX_MAX_FRAME_SIZE)) *code = PROVEN_H2_PROTOCOL_ERROR;
@@ -151,8 +144,8 @@ proven_err_t proven_h2_write_settings(proven_mem_mut_t out, proven_size_t *len, 
     if (e != PROVEN_OK) return e;
     for (proven_size_t i = 0; i < count; ++i) {
         proven_byte_t *p = out.ptr + *len;
-        p[0] = (proven_byte_t)(settings[i].id >> 8); p[1] = (proven_byte_t)settings[i].id;
-        h2_put_u32(p + 2, settings[i].value);
+        proven_store_u16_be(p, settings[i].id);
+        proven_store_u32_be(p + 2, settings[i].value);
         *len += 6;
     }
     return PROVEN_OK;
@@ -170,14 +163,14 @@ proven_err_t proven_h2_write_ping(proven_mem_mut_t out, proven_size_t *len, cons
 proven_err_t proven_h2_write_window_update(proven_mem_mut_t out, proven_size_t *len, proven_u32 stream_id, proven_u32 increment) {
     if (increment == 0 || increment > PROVEN_H2_MAX_WINDOW || stream_id > 0x7fffffffu) return PROVEN_ERR_INVALID_ARG;
     proven_byte_t p[4];
-    h2_put_u32(p, increment);
+    proven_store_u32_be(p, increment);
     return h2_write(out, len, PROVEN_H2_WINDOW_UPDATE, 0, stream_id, p, 4);
 }
 
 proven_err_t proven_h2_write_rst_stream(proven_mem_mut_t out, proven_size_t *len, proven_u32 stream_id, proven_h2_error_t code) {
     if (stream_id == 0 || stream_id > 0x7fffffffu) return PROVEN_ERR_INVALID_ARG;
     proven_byte_t p[4];
-    h2_put_u32(p, (proven_u32)code);
+    proven_store_u32_be(p, (proven_u32)code);
     return h2_write(out, len, PROVEN_H2_RST_STREAM, 0, stream_id, p, 4);
 }
 
@@ -185,8 +178,8 @@ proven_err_t proven_h2_write_goaway(proven_mem_mut_t out, proven_size_t *len, pr
     if (!len || (out.size > 0 && !out.ptr) || *len > out.size || (debug.size > 0 && !debug.ptr) || last_stream_id > 0x7fffffffu || debug.size > 16384 - 8) return PROVEN_ERR_INVALID_ARG;
     if (out.size - *len < PROVEN_H2_FRAME_HEADER_SIZE + 8 + debug.size) return PROVEN_ERR_OUT_OF_BOUNDS;
     proven_byte_t p[8];
-    h2_put_u32(p, last_stream_id);
-    h2_put_u32(p + 4, (proven_u32)code);
+    proven_store_u32_be(p, last_stream_id);
+    proven_store_u32_be(p + 4, (proven_u32)code);
     proven_h2_frame_t f = { .length = (proven_u32)(8 + debug.size), .type = PROVEN_H2_GOAWAY };
     proven_err_t e = proven_h2_frame_write(out, len, &f);
     if (e != PROVEN_OK) return e;
@@ -198,20 +191,20 @@ proven_err_t proven_h2_write_goaway(proven_mem_mut_t out, proven_size_t *len, pr
 
 proven_err_t proven_h2_read_window_update(proven_mem_view_t payload, proven_u32 *increment) {
     if (!increment || payload.size != 4 || !payload.ptr) return PROVEN_ERR_INVALID_ARG;
-    *increment = h2_u32(payload.ptr) & 0x7fffffffu;
+    *increment = proven_load_u32_be(payload.ptr) & 0x7fffffffu;
     return *increment == 0 ? PROVEN_ERR_INVALID_FORMAT : PROVEN_OK;
 }
 
 proven_err_t proven_h2_read_rst_stream(proven_mem_view_t payload, proven_u32 *code) {
     if (!code || payload.size != 4 || !payload.ptr) return PROVEN_ERR_INVALID_ARG;
-    *code = h2_u32(payload.ptr);
+    *code = proven_load_u32_be(payload.ptr);
     return PROVEN_OK;
 }
 
 proven_err_t proven_h2_read_goaway(proven_mem_view_t payload, proven_u32 *last_stream_id, proven_u32 *code, proven_mem_view_t *debug) {
     if (!last_stream_id || !code || !debug || payload.size < 8 || !payload.ptr) return PROVEN_ERR_INVALID_ARG;
-    *last_stream_id = h2_u32(payload.ptr) & 0x7fffffffu;
-    *code = h2_u32(payload.ptr + 4);
+    *last_stream_id = proven_load_u32_be(payload.ptr) & 0x7fffffffu;
+    *code = proven_load_u32_be(payload.ptr + 4);
     *debug = (proven_mem_view_t){ .ptr = payload.ptr + 8, .size = payload.size - 8 };
     return PROVEN_OK;
 }

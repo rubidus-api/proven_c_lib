@@ -36,11 +36,18 @@ typedef enum {
      * user opened during it stays open and stays readable. The mode has to be on the
      * creating syscall itself.
      *
-     * On Windows this is currently a no-op: confidentiality there is an ACL question, and
-     * the default DACL is inherited from the parent directory. Do not read a POSIX
-     * guarantee into the Windows branch.
+     * On Windows this is a no-op, and stays one: copy and atomic-write staging use it, and a
+     * Windows destination must keep the ACL it inherits. Do not read a POSIX guarantee into
+     * the Windows branch; PROVEN_SYS_FS_OWNER_ONLY is the flag that means it there too.
      */
-    PROVEN_SYS_FS_PRIVATE = 1 << 6
+    PROVEN_SYS_FS_PRIVATE = 1 << 6,
+    /**
+     * Create the file owner-only on every platform (proven_fs_open's PROVEN_FS_OWNER_ONLY):
+     * POSIX 0600 on the creating call, as PRIVATE; Windows a protected DACL that allows the
+     * current user and SYSTEM and no one else, with the current user as owner, given to the
+     * creating call. Again only for a file this call creates.
+     */
+    PROVEN_SYS_FS_OWNER_ONLY = 1 << 7
 } proven_sys_fs_mode_t;
 
 /** @brief Why an open did not happen. The three a caller can actually act on, and everything else. */
@@ -175,6 +182,31 @@ proven_sys_fs_open_result_t proven_sys_fs_mkdir_checked(const char *path);
 /** @brief The same, owner-only on POSIX (0700 on the creating call); on Windows the directory's own. */
 [[nodiscard]]
 proven_sys_fs_open_result_t proven_sys_fs_mkdir_private(const char *path);
+
+// Owner-only files and directories (RFC-0070 P2). POSIX: 0600 or 0700 on the creating call, and the
+// check is "owned by the effective user, no group or other bit". Windows: a protected DACL allowing
+// the process's user and SYSTEM full control (inherited by what is made inside a directory), the user
+// as owner; the check is "the owner is the user, there is a DACL, and no allow entry that applies to
+// the object gives any access to another SID" - an entry of a type not known here fails the check.
+// The security calls are advapi32's, which mingw-w64 links by default and MSVC by a pragma.
+
+/** @brief Make a directory owner-only on the creating call. */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_mkdir_owner_only(const char *path);
+
+/** @brief Narrow an existing file or directory to owner-only: POSIX keeps the owner's bits and
+ *         clears the group's and others'; Windows sets the owner and the protected DACL on this one
+ *         object (SetFileSecurityW: nothing inside a directory changes). Follows a link at `path`. */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_make_owner_only(const char *path);
+
+/** @brief Whether the open file is owner-only, by the rule above. */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_is_owner_only(proven_sys_file_handle_t handle, bool *out);
+
+/** @brief Whether `path` (a file or a directory; a link at it is followed) is owner-only. */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_path_is_owner_only(const char *path, bool *out);
 
 /** @brief The usual place for temporary files, without a final separator unless it is the root; false
  *         when it does not fit in `cap`. */
@@ -417,7 +449,7 @@ proven_sys_file_handle_t proven_sys_fs_open_at(proven_sys_dirh_t dir, const char
                                                proven_sys_fs_open_result_t *reason);
 
 [[nodiscard]]
-proven_sys_fs_open_result_t proven_sys_fs_mkdir_at(proven_sys_dirh_t dir, const char *name);
+proven_sys_fs_open_result_t proven_sys_fs_mkdir_at(proven_sys_dirh_t dir, const char *name, bool owner_only);
 
 /** @brief Remove `name`: a file or a link when `is_dir` is false (IS_DIR for a directory), an empty
  *         directory when true (NOT_DIR for anything else, a link included; NOT_EMPTY). */

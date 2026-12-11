@@ -45,6 +45,12 @@ static void internal_cstr_free(proven_allocator_t scratch, char *buf) {
     }
 }
 
+/* The public PROVEN_FS_OWNER_ONLY (1 << 6) is the PAL's PROVEN_SYS_FS_OWNER_ONLY (1 << 7): bit 6 is the
+ * PAL's PRIVATE, a staging flag that is a no-op on Windows, so the bit is translated, never passed. */
+static int internal_owner_only_flag(int mode) {
+    return (mode & PROVEN_FS_OWNER_ONLY) ? ((mode & ~PROVEN_FS_OWNER_ONLY) | PROVEN_SYS_FS_OWNER_ONLY) : mode;
+}
+
 /*
  * The body of proven_fs_open, plus PAL-only flags the public mode word cannot carry.
  *
@@ -63,12 +69,14 @@ static proven_result_file_t internal_fs_open_with(proven_allocator_t scratch, pr
     char *path_buf = path_res.value;
 
     int pal_flags = (int)mode;
-    const int supported_flags = PROVEN_FS_READ | PROVEN_FS_WRITE | PROVEN_FS_APPEND | PROVEN_FS_CREATE | PROVEN_FS_TRUNC | PROVEN_FS_CREATE_NEW;
-    if (pal_flags & ~supported_flags) {
+    const int supported_flags = PROVEN_FS_READ | PROVEN_FS_WRITE | PROVEN_FS_APPEND | PROVEN_FS_CREATE | PROVEN_FS_TRUNC | PROVEN_FS_CREATE_NEW | PROVEN_FS_OWNER_ONLY;
+    if ((pal_flags & ~supported_flags) ||
+        ((pal_flags & PROVEN_FS_OWNER_ONLY) && !(pal_flags & (PROVEN_FS_CREATE | PROVEN_FS_CREATE_NEW)))) {
         internal_cstr_free(scratch, path_buf);
         res.err = PROVEN_ERR_INVALID_ARG;
         return res;
     }
+    pal_flags = internal_owner_only_flag(pal_flags);
     if ((pal_flags & PROVEN_FS_APPEND) && (pal_flags & PROVEN_FS_TRUNC)) {
         internal_cstr_free(scratch, path_buf);
         res.err = PROVEN_ERR_INVALID_ARG;
@@ -2281,14 +2289,16 @@ proven_result_file_t proven_fs_open_at(proven_fs_dirh_t dir, proven_u8str_view_t
     char nb[PROVEN_FS_NAME_MAX + 1];
     if (!DIRH_OK(dir)) { res.err = PROVEN_ERR_INVALID_ARG; return res; }
     int flags = (int)mode;
-    const int supported = PROVEN_FS_READ | PROVEN_FS_WRITE | PROVEN_FS_APPEND | PROVEN_FS_CREATE | PROVEN_FS_TRUNC | PROVEN_FS_CREATE_NEW;
+    const int supported = PROVEN_FS_READ | PROVEN_FS_WRITE | PROVEN_FS_APPEND | PROVEN_FS_CREATE | PROVEN_FS_TRUNC | PROVEN_FS_CREATE_NEW | PROVEN_FS_OWNER_ONLY;
     /* The same mode rules as proven_fs_open. */
     if ((flags & ~supported) || ((flags & PROVEN_FS_APPEND) && (flags & PROVEN_FS_TRUNC)) ||
-        ((flags & PROVEN_FS_TRUNC) && !(flags & (PROVEN_FS_WRITE | PROVEN_FS_APPEND)))) {
+        ((flags & PROVEN_FS_TRUNC) && !(flags & (PROVEN_FS_WRITE | PROVEN_FS_APPEND))) ||
+        ((flags & PROVEN_FS_OWNER_ONLY) && !(flags & (PROVEN_FS_CREATE | PROVEN_FS_CREATE_NEW)))) {
         res.err = PROVEN_ERR_INVALID_ARG;
         return res;
     }
     if (!(flags & (PROVEN_FS_READ | PROVEN_FS_WRITE | PROVEN_FS_APPEND))) flags |= PROVEN_FS_READ;
+    flags = internal_owner_only_flag(flags);
     res.err = internal_name(name, nb);
     if (!proven_is_ok(res.err)) return res;
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_ERROR;
@@ -2307,7 +2317,56 @@ proven_err_t proven_fs_mkdir_at(proven_fs_dirh_t dir, proven_u8str_view_t name) 
     if (!DIRH_OK(dir)) return PROVEN_ERR_INVALID_ARG;
     proven_err_t err = internal_name(name, nb);
     if (!proven_is_ok(err)) return err;
-    return internal_err_at(proven_sys_fs_mkdir_at(DIRH_SYS(dir), nb));
+    return internal_err_at(proven_sys_fs_mkdir_at(DIRH_SYS(dir), nb, false));
+}
+
+/* ---- Owner-only files and directories (RFC-0070 P2) ---- */
+
+proven_err_t proven_fs_mkdir_owner_only(proven_allocator_t scratch, proven_u8str_view_t path) {
+    proven_internal_result_cstr_t p = internal_view_to_cstr(scratch, path);
+    if (!proven_is_ok(p.err)) return p.err;
+    proven_sys_fs_open_result_t why = proven_sys_fs_mkdir_owner_only(p.value);
+    internal_cstr_free(scratch, p.value);
+    return internal_err_from_refusal(why);
+}
+
+proven_err_t proven_fs_mkdir_owner_only_at(proven_fs_dirh_t dir, proven_u8str_view_t name) {
+    char nb[PROVEN_FS_NAME_MAX + 1];
+    if (!DIRH_OK(dir)) return PROVEN_ERR_INVALID_ARG;
+    proven_err_t err = internal_name(name, nb);
+    if (!proven_is_ok(err)) return err;
+    return internal_err_at(proven_sys_fs_mkdir_at(DIRH_SYS(dir), nb, true));
+}
+
+proven_err_t proven_fs_make_owner_only(proven_allocator_t scratch, proven_u8str_view_t path) {
+    proven_internal_result_cstr_t p = internal_view_to_cstr(scratch, path);
+    if (!proven_is_ok(p.err)) return p.err;
+    proven_sys_fs_open_result_t why = proven_sys_fs_make_owner_only(p.value);
+    internal_cstr_free(scratch, p.value);
+    return internal_err_from_refusal(why);
+}
+
+proven_err_t proven_fs_is_owner_only(proven_file_t file, bool *out) {
+    if (!out) return PROVEN_ERR_INVALID_ARG;
+    *out = false;
+#if defined(_WIN32) || defined(_WIN64)
+    if (!file.internal.ptr) return PROVEN_ERR_INVALID_ARG;
+    proven_sys_file_handle_t h = { .handle = file.internal.ptr };
+#else
+    if (file.internal.fd < 0) return PROVEN_ERR_INVALID_ARG;
+    proven_sys_file_handle_t h = { .fd = file.internal.fd };
+#endif
+    return internal_err_from_refusal(proven_sys_fs_is_owner_only(h, out));
+}
+
+proven_err_t proven_fs_path_is_owner_only(proven_allocator_t scratch, proven_u8str_view_t path, bool *out) {
+    if (!out) return PROVEN_ERR_INVALID_ARG;
+    *out = false;
+    proven_internal_result_cstr_t p = internal_view_to_cstr(scratch, path);
+    if (!proven_is_ok(p.err)) return p.err;
+    proven_sys_fs_open_result_t why = proven_sys_fs_path_is_owner_only(p.value, out);
+    internal_cstr_free(scratch, p.value);
+    return internal_err_from_refusal(why);
 }
 
 proven_err_t proven_fs_remove_at(proven_fs_dirh_t dir, proven_u8str_view_t name, proven_fs_type_t kind) {

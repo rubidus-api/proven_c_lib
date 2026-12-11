@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.135.0)
+# proven Test Matrix (v0.136.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 160 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 161 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -347,12 +347,12 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 v0.134.0, 2026-12-09, partial (NFC and NFD; portable code, no platform change): the 15 tests and manual examples whose path names unicode or ex_03, x86-64 15 PASS and i686 15 PASS, 0 FAIL (run again on the final commit, the same). v0.133.1, 2026-12-09: documentation only (the README's opening), no Windows run. v0.133.0, 2026-12-09, partial again (the TLS exporter): the same 49, x86-64 48 PASS and 1 FAIL - `test_unit_http_event`, an idle TLS connection quiet for a second held 1,184 bytes against a bound of 1,152, the exporter's 48 bytes; the bound raised to 1,216 - then the 20 whose path names the event server, x86-64 20 PASS and i686 20 PASS; i686 49 PASS on the first run. v0.132.1, 2026-12-09, again partial (the TLS 1.3 client only), x86-64 49 PASS and i686 49 PASS, 0 FAIL. v0.132.0, 2026-12-08, a partial run (as D-64 for v0.131.0: the release changed TLS and certificate code only, not the platform layer): the 49 tests and manual examples whose path names TLS, QUIC, HTTP/3, certificates, random or the event server, `test_unit_tls_adversary` among them, x86-64 49 PASS and i686 49 PASS, 0 FAIL. The last full run follows.
 
-Last full run, 2026-12-10, Windows 11 test VM (v0.135.0 before one fix): x86-64 446 PASS, 1 FAIL, 11 SKIP and one NOCODE (`test_unit_memory_views`: its own output said it passed, no exit code could be read; it passed with its code when run again); i686 447 PASS, 1 FAIL, 11 SKIP. The FAIL, on both, was `test_unit_fs_dirh` renaming to a one-character name (the rename buffer was sized below the structure Windows expects); after the fix the file-system tests (`fs_`, 20 programs, the link, junction and race sections included) passed on both word sizes - a partial run. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
+Last full run, 2026-12-11, Windows 11 test VM (v0.136.0's code, before the version commit): x86-64 452 PASS, 0 FAIL, 11 SKIP; i686 452 PASS, 0 FAIL, 11 SKIP. `test_unit_fs_owner_only` and the chapter 5 owner-only example had their output fetched: every section ran on both, the widening by `icacls` included. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
 ## Test catalog
 
 
-The hosted full run builds and executes 224 registered tests - 224 executables in all. The manual's 226 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 237 test files: the 224 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 225 registered tests - 225 executables in all. The manual's 228 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 238 test files: the 225 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -3030,6 +3030,20 @@ Sub-checks:
 - The swap race: 4,000 rounds of another thread swapping a directory and a link at one name while this one opens under it; no open ever reaches the target.
 
 Failure tip: inspect the last section of `src/proven/fs.c` (the name rule and the error mapping) and of `platform/proven_sys_fs.c` (the calls per platform).
+
+### `tests/test_unit_fs_owner_only` - owner-only files
+
+RFC-0070 P2. Every check runs under a temporary directory that the test makes and removes. Others are given access the way a careless tool would: on POSIX a group read bit, on Windows `icacls ... /grant *S-1-1-0:R` (Everyone, by SID); where that is refused the sections that need it print a NOTE and do not run.
+
+Sub-checks:
+
+- The mode word: `PROVEN_FS_OWNER_ONLY` without `CREATE` or `CREATE_NEW` refused by `proven_fs_open` and `proven_fs_open_at`; the check on a missing path and with no `out`.
+- Made owner-only: a file by path and under a handle, a directory by path and under a handle, each checked through the open file and the path; on POSIX no group or other bit, on Windows the owner the user and a protected DACL of exactly the user and SYSTEM, read back; an append-only handle (Windows: no right to read the security on it) checked by both routes.
+- An existing, widened file opened with the flag (by path, and truncated under a handle) is left as it was.
+- Narrowed: a widened file made owner-only (POSIX 0640 to 0600; Windows the DACL read back); a directory narrowed while the widened file inside keeps its permissions until narrowed itself; a missing path.
+- Windows: a file made by a plain create inside an owner-only directory inherits the two entries only. POSIX: a link at the name refused by the owner-only create and mkdir under a handle, and followed by the path check.
+
+Failure tip: inspect the owner-only section at the end of `src/proven/fs.c` and `proven_sys_fs_*owner_only*` in `platform/proven_sys_fs.c` (`pv_owner_only_sd` and `pv_judge` on Windows).
 
 ### `tests/test_unit_fs_unnamed` - a file with no name, a file's time, processor time
 

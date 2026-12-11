@@ -1,5 +1,8 @@
 /* nob - v3.8.2 - Public Domain - https://github.com/tsoding/nob.h
 
+   proven_c_lib copy, changed in one place: on POSIX nob_needs_rebuild compares nanoseconds within
+   a second (search "proven_c_lib change").
+
    This library is the next generation of the [NoBuild](https://github.com/tsoding/nobuild) idea.
 
    # Quick Example
@@ -2368,6 +2371,18 @@ NOBDEF const char *nob_temp_sv_to_cstr(Nob_String_View sv)
     return nob_temp_strndup(sv.data, sv.count);
 }
 
+#ifndef _WIN32
+// proven_c_lib change: the nanoseconds of a file's modification time where the system gives
+// them (POSIX.1-2008 st_mtim, macOS st_mtimespec), else 0.
+#if defined(__APPLE__)
+#define NOB__MTIME_NSEC(st) ((long)(st).st_mtimespec.tv_nsec)
+#elif (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
+#define NOB__MTIME_NSEC(st) ((long)(st).st_mtim.tv_nsec)
+#else
+#define NOB__MTIME_NSEC(st) 0L
+#endif
+#endif // _WIN32
+
 NOBDEF int nob_needs_rebuild(const char *output_path, const char **input_paths, size_t input_paths_count)
 {
 #ifdef _WIN32
@@ -2419,6 +2434,7 @@ NOBDEF int nob_needs_rebuild(const char *output_path, const char **input_paths, 
         return -1;
     }
     time_t output_path_time = statbuf.st_mtime;
+    long output_path_nsec = NOB__MTIME_NSEC(statbuf);
 
     for (size_t i = 0; i < input_paths_count; ++i) {
         const char *input_path = input_paths[i];
@@ -2428,8 +2444,14 @@ NOBDEF int nob_needs_rebuild(const char *output_path, const char **input_paths, 
             return -1;
         }
         time_t input_path_time = statbuf.st_mtime;
+        long input_path_nsec = NOB__MTIME_NSEC(statbuf);
         // NOTE: if even a single input_path is fresher than output_path that's 100% rebuild
         if (input_path_time > output_path_time) return 1;
+        // proven_c_lib change: within the same second compare nanoseconds, and rebuild on a tie.
+        // Without it an input changed in the second its output was made is taken as up to date;
+        // and a tie is no proof of order - the kernel stamps times from a clock tick of some
+        // milliseconds, and some file systems (or builds without st_mtim) keep whole seconds.
+        if (input_path_time == output_path_time && input_path_nsec >= output_path_nsec) return 1;
     }
 
     return 0;

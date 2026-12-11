@@ -21,6 +21,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winternl.h>                  /* UNICODE_STRING, OBJECT_ATTRIBUTES: the calls under a handle */
+#include <aclapi.h>                    /* GetSecurityInfo: owner-only files */
+#if defined(_MSC_VER)
+#pragma comment(lib, "advapi32.lib")   /* mingw-w64 links it by default */
+#endif
 #include <string.h>
 #include <direct.h>
 #include <io.h>
@@ -150,6 +154,91 @@ static proven_sys_fs_open_result_t open_reason(int e) {
 }
 #endif
 
+#if defined(_WIN32) || defined(_WIN64)
+/* Owner-only (RFC-0070 P2): the process's user, SYSTEM, and a descriptor naming the user as owner
+ * with a protected DACL that allows those two full control - inherited by files and directories
+ * made inside, for a directory. Measured on Windows 11 (2026-12-11): an elevated session's default
+ * owner is Administrators, so the owner is named here; CreateFileW, CreateDirectoryW and NtCreateFile
+ * apply the descriptor only when they create, and leave an existing file's alone. */
+typedef struct {
+    SECURITY_DESCRIPTOR sd;
+    union { TOKEN_USER tu; BYTE raw[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } user;
+    BYTE system[SECURITY_MAX_SID_SIZE];
+    union { ACL acl; BYTE raw[sizeof(ACL) + 2 * (sizeof(ACCESS_ALLOWED_ACE) + SECURITY_MAX_SID_SIZE)]; } dacl;
+} pv_owner_only_t;
+
+static bool pv_sids(pv_owner_only_t *o) {
+    HANDLE tok = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return false;
+    DWORD n = 0;
+    const bool got = GetTokenInformation(tok, TokenUser, o->user.raw, (DWORD)sizeof o->user.raw, &n) != 0;
+    CloseHandle(tok);
+    DWORD sz = (DWORD)sizeof o->system;
+    return got && CreateWellKnownSid(WinLocalSystemSid, NULL, o->system, &sz) != 0;
+}
+
+static SECURITY_DESCRIPTOR *pv_owner_only_sd(pv_owner_only_t *o, bool dir) {
+    if (!pv_sids(o)) return NULL;
+    const DWORD inherit = dir ? (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) : 0;
+    if (!InitializeAcl(&o->dacl.acl, (DWORD)sizeof o->dacl.raw, ACL_REVISION) ||
+        !AddAccessAllowedAceEx(&o->dacl.acl, ACL_REVISION, inherit, FILE_ALL_ACCESS, o->user.tu.User.Sid) ||
+        !AddAccessAllowedAceEx(&o->dacl.acl, ACL_REVISION, inherit, FILE_ALL_ACCESS, (PSID)o->system) ||
+        !InitializeSecurityDescriptor(&o->sd, SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorOwner(&o->sd, o->user.tu.User.Sid, FALSE) ||
+        !SetSecurityDescriptorDacl(&o->sd, TRUE, &o->dacl.acl, FALSE) ||
+        !SetSecurityDescriptorControl(&o->sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED)) return NULL;
+    return &o->sd;
+}
+
+/* The check, on an owner and a DACL read from the object. Fails closed: no DACL (everyone), an owner
+ * other than the user, an allow entry giving another SID any access, or an entry of a type not known. */
+static bool pv_judge(PSID owner, PACL dacl) {
+    pv_owner_only_t o;
+    if (!pv_sids(&o) || !owner || !dacl || !EqualSid(owner, o.user.tu.User.Sid)) return false;
+    for (DWORD i = 0; i < dacl->AceCount; ++i) {
+        void *ace = NULL;
+        if (!GetAce(dacl, i, &ace)) return false;
+        const ACE_HEADER *h = (const ACE_HEADER *)ace;
+        if (h->AceFlags & INHERIT_ONLY_ACE) continue;                 /* for what is made inside, not this */
+        switch (h->AceType) {
+            case ACCESS_DENIED_ACE_TYPE: case ACCESS_DENIED_OBJECT_ACE_TYPE:
+            case ACCESS_DENIED_CALLBACK_ACE_TYPE: case ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE:
+                continue;                                             /* takes away, never gives */
+            case ACCESS_ALLOWED_ACE_TYPE: {
+                const ACCESS_ALLOWED_ACE *a = (const ACCESS_ALLOWED_ACE *)ace;
+                PSID sid = (PSID)&a->SidStart;
+                if (a->Mask != 0 && !EqualSid(sid, o.user.tu.User.Sid) && !EqualSid(sid, (PSID)o.system)) return false;
+                continue;
+            }
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
+static proven_sys_fs_open_result_t pv_judge_handle(HANDLE h, bool *out) {
+    PSID owner = NULL;
+    PACL dacl = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    DWORD e = GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                              &owner, NULL, &dacl, NULL, &sd);
+    if (e == ERROR_ACCESS_DENIED) {
+        /* A handle opened without READ_CONTROL (append-only, attributes-only): a second handle to the
+         * same file, asking for nothing else. */
+        HANDLE r = ReOpenFile(h, READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+        if (r == INVALID_HANDLE_VALUE) return open_reason(GetLastError());
+        e = GetSecurityInfo(r, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                            &owner, NULL, &dacl, NULL, &sd);
+        CloseHandle(r);
+    }
+    if (e != ERROR_SUCCESS) return open_reason(e);
+    *out = pv_judge(owner, dacl);
+    LocalFree(sd);
+    return PROVEN_SYS_FS_OPEN_OK;
+}
+#endif
+
 proven_sys_file_handle_t proven_sys_fs_open_checked(const char *path, int flags,
                                                     proven_sys_fs_open_result_t *out_reason) {
     proven_sys_fs_open_result_t reason = PROVEN_SYS_FS_OPEN_OK;
@@ -187,7 +276,17 @@ proven_sys_file_handle_t proven_sys_fs_open_checked(const char *path, int flags,
 
     DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
-    HANDLE h = CreateFileW(wpath, access, share, NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
+    pv_owner_only_t oo;
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, FALSE };
+    if (flags & PROVEN_SYS_FS_OWNER_ONLY) {
+        sa.lpSecurityDescriptor = pv_owner_only_sd(&oo, false);
+        if (!sa.lpSecurityDescriptor) {
+            HeapFree(GetProcessHeap(), 0, wpath);
+            if (out_reason) *out_reason = PROVEN_SYS_FS_OPEN_ERROR;
+            return (proven_sys_file_handle_t){ .handle = NULL };
+        }
+    }
+    HANDLE h = CreateFileW(wpath, access, share, sa.lpSecurityDescriptor ? &sa : NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
     /* Read the error BEFORE the free: HeapFree can overwrite the thread's last-error value. */
     DWORD open_error = (h == INVALID_HANDLE_VALUE) ? GetLastError() : 0;
     HeapFree(GetProcessHeap(), 0, wpath);
@@ -221,7 +320,7 @@ proven_sys_file_handle_t proven_sys_fs_open_checked(const char *path, int flags,
     /* The mode argument only matters when this call CREATES the file. PRIVATE means the
      * file is owner-only from its first instant - not created wide and narrowed after,
      * which leaves a window a descriptor can be opened in and never closes again. */
-    const int create_mode = (flags & PROVEN_SYS_FS_PRIVATE) ? 0600 : 0666;
+    const int create_mode = (flags & (PROVEN_SYS_FS_PRIVATE | PROVEN_SYS_FS_OWNER_ONLY)) ? 0600 : 0666;
     int fd = open(path, o_flags, create_mode);
     if (fd < 0) {
         reason = open_reason(errno);
@@ -665,6 +764,82 @@ proven_sys_fs_open_result_t proven_sys_fs_mkdir_private(const char *path) {
 #else
     if (mkdir(path, 0700) == 0) return PROVEN_SYS_FS_OPEN_OK;
     return path_refusal(errno);
+#endif
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_mkdir_owner_only(const char *path) {
+#if defined(_WIN32) || defined(_WIN64)
+    pv_owner_only_t oo;
+    SECURITY_ATTRIBUTES sa = { sizeof sa, pv_owner_only_sd(&oo, true), FALSE };
+    if (!sa.lpSecurityDescriptor) return PROVEN_SYS_FS_OPEN_ERROR;
+    wchar_t *wpath = utf8_to_wide_alloc(path);
+    if (!wpath) return PROVEN_SYS_FS_OPEN_ERROR;
+    const bool success = CreateDirectoryW(wpath, &sa) != 0;
+    const DWORD e = success ? 0 : GetLastError();
+    HeapFree(GetProcessHeap(), 0, wpath);
+    if (success) return PROVEN_SYS_FS_OPEN_OK;
+    SetLastError(e);
+    return path_refusal(e);
+#else
+    if (mkdir(path, 0700) == 0) return PROVEN_SYS_FS_OPEN_OK;
+    return path_refusal(errno);
+#endif
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_make_owner_only(const char *path) {
+#if defined(_WIN32) || defined(_WIN64)
+    wchar_t *wpath = utf8_to_wide_alloc(path);
+    if (!wpath) return PROVEN_SYS_FS_OPEN_ERROR;
+    const DWORD a = GetFileAttributesW(wpath);
+    pv_owner_only_t oo;
+    SECURITY_DESCRIPTOR *sd = a == INVALID_FILE_ATTRIBUTES ? NULL : pv_owner_only_sd(&oo, (a & FILE_ATTRIBUTE_DIRECTORY) != 0);
+    DWORD e = a == INVALID_FILE_ATTRIBUTES ? GetLastError() : sd ? (DWORD)0 : (DWORD)ERROR_INVALID_FUNCTION;
+    /* SetFileSecurityW sets this one object: unlike SetNamedSecurityInfoW it does not carry the new
+     * entries down into what a directory holds (measured 2026-12-11), as chmod does not. */
+    if (e == 0 && !SetFileSecurityW(wpath, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION |
+                                    PROTECTED_DACL_SECURITY_INFORMATION, sd)) e = GetLastError();
+    HeapFree(GetProcessHeap(), 0, wpath);
+    if (e == 0) return PROVEN_SYS_FS_OPEN_OK;
+    SetLastError(e);
+    return open_reason(e);
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return open_reason(errno);
+    if (chmod(path, st.st_mode & 0700) != 0) return open_reason(errno);
+    return PROVEN_SYS_FS_OPEN_OK;
+#endif
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_is_owner_only(proven_sys_file_handle_t handle, bool *out) {
+    *out = false;
+#if defined(_WIN32) || defined(_WIN64)
+    return pv_judge_handle((HANDLE)handle.handle, out);
+#else
+    struct stat st;
+    if (fstat(handle.fd, &st) != 0) return open_reason(errno);
+    *out = st.st_uid == geteuid() && (st.st_mode & 077) == 0;
+    return PROVEN_SYS_FS_OPEN_OK;
+#endif
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_path_is_owner_only(const char *path, bool *out) {
+    *out = false;
+#if defined(_WIN32) || defined(_WIN64)
+    wchar_t *wpath = utf8_to_wide_alloc(path);
+    if (!wpath) return PROVEN_SYS_FS_OPEN_ERROR;
+    HANDLE h = CreateFileW(wpath, READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    const DWORD e = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    HeapFree(GetProcessHeap(), 0, wpath);
+    if (h == INVALID_HANDLE_VALUE) return open_reason(e);
+    const proven_sys_fs_open_result_t r = pv_judge_handle(h, out);
+    CloseHandle(h);
+    return r;
+#else
+    struct stat st;
+    if (stat(path, &st) != 0) return open_reason(errno);
+    *out = st.st_uid == geteuid() && (st.st_mode & 077) == 0;
+    return PROVEN_SYS_FS_OPEN_OK;
 #endif
 }
 
@@ -1414,7 +1589,7 @@ proven_sys_file_handle_t proven_sys_fs_open_at(proven_sys_dirh_t dir, const char
     else if (flags & PROVEN_SYS_FS_CREATE) o |= O_CREAT;
     /* O_NOFOLLOW refuses a link at `name` before O_TRUNC can touch anything. */
     if (flags & PROVEN_SYS_FS_TRUNC) o |= O_TRUNC;
-    int fd = openat(dir.fd, name, o | O_NOFOLLOW | O_CLOEXEC, (flags & PROVEN_SYS_FS_PRIVATE) ? 0600 : 0666);
+    int fd = openat(dir.fd, name, o | O_NOFOLLOW | O_CLOEXEC, (flags & (PROVEN_SYS_FS_PRIVATE | PROVEN_SYS_FS_OWNER_ONLY)) ? 0600 : 0666);
     if (fd < 0) {
         int e = errno;
         char k = posix_kind_at(dir.fd, name);
@@ -1434,8 +1609,8 @@ proven_sys_file_handle_t proven_sys_fs_open_at(proven_sys_dirh_t dir, const char
     return (proven_sys_file_handle_t){ .fd = fd };
 }
 
-proven_sys_fs_open_result_t proven_sys_fs_mkdir_at(proven_sys_dirh_t dir, const char *name) {
-    if (mkdirat(dir.fd, name, 0777) == 0) return PROVEN_SYS_FS_OPEN_OK;
+proven_sys_fs_open_result_t proven_sys_fs_mkdir_at(proven_sys_dirh_t dir, const char *name, bool owner_only) {
+    if (mkdirat(dir.fd, name, owner_only ? 0700 : 0777) == 0) return PROVEN_SYS_FS_OPEN_OK;
     int e = errno;
     if (e == EEXIST && posix_kind_at(dir.fd, name) == 'l') return PROVEN_SYS_FS_OPEN_IS_LINK;
     return path_refusal(e);
@@ -1641,20 +1816,24 @@ static bool pv_name(const char *name, pv_name_t *out) {
 
 /* NtCreateFile relative to `root`: share everything (as proven_fs_open), synchronous, a reparse point as
  * itself, the name compared without case as Win32 does. */
-static HANDLE pv_open(HANDLE root, const wchar_t *name, USHORT bytes, ACCESS_MASK access, ULONG disposition,
-                      ULONG options, NTSTATUS *status) {
+static HANDLE pv_open_sd(HANDLE root, const wchar_t *name, USHORT bytes, ACCESS_MASK access, ULONG disposition,
+                         ULONG options, SECURITY_DESCRIPTOR *sd, NTSTATUS *status) {
     UNICODE_STRING us;
     us.Buffer = (PWSTR)name;
     us.Length = bytes;
     us.MaximumLength = bytes;
     OBJECT_ATTRIBUTES oa;
-    InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE, root, NULL);
+    InitializeObjectAttributes(&oa, &us, OBJ_CASE_INSENSITIVE, root, sd);
     IO_STATUS_BLOCK io;
     HANDLE h = NULL;
     *status = pv_NtCreateFile(&h, access | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL,
                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, disposition,
                               options | PV_SYNC_NONALERT | PV_OPEN_REPARSE_POINT, NULL, 0);
     return *status >= 0 ? h : NULL;
+}
+static HANDLE pv_open(HANDLE root, const wchar_t *name, USHORT bytes, ACCESS_MASK access, ULONG disposition,
+                      ULONG options, NTSTATUS *status) {
+    return pv_open_sd(root, name, bytes, access, disposition, options, NULL, status);
 }
 
 static DWORD pv_attrs(HANDLE h) {
@@ -1777,8 +1956,14 @@ proven_sys_file_handle_t proven_sys_fs_open_at(proven_sys_dirh_t dir, const char
     /* Never an overwriting disposition: it would replace a link at the name before it could be refused. */
     const ULONG disposition = (flags & PROVEN_SYS_FS_CREATE_NEW) ? PV_FILE_CREATE
                             : (flags & PROVEN_SYS_FS_CREATE) ? PV_FILE_OPEN_IF : PV_FILE_OPEN;
+    pv_owner_only_t oo;
+    SECURITY_DESCRIPTOR *sd = NULL;
+    if ((flags & PROVEN_SYS_FS_OWNER_ONLY) && !(sd = pv_owner_only_sd(&oo, false))) {
+        *reason = PROVEN_SYS_FS_OPEN_ERROR;
+        return (proven_sys_file_handle_t){ 0 };
+    }
     NTSTATUS st;
-    HANDLE h = pv_open((HANDLE)dir.handle, n.w, n.bytes, access, disposition, PV_NON_DIRECTORY_FILE, &st);
+    HANDLE h = pv_open_sd((HANDLE)dir.handle, n.w, n.bytes, access, disposition, PV_NON_DIRECTORY_FILE, sd, &st);
     if (!h) {
         const char k = pv_kind_at((HANDLE)dir.handle, &n);
         *reason = k == 'l' ? PROVEN_SYS_FS_OPEN_IS_LINK : k == 'd' ? PROVEN_SYS_FS_OPEN_IS_DIR : pv_reason(st);
@@ -1804,11 +1989,14 @@ proven_sys_file_handle_t proven_sys_fs_open_at(proven_sys_dirh_t dir, const char
     return (proven_sys_file_handle_t){ .handle = h };
 }
 
-proven_sys_fs_open_result_t proven_sys_fs_mkdir_at(proven_sys_dirh_t dir, const char *name) {
+proven_sys_fs_open_result_t proven_sys_fs_mkdir_at(proven_sys_dirh_t dir, const char *name, bool owner_only) {
     pv_name_t n;
     if (!pv_nt() || !pv_name(name, &n)) return PROVEN_SYS_FS_OPEN_ERROR;
+    pv_owner_only_t oo;
+    SECURITY_DESCRIPTOR *sd = NULL;
+    if (owner_only && !(sd = pv_owner_only_sd(&oo, true))) return PROVEN_SYS_FS_OPEN_ERROR;
     NTSTATUS st;
-    HANDLE h = pv_open((HANDLE)dir.handle, n.w, n.bytes, FILE_LIST_DIRECTORY, PV_FILE_CREATE, PV_DIRECTORY_FILE, &st);
+    HANDLE h = pv_open_sd((HANDLE)dir.handle, n.w, n.bytes, FILE_LIST_DIRECTORY, PV_FILE_CREATE, PV_DIRECTORY_FILE, sd, &st);
     if (h) { CloseHandle(h); return PROVEN_SYS_FS_OPEN_OK; }
     if (pv_kind_at((HANDLE)dir.handle, &n) == 'l') return PROVEN_SYS_FS_OPEN_IS_LINK;
     /* A name taken by a file answers "not a directory" with FILE_CREATE: it is taken all the same. */

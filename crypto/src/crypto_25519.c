@@ -881,9 +881,7 @@ bool proven_crypto_ed25519_verify(const proven_byte_t pub[32], proven_mem_view_t
     ge_mul2_vartime(&p, s, kb, &a, l.n);
     /* [S]B - [k]A must encode to exactly the R that was sent: a non-canonical R cannot match. */
     ge_encode(check, &p);
-    proven_byte_t diff = 0;
-    for (int i = 0; i < 32; ++i) diff |= (proven_byte_t)(check[i] ^ sig[i]);
-    return diff == 0;
+    return proven_mem_equal_ct((proven_mem_view_t){ .ptr = check, .size = 32 }, (proven_mem_view_t){ .ptr = sig, .size = 32 });
 }
 
 /* ---- for the suite ---- */
