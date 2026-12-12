@@ -2,6 +2,8 @@
 
 # Proven C library
 
+<img src="docs/assets/icon.svg" alt="" width="112" align="right">
+
 **[매뉴얼 웹으로 읽기](https://rubidus-api.github.io/proven_c_lib/ko/manual/)** · [9단계 튜토리얼](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-t-tutorial.html) · [처음 읽기 (0장)](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-00-start-here.html) · [English](README.md)
 
 C의 첫 표준은 1989년에 나왔고, 그 골자가 된 K&R(*The C Programming Language*, 1978년)은 그보다도 오래되었습니다. 그사이 하드웨어와 컴퓨터 구조, 소프트웨어의 규모와 복잡도는 크게 바뀌었지만, 표준 라이브러리의 핵심 인터페이스는 거의 그대로입니다.

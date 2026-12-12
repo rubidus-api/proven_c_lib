@@ -2,6 +2,8 @@
 
 # Proven C library
 
+<img src="docs/assets/icon.svg" alt="" width="112" align="right">
+
 **[Read the manual online](https://rubidus-api.github.io/proven_c_lib/en/manual/)** | [Tutorial (9 programs)](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-t-tutorial.html) | [Start here (Ch. 0)](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-00-start-here.html) | [Korean](README.ko.md)
 
 C's first standard came out in 1989, and K&R (*The C Programming Language*, 1978), the book it grew from, is older still. Hardware, machine architecture and the size and complexity of software have changed a great deal since; the core interface of the standard library has hardly changed at all.
