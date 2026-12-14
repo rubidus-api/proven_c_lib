@@ -133,6 +133,7 @@ def emit() -> str:
         "    proven_u16 shift;",
         "} proven_float_cached_pow5_scaled_u128_entry_t;",
         "",
+        "#ifdef PROVEN_DECIMAL_COMMON",
         "static const proven_u64 proven_float_cached_pow5_u64[] = {",
     ]
     for value in u64_values:
@@ -143,8 +144,10 @@ def emit() -> str:
             "",
             "/* Only the 64-bit powers above are left with PROVEN_FLOAT_DECIMAL_SMALL: the exact path builds",
             " * the rest by multiplication. */",
+            "#endif",
             "#if !PROVEN_FLOAT_DECIMAL_SMALL",
-            "static const proven_float_cached_pow5_u128_entry_t proven_float_cached_pow5_u128[] = {",
+            "#ifdef PROVEN_DECIMAL_COMMON",
+            "const proven_float_cached_pow5_u128_entry_t proven_float_cached_pow5_u128[] = {",
         ]
     )
     for value in u128_values:
@@ -155,6 +158,10 @@ def emit() -> str:
         [
             "};",
             "",
+            "#else",
+            "extern const proven_float_cached_pow5_u128_entry_t proven_float_cached_pow5_u128[];",
+            "#endif",
+            "#ifdef PROVEN_DECIMAL_INPUT",
             "static const proven_float_cached_pow5_scaled_u128_entry_t proven_float_cached_pow5_scaled_u128[] = {",
         ]
     )
@@ -195,6 +202,8 @@ def emit() -> str:
         [
             "};",
             "",
+            "#endif",
+            "#ifdef PROVEN_DECIMAL_OUTPUT",
             f"#define PROVEN_FLOAT_GRISU_MIN_DECIMAL_EXP {grisu_min_decimal_exp}",
             f"#define PROVEN_FLOAT_GRISU_DECIMAL_DISTANCE {grisu_distance}u",
             f"#define PROVEN_FLOAT_GRISU_POWER_COUNT {len(grisu_powers)}u",
@@ -213,6 +222,7 @@ def emit() -> str:
     lines.extend(
         [
             "};",
+            "#endif",
             "#endif /* !PROVEN_FLOAT_DECIMAL_SMALL */",
             "",
             "#endif /* PROVEN_FLOAT_DECIMAL_TABLES_H */",

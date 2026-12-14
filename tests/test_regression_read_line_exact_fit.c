@@ -62,7 +62,7 @@ static int read_all_lines(proven_allocator_t heap, const char *path, proven_size
 int main(void) {
     PROVEN_TEST_SUITE("a line that FITS the buffer is a line, not an error",
         "The reader documented that only a line LONGER than the buffer is OUT_OF_BOUNDS. A line exactly the size of the buffer - and, worse, a file whose entire unterminated contents fill it - was refused, and its data was unreachable.",
-        "Inspect the buffer-full branch of proven_reader_read_line in src/proven/stream.c. It must not answer 'too long' before it has looked at the next byte: a full buffer can equally mean 'complete line, newline next' or 'this is the last line'.");
+        "Inspect the buffer-full branch of proven_reader_read_line in io/src/stream.c. It must not answer 'too long' before it has looked at the next byte: a full buffer can equally mean 'complete line, newline next' or 'this is the last line'.");
 
     proven_allocator_t heap = proven_heap_allocator();
     char got[8][64];

@@ -5,14 +5,14 @@
 #include <stdbool.h>
 #include <string.h>
 #include <stdint.h>
-#include "../src/proven/float_decimal.h"
+#include "../float/src/float_decimal.h"
 
 static void require_impl(bool cond, const char *cond_text, const char *msg, const char *file, int line) {
     if (!cond) {
         fprintf(stderr, "\n[PROVEN][CHECK][FAIL] file=%s line=%d\n", file, line);
         fprintf(stderr, "[PROVEN][CHECK][COND] %s\n", cond_text);
         fprintf(stderr, "[PROVEN][CHECK][INTENT] %s\n", msg);
-        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect the shared 64x64->128 multiply helper in src/proven/float_decimal.c and keep the implementation bounded and free of UB.\n");
+        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect the shared 64x64->128 multiply helper in float/src/decimal_input.c and keep the implementation bounded and free of UB.\n");
         exit(1);
     }
 }
@@ -59,7 +59,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_u128_mul",
         "Verify the shared 64x64 to 128-bit multiply helper returns exact high and low halves for representative operands.",
-        "Inspect src/proven/float_decimal.c if the wide multiply helper stops matching the reference product."
+        "Inspect float/src/decimal_input.c if the wide multiply helper stops matching the reference product."
     );
 
     PROVEN_TEST_SECTION(

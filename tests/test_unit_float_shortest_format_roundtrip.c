@@ -12,7 +12,7 @@ static void require_impl(bool cond, const char *cond_text, const char *msg, cons
         fprintf(stderr, "\n[PROVEN][CHECK][FAIL] file=%s line=%d\n", file, line);
         fprintf(stderr, "[PROVEN][CHECK][COND] %s\n", cond_text);
         fprintf(stderr, "[PROVEN][CHECK][INTENT] %s\n", msg);
-        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect the shortest float formatting path in src/proven/float_format.c and keep the round-trip oracle test-only.\n");
+        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect the shortest float formatting path in float/src/float_format.c and keep the round-trip oracle test-only.\n");
         exit(1);
     }
 }
@@ -46,6 +46,7 @@ static void check_roundtrip_f64(double value) {
     require(written < sizeof buf, "formatted text should fit in the scratch buffer");
 
     char *end = NULL;
+    buf[written] = 0;  /* strtod expects a C string. */
     double parsed = strtod(buf, &end);
     require(end != NULL && *end == '\0', "host strtod should consume the entire formatted string");
     require(double_bits(parsed) == double_bits(value), "formatted f64 text should round-trip through host strtod");
@@ -66,6 +67,7 @@ static void check_roundtrip_f32(float value) {
     require(written < sizeof buf, "formatted text should fit in the scratch buffer");
 
     char *end = NULL;
+    buf[written] = 0;  /* strtod expects a C string. */
     double parsed = strtod(buf, &end);
     require(end != NULL && *end == '\0', "host strtod should consume the entire formatted string");
     require(float_bits((float)parsed) == float_bits(value), "formatted f32 text should round-trip through host strtod and cast back to float");
@@ -75,7 +77,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_float_shortest_format_roundtrip",
         "Verify shortest float formatting round-trips through host strtod for representative f64 and f32 values.",
-        "Inspect src/proven/float_format.c if the shortest output stops round-tripping, and keep the host strtod oracle limited to tests."
+        "Inspect float/src/float_format.c if the shortest output stops round-tripping, and keep the host strtod oracle limited to tests."
     );
 
     PROVEN_TEST_SECTION(

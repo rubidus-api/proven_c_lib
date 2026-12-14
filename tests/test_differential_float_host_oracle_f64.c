@@ -39,7 +39,7 @@ static void require_format_matches_host(double value) {
     proven_size_t written = 0;
     proven_err_t err = proven_float_format_f64_policy(actual, sizeof actual, value, PROVEN_FLOAT_FORMAT_POLICY_DEFAULT, proven_float_format_options_fixed_default(), &written);
     PROVEN_TEST_ASSERT(err == PROVEN_OK, "library formatter should succeed for the oracle value", "Inspect the float formatter policy path if a finite oracle value fails to format.");
-    PROVEN_TEST_ASSERT(strcmp(actual, expected) == 0, "library formatter should match the host oracle spelling", "Inspect the fixed formatter branch if the library text drifts away from host snprintf.");
+    PROVEN_TEST_ASSERT(written == strlen(expected) && memcmp(actual, expected, written) == 0, "library formatter should match the host oracle spelling", "Inspect the fixed formatter branch if the library text drifts away from host snprintf.");
     PROVEN_TEST_ASSERT(written == strlen(expected), "formatter should report the written text length", "Inspect written-count bookkeeping if the formatter text matches but the length does not.");
 }
 
@@ -47,7 +47,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_differential_float_host_oracle_f64",
         "Compare representative finite float parse and format cases against the platform C library without linking the implementation together.",
-        "Inspect src/proven/scan.c and src/proven/float_format.c if the host oracle and library stop agreeing on the representative corpus."
+        "Inspect fmt/src/scan.c and float/src/float_format.c if the host oracle and library stop agreeing on the representative corpus."
     );
 
     PROVEN_TEST_SECTION(

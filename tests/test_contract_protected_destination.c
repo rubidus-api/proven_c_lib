@@ -155,7 +155,7 @@ int main(void) {
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("a refusal names ITSELF, so a caller can act on it",
         "Not there, may not, held by someone else, and broken are four problems with four answers. They used to be one.",
-        "Inspect the open and rename mappings in src/proven/fs.c and the _checked functions in the platform layer.");
+        "Inspect the open and rename mappings in io/src/fs.c and the _checked functions in the platform layer.");
     // ---------------------------------------------------------------
     {
         proven_result_file_t missing = proven_fs_open(heap, V(DIR "/no-such-file"), PROVEN_FS_READ);

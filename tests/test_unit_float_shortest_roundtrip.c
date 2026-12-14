@@ -14,8 +14,8 @@ static uint64_t double_bits(double value) {
     return bits;
 }
 
-static int roundtrips_f64(const char *text, double expected) {
-    proven_scan_t scan = proven_scan_init(proven_u8str_view_from_cstr(text));
+static int roundtrips_f64(const char *text, proven_size_t length, double expected) {
+    proven_scan_t scan = proven_scan_init(proven_u8str_view_from_bytes(text, length));
     proven_result_f64_t parsed = proven_scan_f64(&scan);
     return parsed.err == PROVEN_OK && double_bits(parsed.val) == double_bits(expected);
 }
@@ -38,8 +38,8 @@ static double double_from_bits(uint64_t bits) {
     return value;
 }
 
-static int roundtrips_f32(const char *text, float expected) {
-    proven_scan_t scan = proven_scan_init(proven_u8str_view_from_cstr(text));
+static int roundtrips_f32(const char *text, proven_size_t length, float expected) {
+    proven_scan_t scan = proven_scan_init(proven_u8str_view_from_bytes(text, length));
     proven_result_f64_t parsed = proven_scan_f64(&scan);
     return parsed.err == PROVEN_OK && float_bits((float)parsed.val) == float_bits(expected);
 }
@@ -58,8 +58,8 @@ static void check_expected(double value, const char *expected) {
     PROVEN_TEST_ASSERT(err == PROVEN_OK, "shortest f64 formatting should succeed", "Inspect the shortest formatter if a representative finite value stops formatting.");
     PROVEN_TEST_ASSERT(written > 0, "shortest output should not be empty", "Inspect the shortest formatter if it emits an empty string.");
     PROVEN_TEST_ASSERT(written < sizeof actual, "shortest output should fit the scratch buffer", "Inspect the shortest formatter if it reports a length that exceeds the buffer.");
-    PROVEN_TEST_ASSERT(strcmp(actual, expected) == 0, "shortest text should match the documented spelling", "Inspect the shortest formatter if the emitted text drifts from the representative corpus.");
-    PROVEN_TEST_ASSERT(roundtrips_f64(actual, value), "shortest text should round-trip through the scanner", "Inspect the shortest formatter if the text no longer parses back to the original value.");
+    PROVEN_TEST_ASSERT(written == strlen(expected) && memcmp(actual, expected, written) == 0, "shortest text should match the documented spelling", "Inspect the shortest formatter if the emitted text drifts from the representative corpus.");
+    PROVEN_TEST_ASSERT(roundtrips_f64(actual, written, value), "shortest text should round-trip through the scanner", "Inspect the shortest formatter if the text no longer parses back to the original value.");
 }
 
 static void check_expected_f32(float value, const char *expected) {
@@ -76,8 +76,8 @@ static void check_expected_f32(float value, const char *expected) {
     PROVEN_TEST_ASSERT(err == PROVEN_OK, "shortest float32 formatting should succeed", "Inspect the float32 shortest formatter if a representative finite value stops formatting.");
     PROVEN_TEST_ASSERT(written > 0, "float32 shortest output should not be empty", "Inspect the float32 shortest formatter if it emits an empty string.");
     PROVEN_TEST_ASSERT(written < sizeof actual, "float32 shortest output should fit the scratch buffer", "Inspect the float32 shortest formatter if it reports a length that exceeds the buffer.");
-    PROVEN_TEST_ASSERT(strcmp(actual, expected) == 0, "float32 shortest text should match the documented spelling", "Inspect the float32 shortest formatter if the emitted text drifts from the representative corpus.");
-    PROVEN_TEST_ASSERT(roundtrips_f32(actual, value), "float32 shortest text should round-trip through the scanner", "Inspect the float32 shortest formatter if the text no longer parses back to the original value.");
+    PROVEN_TEST_ASSERT(written == strlen(expected) && memcmp(actual, expected, written) == 0, "float32 shortest text should match the documented spelling", "Inspect the float32 shortest formatter if the emitted text drifts from the representative corpus.");
+    PROVEN_TEST_ASSERT(roundtrips_f32(actual, written, value), "float32 shortest text should round-trip through the scanner", "Inspect the float32 shortest formatter if the text no longer parses back to the original value.");
 }
 
 static void check_roundtrips_f64(double value) {
@@ -94,14 +94,14 @@ static void check_roundtrips_f64(double value) {
     PROVEN_TEST_ASSERT(err == PROVEN_OK, "shortest f64 formatting should succeed", "Inspect the shortest formatter if a finite subnormal stops formatting.");
     PROVEN_TEST_ASSERT(written > 0, "shortest output should not be empty", "Inspect the shortest formatter if it emits an empty string.");
     PROVEN_TEST_ASSERT(written < sizeof actual, "shortest output should fit the scratch buffer", "Inspect the shortest formatter if it reports a length that exceeds the buffer.");
-    PROVEN_TEST_ASSERT(roundtrips_f64(actual, value), "shortest text should round-trip through the scanner", "Inspect the shortest formatter if the text no longer parses back to the original value.");
+    PROVEN_TEST_ASSERT(roundtrips_f64(actual, written, value), "shortest text should round-trip through the scanner", "Inspect the shortest formatter if the text no longer parses back to the original value.");
 }
 
 int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_float_shortest_roundtrip",
         "Verify shortest float formatting round-trips through the scanner for representative f64 values.",
-        "Inspect src/proven/float_decimal.c and src/proven/float_format.c if the shortest output stops round-tripping or stops matching the representative corpus."
+        "Inspect float/src/decimal_input.c and float/src/float_format.c if the shortest output stops round-tripping or stops matching the representative corpus."
     );
 
     PROVEN_TEST_SECTION(
@@ -143,7 +143,7 @@ int main(void) {
     PROVEN_TEST_SECTION(
         "large scientific regression",
         "Confirm shortest f64 formatting still round-trips a large scientific value that previously parsed one ULP low.",
-        "Inspect decimal scaling in src/proven/float_decimal.c if the large scientific value stops round-tripping."
+        "Inspect decimal scaling in float/src/decimal_input.c if the large scientific value stops round-tripping."
     );
     check_roundtrips_f64(double_from_bits(0xea8bc28d457c01f2ULL));
 

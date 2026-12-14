@@ -55,7 +55,7 @@ int main(void) {
         proven_u8str_t s8 = r8.value;
         proven_err_t e8 = proven_time_u8_fmt(heap, &s8, dt, NULL, cases[i].spec);
         PROVEN_TEST_ASSERT(proven_is_ok(e8), "u8 format must succeed", "");
-        const char *g8 = proven_u8str_as_cstr(&s8);
+        proven_u8str_view_t g8 = proven_u8str_as_view(&s8);
 
         proven_result_u16str_t r16 = proven_u16str_create(heap, 32);
         PROVEN_TEST_ASSERT(proven_is_ok(r16.err), "setup u16 string", "");
@@ -65,13 +65,13 @@ int main(void) {
         char g16[64];
         decode_u16(&s16, g16, sizeof g16);
 
-        PROVEN_TEST_ASSERT(strcmp(g8, cases[i].want) == 0,
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(g8, proven_u8str_view_from_cstr(cases[i].want)),
             "the u8 formatter must match the sign-in-width rule",
             "u8 delegates to fmt.h, which already counts the sign toward the field width.");
         PROVEN_TEST_ASSERT(strcmp(g16, cases[i].want) == 0,
             "the u16 formatter must render the same string as u8",
             "This is the regression: the u16 path padded to full width THEN added the sign, one column too wide.");
-        PROVEN_TEST_ASSERT(strcmp(g8, g16) == 0,
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(g8, proven_u8str_view_from_cstr(g16)),
             "u8 and u16 are one formatter in two encodings; they must never disagree", "");
 
         proven_u8str_destroy(heap, &s8);

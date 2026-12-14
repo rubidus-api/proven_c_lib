@@ -69,7 +69,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_regression_float_parse_concurrency",
         "Parse representative Clinger, Eisel-Lemire, subnormal, and exact-fallback decimals concurrently through the public ASCII parser.",
-        "Run under TSAN and inspect src/proven/float_decimal.c for shared writable parser state if concurrent results race or drift."
+        "Run under TSAN and inspect float/src/decimal_input.c for shared writable parser state if concurrent results race or drift."
     );
 
     PROVEN_TEST_SECTION(

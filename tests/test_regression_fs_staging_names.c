@@ -63,7 +63,7 @@ static void remove_staging(void) {
 int main(void) {
     PROVEN_TEST_SUITE("random staging names (RFC-0009 D-001)",
         "Leftover or planted staging files never block an atomic or durable write, and the writes leave none of their own.",
-        "Inspect internal_write_file_atomic and internal_tmp_bits in src/proven/fs.c.");
+        "Inspect internal_write_file_atomic and internal_tmp_bits in io/src/fs.c.");
     heap = proven_heap_allocator();
 
     (void)proven_fs_remove(heap, PROVEN_LIT(TARGET));

@@ -86,7 +86,7 @@ static proven_err_t read_all_units(const proven_byte_t *bytes, proven_size_t n, 
 int main(void) {
     PROVEN_TEST_SUITE("UTF-16 text through writers, readers and the formatter",
         "u16 text is written byte-exact in UTF-8, UTF-16LE and UTF-16BE, read back line by line from all three with a character split across source reads carried, and formatted into any sink; malformed text is refused everywhere.",
-        "Inspect the UTF-16 section of src/proven/stream.c and render_u16 in src/proven/fmt.c.");
+        "Inspect the UTF-16 section of io/src/stream.c and render_u16 in fmt/src/fmt.c.");
 
     proven_allocator_t heap = proven_heap_allocator();
     proven_byte_t bytes[256];
@@ -105,11 +105,11 @@ int main(void) {
         proven_fmt_result_t f = proven_u8str_append_fmt_grow(heap, &s, "[{}|{:*>5}]", PROVEN_ARG(han), PROVEN_ARG(u16v(L2, 3)));
         PROVEN_TEST_ASSERT(proven_is_ok(f.err), "formatting u16 views succeeds", "");
         const char *want = "[\xEA\xB0\x80|A\xF0\x9F\x98\x80]";   /* 'A' + 4-byte emoji = 5 bytes: no padding */
-        PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&s), want) == 0, "the u16 text comes out as its UTF-8", "");
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&s), proven_u8str_view_from_cstr(want)), "the u16 text comes out as its UTF-8", "");
 
         PROVEN_TEST_ASSERT(proven_is_ok(proven_u8str_reset(&s)), "reset", "");
         f = proven_u8str_append_fmt_grow(heap, &s, "{:-<5}|", PROVEN_ARG(han));
-        PROVEN_TEST_ASSERT(proven_is_ok(f.err) && strcmp(proven_u8str_as_cstr(&s), "\xEA\xB0\x80--|") == 0,
+        PROVEN_TEST_ASSERT(proven_is_ok(f.err) && proven_u8str_view_eq(proven_u8str_as_view(&s), proven_u8str_view_from_cstr("\xEA\xB0\x80--|")),
             "width 5 around a 3-byte syllable pads 2: width is in UTF-8 bytes, as for a u8 view", "");
 
         const proven_u16 lone[] = { 'x', 0xDC00 };

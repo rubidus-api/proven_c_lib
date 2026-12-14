@@ -82,8 +82,8 @@ static bool staging_left_for(const char *stem) {
 
 int main(void) {
     PROVEN_TEST_SUITE("fs whole-file read/write",
-        "Verify whole-file read and write: read to EOF (not to a reported size), NUL-terminated string form, and atomic replace.",
-        "Inspect internal_slurp_path / internal_read_to_eof in src/proven/fs.c and the write_file / write_file_atomic entry points.");
+        "Verify whole-file read and write: read to EOF (not to a reported size), counted string form, and atomic replace.",
+        "Inspect internal_slurp_path / internal_read_to_eof in io/src/fs.c and the write_file / write_file_atomic entry points.");
     proven_allocator_t heap = proven_heap_allocator();
 
     // ---------------------------------------------------------------
@@ -151,9 +151,9 @@ int main(void) {
     }
 
     // ---------------------------------------------------------------
-    PROVEN_TEST_SECTION("read_all_u8str: NUL-terminated owned string",
-        "The string form must satisfy the u8str NUL invariant that proven_u8str_as_cstr relies on.",
-        "Inspect the +1 terminator reservation and the s.ptr[s.len] = 0 store in proven_fs_read_all_u8str.");
+    PROVEN_TEST_SECTION("read_all_u8str: counted owned string",
+        "The string contains the entire file.",
+        "Inspect the capacity in proven_fs_read_all_u8str.");
     // ---------------------------------------------------------------
     w = proven_fs_write_file(heap, path, proven_mem_view_from_u8(content));
     PROVEN_TEST_ASSERT(proven_is_ok(w), "write_file failed", "");
@@ -163,16 +163,14 @@ int main(void) {
     PROVEN_TEST_ASSERT(proven_u8str_is_valid(&s.value), "read_all_u8str produced an invalid string", "");
     proven_u8str_view_t got = proven_u8str_as_view(&s.value);
     PROVEN_TEST_ASSERT(proven_u8str_view_eq(got, content), "read_all_u8str returned wrong contents", "");
-    PROVEN_TEST_ASSERT(proven_u8str_as_cstr(&s.value)[content.size] == '\0',
-        "read_all_u8str result is not NUL-terminated",
-        "the +1 terminator slot must be reserved and written");
+    PROVEN_TEST_ASSERT(s.value.internal.cap == content.size, "known size needs no spare byte", "");
     proven_u8str_destroy(heap, &s.value);
 
-    /* Empty file must still yield a usable, terminated, destroyable string. */
+    /* Empty file must still yield a usable, destroyable string. */
     s = proven_fs_read_all_u8str(heap, empty_path);
     PROVEN_TEST_ASSERT(proven_is_ok(s.err), "read_all_u8str failed on empty file", "");
     PROVEN_TEST_ASSERT(proven_u8str_as_view(&s.value).size == 0, "empty file must yield an empty string", "");
-    PROVEN_TEST_ASSERT(proven_u8str_as_cstr(&s.value)[0] == '\0', "empty string must be NUL-terminated", "");
+    PROVEN_TEST_ASSERT(proven_u8str_is_valid(&s.value), "valid empty string", "");
     proven_u8str_destroy(heap, &s.value);
 
     // ---------------------------------------------------------------
@@ -235,7 +233,7 @@ int main(void) {
 
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("a size-0 source starts from the chunk size, not one byte",
-        "read_all_u8str reserves a terminator byte, so a capacity test cannot stand in for a size test.",
+        "A zero reported size can still yield data.",
         "If the realloc count is large, internal_slurp_path is testing cap == 0 (never true when extra == 1) instead of the reported size.");
     // ---------------------------------------------------------------
     {
@@ -248,7 +246,7 @@ int main(void) {
                 "read_all_u8str returned nothing for a size-0-reporting source", "");
             PROVEN_TEST_ASSERT(g_reallocs <= 2,
                 "read_all_u8str doubled its way up from a tiny buffer",
-                "a source that reports size 0 must start from the chunk size, not from the terminator reservation");
+                "a source that reports size 0 must start from the chunk size, even without a known length.");
             counting_free(ps.value.internal.ptr);
         } else {
             PROVEN_TEST_INFO("no size-0 source available; skipping chunk-size check");
@@ -310,7 +308,7 @@ int main(void) {
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("the bounded read stops at its bound",
         "RFC-0009 S-003: read_all has no bound, so a path naming /dev/zero grows the buffer until the allocator refuses. read_all_bounded refuses a source past max_bytes, by its size or as the extra byte arrives, and allocates no more than the bound.",
-        "Inspect the `limit` checks in internal_slurp_path and internal_read_to_eof in src/proven/fs.c.");
+        "Inspect the `limit` checks in internal_slurp_path and internal_read_to_eof in io/src/fs.c.");
     // ---------------------------------------------------------------
     {
         proven_u8str_view_t bp = PROVEN_LIT("test_slurp_bounded.bin");

@@ -23,15 +23,17 @@ static const char *fmt_once(proven_byte_t *buf, proven_size_t cap,
                             proven_fmt_result_t *out, const char *f, proven_arg_t a) {
     proven_u8str_t s = proven_u8str_borrow(buf, cap);
     proven_arg_t args[2] = { proven_arg_none(), a };
-    *out = proven_u8str_fmt_internal((proven_allocator_t){0}, &s, false, f,
+    *out = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s, false, f,
                                      (proven_allocator_t){0}, args, 2);
-    return proven_u8str_as_cstr(&s);
+    if (s.internal.len >= cap) return "<no C string space>";
+    buf[s.internal.len] = 0;  /* Test adapter for strcmp. */
+    return (const char *)buf;
 }
 
 int main(void) {
     PROVEN_TEST_SUITE("formatter specs that used to be silently wrong",
         "A format spec must do what it says or refuse. It must never do something else and report success.",
-        "Inspect the spec parser and the spec-applicability guard in src/proven/fmt.c.");
+        "Inspect the spec parser and the spec-applicability guard in fmt/src/fmt.c.");
 
     proven_byte_t buf[64];
     proven_fmt_result_t r;

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "proven/sysio.h"
+#include "proven/io_fmt.h"
 #include "proven/heap.h"
 #include "proven_test.h"
 

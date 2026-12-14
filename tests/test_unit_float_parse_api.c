@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/float_parse.h"
 #include "proven_test.h"
-#include "../src/proven/float_decimal.h"
+#include "../float/src/float_decimal.h"
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -41,7 +41,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_float_parse_api",
         "Verify the public ASCII float parser and strtod-like wrapper expose consumed-length, endptr, and range-error behavior over the shared exact backend, and read hexadecimal floats as C's strtod does.",
-        "Inspect include/proven/float_parse.h, src/proven/float_parse.c, and src/proven/float_decimal.c if the RFC parser seam or wrapper contract drifts."
+        "Inspect float/include/proven/float_parse.h, float/src/float_parse.c, and float/src/decimal_input.c if the RFC parser seam or wrapper contract drifts."
     );
 
     PROVEN_TEST_SECTION(
@@ -110,7 +110,7 @@ int main(void) {
     PROVEN_TEST_SECTION(
         "every digit shape the one-pass builder reads, against strtod",
         "The builder keeps 19 digits in a u64, takes the 20th apart, and only counts past that; the u64 edge, zeros on every side, points and exponents must all give strtod's bits.",
-        "Inspect proven_float_decimal_build_number in src/proven/float_decimal.c: mantissa, significant digits and exp10 for this spelling."
+        "Inspect proven_float_decimal_build_number in float/src/decimal_input.c: mantissa, significant digits and exp10 for this spelling."
     );
     {
         static const char *shapes[] = {
@@ -134,7 +134,7 @@ int main(void) {
     PROVEN_TEST_SECTION(
         "hexadecimal floats",
         "C's strtod reads 0x1.8p3 as 12: the same here, with no C library, rounded to nearest, ties to even, from every digit; a number too large for binary64 is PROVEN_ERR_OVERFLOW with its length.",
-        "Inspect proven_float_parse_hex in src/proven/float_parse.c: the digits kept, the point, the exponent, the rounding."
+        "Inspect proven_float_parse_hex in float/src/float_parse.c: the digits kept, the point, the exponent, the rounding."
     );
     {
         static const struct { const char *text; proven_size_t consumed; uint64_t bits; } hex[] = {
@@ -258,7 +258,7 @@ int main(void) {
     PROVEN_TEST_SECTION(
         "backend path metrics",
         "Confirm representative inputs can be observed hitting the small Clinger path, the Eisel-Lemire layer, and the exact bigint fallback.",
-        "Inspect src/proven/float_decimal.c if the decimal conversion counters stop distinguishing fast paths from the exact fallback."
+        "Inspect float/src/decimal_input.c if the decimal conversion counters stop distinguishing fast paths from the exact fallback."
     );
     {
         proven_float_decimal_stats_t stats = {0};

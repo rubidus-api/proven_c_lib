@@ -48,7 +48,7 @@ static void expect_bits(const char *text, proven_u64 want, const char *what, con
 int main(void) {
     PROVEN_TEST_SUITE("the exact float fallback uses an exact power of five",
         "Correctly rounded, ties-to-even, at every magnitude - including the 56..350 exponent window where the fallback used to compare against a rounded table entry.",
-        "Inspect proven_float_bigint_build_pow5_cached in src/proven/float_decimal.c. Above the exact u128 table, 5^q must be MULTIPLIED, not looked up in the Eisel-Lemire table and shifted: that table is rounded, and 5^q is odd.");
+        "Inspect proven_float_bigint_build_pow5_cached in float/src/decimal_input.c. Above the exact u128 table, 5^q must be MULTIPLIED, not looked up in the Eisel-Lemire table and shifted: that table is rounded, and 5^q is odd.");
 
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("an exact halfway value breaks to even",

@@ -47,9 +47,10 @@ static void build_corpora(void) {
         memcpy(&g_uniform[i], &b, 8);
         snprintf(g_txt[0][i], 40, "%.6g", g_normal[i]);
         proven_size_t w = 0;
-        proven_err_t e = proven_float_format_f64_policy(g_txt[1][i], 40, g_normal[i], PROVEN_FLOAT_FORMAT_POLICY_RYU,
+        proven_err_t e = proven_float_format_f64_policy(g_txt[1][i], 39, g_normal[i], PROVEN_FLOAT_FORMAT_POLICY_RYU,
                                                         proven_float_format_options_shortest(), &w);
         PROVEN_TEST_ASSERT(proven_is_ok(e) && w > 0, "the shortest corpus is built from real shortest output", "");
+        g_txt[1][i][w] = 0;
         snprintf(g_txt[2][i], 40, "%.17g", g_normal[i]);
         snprintf(g_txt[3][i], 40, "%.25g", g_normal[i]);   /* past 19 digits: the long-input path */
     }
@@ -119,11 +120,13 @@ int main(void) {
              * this harness scored exactly that, and reported a shortest formatter that was never
              * called as 70 times faster than the host). */
             g_buf[0] = 0; f_fixed_proven(i); snprintf(host, sizeof host, "%.6f", g_vals[i]);
-            if (!proven_is_ok(g_err) || strcmp(g_buf, host) != 0) ++fixed_bad;
+            if (!proven_is_ok(g_err) || g_w != strlen(host) || memcmp(g_buf, host, g_w) != 0) ++fixed_bad;
             g_buf[0] = 0; f_sci_proven(i); snprintf(host, sizeof host, "%.16e", g_vals[i]);
-            if (!proven_is_ok(g_err) || strcmp(g_buf, host) != 0) ++sci_bad;
+            if (!proven_is_ok(g_err) || g_w != strlen(host) || memcmp(g_buf, host, g_w) != 0) ++sci_bad;
             g_buf[0] = 0; f_short_proven(i);
-            if (!proven_is_ok(g_err) || bits_of(strtod(g_buf, NULL)) != bits_of(g_vals[i])) ++rt_bad;
+            if (!proven_is_ok(g_err) || g_w >= sizeof g_buf) { ++rt_bad; continue; }
+            g_buf[g_w] = 0;
+            if (bits_of(strtod(g_buf, NULL)) != bits_of(g_vals[i])) ++rt_bad;
         }
     }
     PROVEN_TEST_INFO("mismatches: parse {} / {}, %f {} / {}, %e {} / {}, shortest round-trip {} / {}",

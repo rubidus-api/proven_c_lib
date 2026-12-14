@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven_test.h"
 #include "proven/fs.h"
-#include "proven/sysio.h"
+#include "proven/io_fmt.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -10,7 +10,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_sysio_scanner_boundary",
         "Verify buffered sysio scanning can resume across a chunk boundary without accepting a truncated token.",
-        "If this fails, inspect proven_sysio_scanner_scan_impl and the stream-fragment path in src/proven/scan.c. The scanner should refill and retry rather than stopping at the first fragment edge."
+        "If this fails, inspect proven_sysio_scanner_scan_v2_impl and the stream-fragment path in fmt/src/scan.c. The scanner should refill and retry rather than stopping at the first fragment edge."
     );
 
     proven_allocator_t alloc = proven_heap_allocator();

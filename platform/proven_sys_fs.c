@@ -1055,17 +1055,17 @@ int proven_sys_fs_dir_step(proven_sys_dir_handle_t handle, proven_sys_dir_entry_
          * D-003). Such an entry is reported, not renamed. */
         const int need = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name, wlen, NULL, 0, NULL, NULL);
         if (need <= 0) {
-            if (GetLastError() == ERROR_NO_UNICODE_TRANSLATION) { out_entry->name = NULL; return 2; }
+            if (GetLastError() == ERROR_NO_UNICODE_TRANSLATION) { out_entry->name = NULL; out_entry->name_len = 0; return 2; }
             return -1;
         }
-        if (!wd->utf8_name || wd->utf8_cap < (size_t)need + 1) {
+        if (!wd->utf8_name || wd->utf8_cap < (size_t)need) {
             if (wd->utf8_name) HeapFree(GetProcessHeap(), 0, wd->utf8_name);
-            wd->utf8_name = HeapAlloc(GetProcessHeap(), 0, (size_t)need + 1);
-            wd->utf8_cap = wd->utf8_name ? (size_t)need + 1 : 0;
+            wd->utf8_name = HeapAlloc(GetProcessHeap(), 0, (size_t)need);
+            wd->utf8_cap = wd->utf8_name ? (size_t)need : 0;
             if (!wd->utf8_name) return -1;
         }
         if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name, wlen, wd->utf8_name, need, NULL, NULL) != need) return -1;
-        wd->utf8_name[need] = '\0';
+        out_entry->name_len = (size_t)need;
         out_entry->name = wd->utf8_name;
         return 1;
     }
@@ -1081,6 +1081,7 @@ int proven_sys_fs_dir_step(proven_sys_dir_handle_t handle, proven_sys_dir_entry_
             if (entry->d_name[1] == '\0' || (entry->d_name[1] == '.' && entry->d_name[2] == '\0')) continue;
         }
         out_entry->name = entry->d_name;
+        out_entry->name_len = strlen(entry->d_name);
         out_entry->dev = dir_dev;
         out_entry->ino = (unsigned long long)entry->d_ino;
 
@@ -1717,7 +1718,7 @@ size_t proven_sys_fs_final_name(proven_sys_file_handle_t file, char *out, size_t
             if (!big) return 0;
             n = readlink(link, big, room);
             if (n > 0 && (size_t)n < room) {
-                if ((size_t)n < cap) { memcpy(out, big, (size_t)n); out[n] = '\0'; }
+                if ((size_t)n <= cap) memcpy(out, big, (size_t)n);
                 free(big);
                 return (size_t)n;
             }
@@ -1726,13 +1727,13 @@ size_t proven_sys_fs_final_name(proven_sys_file_handle_t file, char *out, size_t
         }
         return 0;
     }
-    if ((size_t)n < cap) { memcpy(out, buf, (size_t)n); out[n] = '\0'; }
+    if ((size_t)n <= cap) memcpy(out, buf, (size_t)n);
     return (size_t)n;
 #elif defined(__APPLE__) && defined(F_GETPATH)
     char buf[PATH_MAX];
     if (fcntl(file.fd, F_GETPATH, buf) == -1) return 0;
     size_t n = strlen(buf);
-    if (n < cap) memcpy(out, buf, n + 1);
+    if (n <= cap) memcpy(out, buf, n);
     return n;
 #else
     (void)out; (void)cap;
@@ -2147,7 +2148,7 @@ size_t proven_sys_fs_final_name(proven_sys_file_handle_t file, char *out, size_t
         const int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, v, len, NULL, 0, NULL, NULL);
         if (n > 0) {
             result = (size_t)n;
-            if (result < cap && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, v, len, out, n, NULL, NULL) == n) out[n] = '\0';
+            if (result <= cap && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, v, len, out, n, NULL, NULL) != n) result = 0;
         }
     }
     HeapFree(GetProcessHeap(), 0, w);

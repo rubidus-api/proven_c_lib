@@ -5,7 +5,7 @@
 #include "proven.h"
 #include "proven/float_config.h"
 #include "proven_test.h"
-#include "../src/proven/float_decimal.h"
+#include "../float/src/float_decimal.h"
 #include "../src/proven/proven_internal_crc.h"
 #include "test_unit_small_tables_copy.h"
 #include <stdint.h>
@@ -27,9 +27,9 @@ static bool same_shortest(proven_u64 bits) {
     memcpy(&v, &bits, sizeof v);
     const int na = proven_float_shortest_digits(v, a, sizeof a, &ea);
     const int nb = small_float_shortest_digits(v, b, sizeof b, &eb);
-    if (na > 0 && na == nb && ea == eb && memcmp(a, b, (size_t)na + 1u) == 0) return true;
-    fprintf(stderr, "shortest differs at %016llx: %s e%lld, small %s e%lld\n", (unsigned long long)bits,
-            na > 0 ? a : "-", (long long)ea, nb > 0 ? b : "-", (long long)eb);
+    if (na > 0 && na == nb && ea == eb && memcmp(a, b, (size_t)na) == 0) return true;
+    fprintf(stderr, "shortest differs at %016llx: %.*s e%lld, small %.*s e%lld\n", (unsigned long long)bits,
+            na, na > 0 ? a : "-", (long long)ea, nb, nb > 0 ? b : "-", (long long)eb);
     return false;
 }
 
@@ -40,7 +40,7 @@ static bool same_shortest_f32(proven_u32 bits) {
     memcpy(&v, &bits, sizeof v);
     const int na = proven_float_shortest_digits_f32(v, a, sizeof a, &ea);
     const int nb = small_float_shortest_digits_f32(v, b, sizeof b, &eb);
-    if (na > 0 && na == nb && ea == eb && memcmp(a, b, (size_t)na + 1u) == 0) return true;
+    if (na > 0 && na == nb && ea == eb && memcmp(a, b, (size_t)na) == 0) return true;
     fprintf(stderr, "binary32 shortest differs at %08lx\n", (unsigned long)bits);
     return false;
 }
@@ -74,7 +74,7 @@ static void random_decimal(char *s, size_t cap, int max_digits) {
 
 int main(void) {
     PROVEN_TEST_SECTION("shortest, binary64", "Powers of two, the edges, subnormals and random bits print the same.",
-                        "Compare src/proven/float_decimal.c and hash.c with the size switches on and off.");
+                        "Compare float/src/decimal_input.c and hash.c with the size switches on and off.");
     {
         bool ok = true;
         for (unsigned e = 0; e < 2047u && ok; ++e) {
@@ -107,8 +107,9 @@ int main(void) {
             proven_i64 e10 = 0;
             double v;
             memcpy(&v, &on_boundary[i].bits, sizeof v);
-            ok = same_shortest(on_boundary[i].bits) && small_float_shortest_digits(v, d, sizeof d, &e10) > 0 &&
-                 strcmp(d, on_boundary[i].digits) == 0 && e10 == on_boundary[i].exp;
+            const int n = small_float_shortest_digits(v, d, sizeof d, &e10);
+            ok = same_shortest(on_boundary[i].bits) && n > 0 && (size_t)n == strlen(on_boundary[i].digits) &&
+                 memcmp(d, on_boundary[i].digits, (size_t)n) == 0 && e10 == on_boundary[i].exp;
         }
         for (int i = 0; i < 52 && ok; ++i) ok = same_shortest(1ull << i) && same_shortest((1ull << i) | 1u);
         for (int i = 0; i < 20000 && ok; ++i) {
@@ -117,11 +118,11 @@ int main(void) {
             ok = same_shortest(b);
         }
         PROVEN_TEST_ASSERT(ok, "the exact path prints what Grisu3 prints",
-                           "Inspect proven_float_shortest_digits_core in src/proven/float_decimal.c.");
+                           "Inspect proven_float_shortest_digits_core in float/src/decimal_input.c.");
     }
 
     PROVEN_TEST_SECTION("shortest, binary32", "Powers of two and random bits print the same.",
-                        "Compare src/proven/float_decimal.c and hash.c with the size switches on and off.");
+                        "Compare float/src/decimal_input.c and hash.c with the size switches on and off.");
     {
         bool ok = true;
         for (unsigned e = 0; e < 255u && ok; ++e) {
@@ -133,11 +134,11 @@ int main(void) {
             ok = same_shortest_f32(b);
         }
         PROVEN_TEST_ASSERT(ok, "the exact path prints what Grisu3 prints, binary32",
-                           "Inspect proven_float_shortest_digits_core in src/proven/float_decimal.c.");
+                           "Inspect proven_float_shortest_digits_core in float/src/decimal_input.c.");
     }
 
     PROVEN_TEST_SECTION("parsing", "The edges, ties, round trips and random decimals parse to the same bits.",
-                        "Compare src/proven/float_decimal.c and hash.c with the size switches on and off.");
+                        "Compare float/src/decimal_input.c and hash.c with the size switches on and off.");
     {
         static const char *const cases[] = {
             "0", "-0", "0e999", "1", "-1", "9007199254740993", "9007199254740992.5", "9007199254740995",
@@ -173,13 +174,14 @@ int main(void) {
             if ((b >> 52) == 0x7ffu) b &= 0x000fffffffffffffull;
             memcpy(&v, &b, sizeof v);
             const int n = small_float_shortest_digits(v, d, sizeof d, &e);
-            (void)snprintf(s, sizeof s, "%se%lld", d, (long long)e - n + 1);
+            if (n <= 0) { ok = false; break; }
+            (void)snprintf(s, sizeof s, "%.*se%lld", n, d, (long long)e - n + 1);
             ok = n > 0 && same_parse(s) &&
                  small_float_convert_decimal((const proven_u8 *)s, strlen(s), &back) == PROVEN_OK &&
                  memcmp(&back, &v, sizeof v) == 0;
         }
         PROVEN_TEST_ASSERT(ok, "the exact path parses what Eisel-Lemire parses, errors included",
-                           "Inspect proven_float_convert_decimal_impl's exact fallback in src/proven/float_decimal.c.");
+                           "Inspect proven_float_convert_decimal_impl's exact fallback in float/src/decimal_input.c.");
         double out = 0.0;
         static const char halfway_out[] = "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792";
         PROVEN_TEST_ASSERT(small_float_convert_decimal((const proven_u8 *)halfway_out, sizeof halfway_out - 1u, &out) ==
@@ -193,7 +195,7 @@ int main(void) {
     }
 
     PROVEN_TEST_SECTION("CRC", "The one-table CRCs equal the sliced ones, every length to 600 and offset to 7.",
-                        "Compare src/proven/float_decimal.c and hash.c with the size switches on and off.");
+                        "Compare float/src/decimal_input.c and hash.c with the size switches on and off.");
     {
         static proven_byte_t buf[640];
         bool ok = true;

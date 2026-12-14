@@ -68,7 +68,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_float_rfc_0001_cases",
         "Verify the decimal-to-binary64 rewrite satisfies the explicit RFC-0001 parse, boundary, special-value, and wrapper requirements.",
-        "Inspect include/proven/float_parse.h, src/proven/float_parse.c, src/proven/float_decimal.c, and the RFC audit document if a named RFC case fails."
+        "Inspect float/include/proven/float_parse.h, float/src/float_parse.c, float/src/decimal_input.c, and the RFC audit document if a named RFC case fails."
     );
 
     PROVEN_TEST_SECTION(

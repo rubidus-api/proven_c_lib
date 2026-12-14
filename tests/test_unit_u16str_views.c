@@ -120,20 +120,25 @@ int main(void) {
                            proven_u16str_view_parse_i32(V("-2147483649"), 10, NULL, &i32) == PROVEN_ERR_OVERFLOW, "i32", "");
     }
 
-    PROVEN_TEST_SECTION("copy_to", "Always ends with a 0 unit; a cut is OUT_OF_BOUNDS.", "");
+    PROVEN_TEST_SECTION("copy_to", "Copy exactly the requested units up to capacity.", "");
     {
         proven_u16 buf[4] = { 9, 9, 9, 9 };
         proven_result_size_t r = proven_u16str_view_copy_to(buf, 4, V("abc"));
-        PROVEN_TEST_ASSERT(r.err == PROVEN_OK && r.value == 3 && buf[3] == 0 && buf[0] == 'a', "it fits", "");
+        PROVEN_TEST_ASSERT(r.err == PROVEN_OK && r.value == 3 && buf[3] == 9 && buf[0] == 'a', "it fits", "");
         r = proven_u16str_view_copy_to(buf, 4, V("abcd"));
-        PROVEN_TEST_ASSERT(r.err == PROVEN_ERR_OUT_OF_BOUNDS && r.value == 3 && buf[3] == 0, "cut at a unit", "");
+        PROVEN_TEST_ASSERT(r.err == PROVEN_OK && r.value == 4 && buf[3] == 'd', "exact fit", "");
         static const proven_u16 pair[] = { 'a', 'b', 0xD83D, 0xDE00 };
-        r = proven_u16str_view_copy_to(buf, 4, (proven_u16str_view_t){ pair, 4 });
-        PROVEN_TEST_ASSERT(r.value == 3 && buf[2] == 0xD83D, "a surrogate pair is two units: it may be cut", "");
+        r = proven_u16str_view_copy_to(buf, 3, (proven_u16str_view_t){ pair, 4 });
+        PROVEN_TEST_ASSERT(r.err == PROVEN_ERR_OUT_OF_BOUNDS && r.value == 3 && buf[2] == 0xD83D, "a surrogate pair is two units: it may be cut", "");
         r = proven_u16str_view_copy_to(buf, 0, V("a"));
         PROVEN_TEST_ASSERT(r.err == PROVEN_ERR_OUT_OF_BOUNDS && r.value == 0, "cap 0", "");
         r = proven_u16str_view_copy_to(buf, 1, V(""));
-        PROVEN_TEST_ASSERT(r.err == PROVEN_OK && buf[0] == 0, "an empty view: just the 0", "");
+        PROVEN_TEST_ASSERT(r.err == PROVEN_OK && buf[0] == 'a', "empty input leaves storage alone", "");
+        r = proven_u16str_view_copy_to(NULL, 0, V(""));
+        PROVEN_TEST_ASSERT(r.err == PROVEN_OK && r.value == 0, "empty exact fit", "");
+        r = proven_u16str_view_copy_to(buf, 3, V("x\0y"));
+        PROVEN_TEST_ASSERT(r.err == PROVEN_OK && r.value == 3 && buf[1] == 0 && buf[2] == 'y' &&
+                           buf[3] == 'd', "embedded zero is data", "");
     }
 
     PROVEN_TEST_SECTION("an owned string as a view", "proven_u16str_as_view.", "");

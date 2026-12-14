@@ -12,6 +12,11 @@
 
 #define SSE_TARGET __attribute__((target("sse2")))
 #define AVX_TARGET __attribute__((target("avx2")))
+#if defined(__i386__)
+#define CC_ALIGN __attribute__((force_align_arg_pointer))
+#else
+#define CC_ALIGN
+#endif
 
 int proven_sys_chacha_width(void) {
     __builtin_cpu_init();
@@ -50,7 +55,7 @@ static void cc_forget(void *p, size_t n) {
         v2 = _mm_unpacklo_epi64(t2, t3); v3 = _mm_unpackhi_epi64(t2, t3);       \
     } while (0)
 
-SSE_TARGET static void cc_xor4(uint32_t ctr, const uint32_t s[16], const uint8_t *in, uint8_t *out) {
+SSE_TARGET CC_ALIGN static void cc_xor4(uint32_t ctr, const uint32_t s[16], const uint8_t *in, uint8_t *out) {
     __m128i in_[16], x[16];
     for (int j = 0; j < 16; ++j) in_[j] = _mm_set1_epi32((int)s[j]);
     in_[12] = _mm_add_epi32(_mm_set1_epi32((int)ctr), _mm_set_epi32(3, 2, 1, 0));

@@ -71,7 +71,7 @@ static void *watch_temps(void *arg) {
 int main(void) {
     PROVEN_TEST_SUITE("filesystem permissions and entry types",
         "A copy carries the source's mode; an atomic write never exposes its contents under a wider mode; a symlink is not a file; a private mapping cannot be synced.",
-        "Inspect proven_fs_copy and internal_write_file_atomic in src/proven/fs.c, the dir_step type mapping in platform/proven_sys_fs.c, and proven_mmap_sync.");
+        "Inspect proven_fs_copy and internal_write_file_atomic in io/src/fs.c, the dir_step type mapping in platform/proven_sys_fs.c, and proven_mmap_sync.");
 
     proven_allocator_t heap = proven_heap_allocator();
 

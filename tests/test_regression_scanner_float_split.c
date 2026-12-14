@@ -31,7 +31,7 @@ static void write_file(const char *path, const char *content) {
 int main(void) {
     PROVEN_TEST_SUITE("a float split across the scanner buffer scans whole",
         "Every refill boundary inside a float - at the exponent, at the sign, mid-mantissa - must yield the correct value, not a truncated one and not a desync.",
-        "Inspect proven_scan_f64 in src/proven/scan.c: it flags needs_more both when a valid float might still grow and when a failed parse left only a float prefix. The buffered scanner turns that into a refill.");
+        "Inspect proven_scan_f64 in fmt/src/scan.c: it flags needs_more both when a valid float might still grow and when a failed parse left only a float prefix. The buffered scanner turns that into a refill.");
 
     proven_allocator_t heap = proven_heap_allocator();
 

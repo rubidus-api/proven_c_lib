@@ -191,7 +191,7 @@ void test_fmt_many_args_no_alias_grow(void) {
         proven_arg_i32(17), proven_arg_i32(18), proven_arg_i32(19), proven_arg_i32(20)
     };
 
-    proven_fmt_result_t fr = proven_u8str_fmt_internal(
+    proven_fmt_result_t fr = proven_u8str_fmt_v2_internal(
         a,
         &r.value,
         false,
@@ -230,7 +230,7 @@ void test_fmt_many_args_alias_scratch_grow(void) {
 
     size_t initial_allocs = tracker.alloc_count;
 
-    proven_fmt_result_t fr = proven_u8str_fmt_internal(
+    proven_fmt_result_t fr = proven_u8str_fmt_v2_internal(
         grow_alloc,
         &r.value,
         false,

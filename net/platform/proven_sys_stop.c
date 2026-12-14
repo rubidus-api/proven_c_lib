@@ -16,7 +16,13 @@ static bool (*g_fn)(void *ctx, unsigned kind);
 static void *g_ctx;
 static HANDLE g_over;                  /* set by end; made once and kept */
 
-static BOOL WINAPI stop_handler(DWORD type) {
+#if defined(__i386__) && (defined(__GNUC__) || defined(__clang__))
+#define STOP_ALIGN_STACK __attribute__((force_align_arg_pointer))
+#else
+#define STOP_ALIGN_STACK
+#endif
+
+STOP_ALIGN_STACK static BOOL WINAPI stop_handler(DWORD type) {
     unsigned kind;
     bool last = false;                 /* the process ends when this returns */
     switch (type) {
@@ -64,7 +70,7 @@ void proven_sys_stop_end(void) {
     (void)SetConsoleCtrlHandler(stop_handler, FALSE);
 }
 
-static DWORD WINAPI stop_test_thread(LPVOID p) { return (DWORD)stop_handler((DWORD)(uintptr_t)p); }
+STOP_ALIGN_STACK static DWORD WINAPI stop_test_thread(LPVOID p) { return (DWORD)stop_handler((DWORD)(uintptr_t)p); }
 
 bool proven_sys_stop_test_raise(unsigned kind) {
     const DWORD type = kind == PROVEN_SYS_STOP_INTERRUPT ? CTRL_C_EVENT : kind == PROVEN_SYS_STOP_TERMINATE ? CTRL_BREAK_EVENT : CTRL_CLOSE_EVENT;

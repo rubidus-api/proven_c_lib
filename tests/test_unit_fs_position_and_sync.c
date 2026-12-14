@@ -52,7 +52,7 @@ static bool staging_left_for(const char *stem) {
 int main(void) {
     PROVEN_TEST_SUITE("file position, positional I/O, and durability",
         "seek/tell/truncate/pread/pwrite/sync must behave, and must say UNSUPPORTED rather than IO on a thing that cannot seek.",
-        "Inspect proven_fs_seek and friends in src/proven/fs.c and the libc calls behind them in platform/proven_sys_io.c.");
+        "Inspect proven_fs_seek and friends in io/src/fs.c and the libc calls behind them in platform/proven_sys_io.c.");
 
     proven_allocator_t heap = proven_heap_allocator();
     proven_u8str_view_t path = PROVEN_LIT("test_fs_position.bin");
@@ -248,7 +248,7 @@ int main(void) {
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("a durable atomic write round-trips",
         "write_file_durable must be atomic AND on the disk: fsync the data, rename, fsync the directory.",
-        "Inspect internal_write_file_atomic in src/proven/fs.c. The order matters: renaming before the data is synced leaves a crash window where the name points at contents that never arrived.");
+        "Inspect internal_write_file_atomic in io/src/fs.c. The order matters: renaming before the data is synced leaves a crash window where the name points at contents that never arrived.");
     // ---------------------------------------------------------------
     {
         proven_u8str_view_t dpath = PROVEN_LIT("test_fs_durable.txt");
@@ -284,7 +284,7 @@ int main(void) {
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("streaming directory iteration",
         "proven_fs_list reads the WHOLE directory before the caller sees any of it. The iterator hands over entries one at a time and allocates nothing per entry.",
-        "Inspect proven_fs_dir_open/_next/_close in src/proven/fs.c. The entry name is BORROWED - it points into the iterator's storage and is valid only until the next call.");
+        "Inspect proven_fs_dir_open/_next/_close in io/src/fs.c. The entry name is BORROWED - it points into the iterator's storage and is valid only until the next call.");
     // ---------------------------------------------------------------
     {
         proven_u8str_view_t dir = PROVEN_LIT("test_fs_dir");

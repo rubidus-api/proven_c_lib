@@ -82,7 +82,7 @@ static void remove_bad_name(void) {
 int main(void) {
     PROVEN_TEST_SUITE("platform text: environment values and directory names (RFC-0009 D-002, D-003)",
         "An empty variable reads as empty; text that is not valid is PROVEN_ERR_INVALID_ENCODING, never substituted; a listing reports such an entry and goes on.",
-        "Inspect platform/proven_sys_env.c, proven_env_get in src/proven/sysio.c, proven_sys_fs_dir_step and internal_dir_step_text in src/proven/fs.c.");
+        "Inspect platform/proven_sys_env.c, proven_env_get in io/src/sysio.c, proven_sys_fs_dir_step and internal_dir_step_text in io/src/fs.c.");
     proven_allocator_t heap = proven_heap_allocator();
 
     // ---------------------------------------------------------------

@@ -20,7 +20,7 @@ int main(void) {
 #include <unistd.h>
 
 /*
- * Written from the contract in include/proven/fs.h, BEFORE proven_fs_walk existed - which is
+ * Written from the contract in io/include/proven/fs.h, BEFORE proven_fs_walk existed - which is
  * the point (TESTING.md section 5.1). Every assertion below is a sentence the header makes:
  *
  *   - pre-order: a directory is reported before its contents;
@@ -126,7 +126,7 @@ static void run_walk(seen_t *s, proven_allocator_t heap, proven_size_t max_depth
 int main(void) {
     PROVEN_TEST_SUITE("the recursive walk",
         "Pre-order, cycle-proof, honest about what it could not read, and bounded by depth rather than breadth.",
-        "Inspect proven_fs_walk_open/_next/_close in src/proven/fs.c. Every assertion here is a sentence the contract in include/proven/fs.h makes.");
+        "Inspect proven_fs_walk_open/_next/_close in io/src/fs.c. Every assertion here is a sentence the contract in io/include/proven/fs.h makes.");
 
     proven_allocator_t heap = proven_heap_allocator();
     make_fixture();

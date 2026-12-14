@@ -122,7 +122,7 @@ static void *slow_writer(void *arg) {
 int main(void) {
     PROVEN_TEST_SUITE("the scanner over a pipe: a short read is not an end of input",
         "A token that straddles a read boundary must be scanned whole, and the stream must go on.",
-        "Inspect scanner_fill in src/proven/sysio.c. Only a zero-byte read means the input ended - which is what read() itself has always meant by it.");
+        "Inspect scanner_fill in io/src/sysio.c. Only a zero-byte read means the input ended - which is what read() itself has always meant by it.");
 
     proven_allocator_t heap = proven_heap_allocator();
 

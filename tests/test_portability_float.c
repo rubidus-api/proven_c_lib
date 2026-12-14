@@ -13,7 +13,7 @@ static void require_impl(bool cond, const char *cond_text, const char *msg, cons
         fprintf(stderr, "\n[PROVEN][CHECK][FAIL] file=%s line=%d\n", file, line);
         fprintf(stderr, "[PROVEN][CHECK][COND] %s\n", cond_text);
         fprintf(stderr, "[PROVEN][CHECK][INTENT] %s\n", msg);
-        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect the float conversion paths in src/proven/scan.c and src/proven/fmt.c. The conversion code is designed to stay double-only and target-deterministic.\n");
+        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect the float conversion paths in fmt/src/scan_float.c and fmt/src/fmt_float.c. The conversion code is designed to stay double-only and target-deterministic.\n");
         exit(1);
     }
 }
@@ -50,20 +50,20 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_portability_float",
         "Verify that float scanning and formatting use double-only conversion paths with documented target-deterministic behavior.",
-        "Inspect src/proven/scan.c and src/proven/fmt.c if long double returns or casts reappear, or if portable float outputs drift."
+        "Inspect fmt/src/scan_float.c and fmt/src/fmt_float.c if long double returns or casts reappear, or if portable float outputs drift."
     );
 
-    char *scan_src = read_text_file("src/proven/scan.c");
+    char *scan_src = read_text_file("fmt/src/scan_float.c");
     require(!contains(scan_src, "long double"), "scan.c should not depend on long double for decimal conversion");
-    require(contains(scan_src, "#include \"float_decimal.h\""), "scan.c should include the shared float helper header");
+    require(contains(scan_src, "#include \"../../float/src/float_decimal.h\""), "scan.c should include the shared float helper header");
     require(!contains(scan_src, "static double proven_scan_scale_pow10("), "scan.c should not define the shared pow10 scaling helper inline");
     require(!contains(scan_src, "static double proven_scan_convert_decimal("), "scan.c should not define the shared decimal conversion helper inline");
     require(contains(scan_src, "proven_float_convert_decimal"), "scan.c should convert decimal mantissas through the shared helper");
     free(scan_src);
 
-    char *fmt_src = read_text_file("src/proven/fmt.c");
+    char *fmt_src = read_text_file("fmt/src/fmt_float.c");
     require(!contains(fmt_src, "long double"), "fmt.c should not depend on long double for float formatting");
-    require(contains(fmt_src, "#include \"float_decimal.h\""), "fmt.c should include the shared float helper header");
+    require(contains(fmt_src, "#include \"proven/float_format.h\""), "fmt.c should include the shared float helper header");
     require(!contains(fmt_src, "static bool proven_fmt_normalize_scientific("), "fmt.c should not define the shared scientific normalization helper inline");
     require(contains(fmt_src, "proven_float_format_f64_policy"), "fmt.c should format floats through the shared exact policy formatter");
     free(fmt_src);
@@ -77,7 +77,7 @@ int main(void) {
     require(sres.err == PROVEN_OK, "create a scratch string for float formatting");
     proven_u8str_t str = sres.value;
     PROVEN_TEST_ASSERT(PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, "{}", PROVEN_ARG(9.9999995e18))), "scientific carry", "Inspect the scientific normalization path if near-10 values stop producing the documented text.");
-    PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&str), "1.000000e+19") == 0, "scientific carry", "Inspect the scientific normalization path if the formatted scientific output changes.");
+    PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), proven_u8str_view_from_cstr("1.000000e+19")), "scientific carry", "Inspect the scientific normalization path if the formatted scientific output changes.");
     proven_u8str_destroy(alloc, &str);
 
     proven_scan_t scan = proven_scan_init(proven_u8str_view_from_cstr("0.30000000000000004"));

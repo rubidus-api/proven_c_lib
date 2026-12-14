@@ -128,12 +128,12 @@ int main(void) {
         bool ok = true;
         for (int i = 0; i < 6; ++i) for (int op = 0; op < 3; ++op) ok = ok && map("luf"[op], 0, &s, sv(bad[i])) == PROVEN_ERR_INVALID_ENCODING && proven_u8str_view_eq(proven_u8str_as_view(&s), sv("kept "));
         PROVEN_TEST_ASSERT(ok, "malformed text: INVALID_ENCODING, the string as it was", "");
-        PROVEN_TEST_ASSERT(map('u', 0, &s, sv("\xc3\x9f")) == PROVEN_OK && proven_u8str_view_eq(proven_u8str_as_view(&s), sv("kept SS")) && proven_u8str_as_view(&s).ptr[7] == 0, "appended after what was there, terminated", "");
+        PROVEN_TEST_ASSERT(map('u', 0, &s, sv("\xc3\x9f")) == PROVEN_OK && proven_u8str_view_eq(proven_u8str_as_view(&s), sv("kept SS")), "appended after what was there", "");
         PROVEN_TEST_ASSERT(proven_u8str_append_lower(g_heap, &s, proven_u8str_as_view(&s), 0) == PROVEN_ERR_INVALID_ARG && proven_u8str_append_lower(g_heap, NULL, sv("a"), 0) == PROVEN_ERR_INVALID_ARG &&
                            proven_u8str_append_lower(g_heap, &s, sv("a"), (proven_case_t)3) == PROVEN_ERR_INVALID_ARG && proven_u8str_append_fold(g_heap, &s, (proven_u8str_view_t){ .ptr = NULL, .size = 1 }) == PROVEN_ERR_INVALID_ARG,
                            "its own text, NULL, rules there are none of", "");
         proven_u8str_destroy(g_heap, &s);
-        proven_byte_t room[8];
+        proven_byte_t room[7];
         proven_u8str_t fixed = proven_u8str_borrow(room, sizeof room);
         PROVEN_TEST_ASSERT(proven_u8str_append_upper(g_heap, &fixed, sv("abcdefg"), 0) == PROVEN_OK && proven_u8str_append_upper(g_heap, &fixed, sv("h"), 0) == PROVEN_ERR_OUT_OF_BOUNDS &&
                            proven_u8str_view_eq(proven_u8str_as_view(&fixed), sv("ABCDEFG")), "a borrowed buffer: to its last byte, and no further", "");
@@ -274,10 +274,10 @@ int main(void) {
                            proven_u8str_append_nfc(g_heap, &s, (proven_u8str_view_t){ .ptr = NULL, .size = 1 }) == PROVEN_ERR_INVALID_ARG && !proven_u8str_view_is_nfc((proven_u8str_view_t){ .ptr = NULL, .size = 1 }),
                            "its own text, NULL", "");
         proven_u8str_destroy(g_heap, &s);
-        proven_byte_t room[8];
+        proven_byte_t room[7];
         proven_u8str_t fixed = proven_u8str_borrow(room, sizeof room);
         PROVEN_TEST_ASSERT(proven_u8str_append_nfd(g_heap, &fixed, sv("ab")) == PROVEN_OK && proven_u8str_append_nfd(g_heap, &fixed, sv("\xc3\xa9\xc3\xa9")) == PROVEN_ERR_OUT_OF_BOUNDS &&
-                           proven_u8str_view_eq(proven_u8str_as_view(&fixed), sv("ab")) && room[2] == 0, "a borrowed buffer too small: OUT_OF_BOUNDS, as it was", "");
+                           proven_u8str_view_eq(proven_u8str_as_view(&fixed), sv("ab")), "a borrowed buffer too small: OUT_OF_BOUNDS, as it was", "");
         /* A borrowed string and no allocator at all, as the case functions take: enough while nothing needs working memory. */
         proven_byte_t room2[16];
         proven_u8str_t lone = proven_u8str_borrow(room2, sizeof room2);

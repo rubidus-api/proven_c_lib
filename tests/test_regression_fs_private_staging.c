@@ -188,7 +188,7 @@ int main(void) {
         obs_reset();
         proven_mem_view_t v = { .ptr = (const proven_byte_t *)"NEW", .size = 3 };
         PROVEN_TEST_ASSERT(proven_is_ok(proven_fs_write_file_atomic(a, view_of(target), v)),
-            "the atomic write must succeed", "Inspect internal_write_file_atomic in src/proven/fs.c.");
+            "the atomic write must succeed", "Inspect internal_write_file_atomic in io/src/fs.c.");
 
         unsigned staged = obs_mode_of(".pvtmp");
         PROVEN_TEST_ASSERT(staged != 07777u, "the staging file must have been observed",
@@ -211,7 +211,7 @@ int main(void) {
         obs_reset();
         proven_mem_view_t v = { .ptr = (const proven_byte_t *)"NEW", .size = 3 };
         PROVEN_TEST_ASSERT(proven_is_ok(proven_fs_write_file_durable(a, view_of(target), v)),
-            "the durable write must succeed", "Inspect internal_write_file_atomic in src/proven/fs.c.");
+            "the durable write must succeed", "Inspect internal_write_file_atomic in io/src/fs.c.");
 
         unsigned staged = obs_mode_of(".pvtmp");
         PROVEN_TEST_ASSERT(staged != 07777u, "the staging file must have been observed", "No .pvtmp file was created through open().");
@@ -233,7 +233,7 @@ int main(void) {
 
         obs_reset();
         PROVEN_TEST_ASSERT(proven_is_ok(proven_fs_copy(a, view_of(src), view_of(dest))),
-            "the copy must succeed", "Inspect proven_fs_copy in src/proven/fs.c.");
+            "the copy must succeed", "Inspect proven_fs_copy in io/src/fs.c.");
 
         unsigned created = obs_mode_of("copy-dest");
         PROVEN_TEST_ASSERT(created != 07777u, "the destination creation must have been observed",
@@ -251,7 +251,7 @@ int main(void) {
         (void)remove(target);
         proven_mem_view_t v = { .ptr = (const proven_byte_t *)"NEW", .size = 3 };
         PROVEN_TEST_ASSERT(proven_is_ok(proven_fs_write_file_atomic(a, view_of(target), v)),
-            "the atomic write must succeed", "Inspect internal_write_file_atomic in src/proven/fs.c.");
+            "the atomic write must succeed", "Inspect internal_write_file_atomic in io/src/fs.c.");
         PROVEN_TEST_ASSERT(mode_of(target) == 0644u, "a new atomic target is 0666 & ~umask, as before",
             "umask here is 0022, so the documented default is 0644. A different value means the default policy moved.");
     }
@@ -269,7 +269,7 @@ int main(void) {
         obs_reset();
         proven_mem_view_t v = { .ptr = (const proven_byte_t *)"NEW", .size = 3 };
         PROVEN_TEST_ASSERT(proven_is_ok(proven_fs_write_file_atomic(a, view_of(target), v)),
-            "the atomic write must succeed", "Inspect internal_write_file_atomic in src/proven/fs.c.");
+            "the atomic write must succeed", "Inspect internal_write_file_atomic in io/src/fs.c.");
         unsigned staged = obs_mode_of(".pvtmp");
         PROVEN_TEST_ASSERT((staged & 077u) == 0u, "staging is private even with an open umask",
             "The restrictive mode must come from the creating call. The library must not touch the process umask, which is shared mutable state.");

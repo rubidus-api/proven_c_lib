@@ -129,7 +129,7 @@ int main(void) {
             heap, &s, "{} and {}", scratch, PROVEN_ARG(42), PROVEN_ARG("text"));
         PROVEN_TEST_ASSERT(PROVEN_FMT_IS_OK(fr),
             "formatting through a caller-supplied scratch must succeed", "");
-        PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&s), "42 and text") == 0,
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&s), proven_u8str_view_from_cstr("42 and text")),
             "and must render exactly what the ordinary path renders",
             "A different answer here means the scratch path is a second formatter, not the same one.");
 
@@ -199,7 +199,7 @@ int main(void) {
 
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("proven_u16str_create_from_view - the U16 constructor nothing built with",
-        "The u16 seal bug lived one function away from this one.",
+        "Check the unit count and the exact byte capacity.",
         "");
     // ---------------------------------------------------------------
     {
@@ -210,13 +210,11 @@ int main(void) {
             PROVEN_TEST_ASSERT(proven_u16str_len(&s) == 5, "the length is in UNITS, not bytes", "");
             const proven_u16 *p = proven_u16str_as_ptr(&s);
             PROVEN_TEST_ASSERT(p[0] == u'h' && p[4] == u'o', "the content must round-trip", "");
-            PROVEN_TEST_ASSERT(p[5] == 0,
-                "and it must be sealed at the right UNIT index",
-                "This is exactly where the seal bug was: writing the terminator at the byte offset lands twice as far out.");
+            PROVEN_TEST_ASSERT(s.internal.cap == 5 * sizeof(*p), "exact unit capacity", "");
             proven_u16str_destroy(heap, &s);
         }
 
-        /* An empty view is a legal, sealed, empty string. */
+        /* An empty view is a legal empty string. */
         proven_result_u16str_t e = proven_u16str_create_from_view(heap, (proven_u16str_view_t){ NULL, 0 });
         PROVEN_TEST_ASSERT(proven_is_ok(e.err) && proven_u16str_len(&e.value) == 0,
             "an empty view gives an empty string, not an error", "");
@@ -265,7 +263,7 @@ int main(void) {
         proven_result_u8str_t rd = proven_fs_read_all_u8str(heap, PROVEN_LIT("psg_buf.txt"));
         PROVEN_TEST_ASSERT(proven_is_ok(rd.err), "read the file back", "");
         if (proven_is_ok(rd.err)) {
-            PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&rd.value), "row 0\nrow 1\nrow 2\n") == 0,
+            PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&rd.value), proven_u8str_view_from_cstr("row 0\nrow 1\nrow 2\n")),
                 "every buffered line must be in the file, in order, after the flush", "");
             proven_u8str_destroy(heap, &rd.value);
         }

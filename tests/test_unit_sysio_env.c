@@ -8,7 +8,7 @@
 #include "proven.h"
 #include "proven_test.h"
 // Notice: NO <stdio.h> IS INCLUDED IN THIS TEST!
-#include "proven/sysio.h"
+#include "proven/io_fmt.h"
 
 #include <stdlib.h>
 

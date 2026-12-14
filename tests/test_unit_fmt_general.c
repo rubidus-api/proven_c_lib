@@ -22,8 +22,10 @@ static proven_fmt_result_t r;
 static const char *fmt1(proven_byte_t *buf, proven_size_t cap, const char *f, proven_arg_t a) {
     proven_u8str_t s = proven_u8str_borrow(buf, cap);
     proven_arg_t args[2] = { proven_arg_none(), a };
-    r = proven_u8str_fmt_internal((proven_allocator_t){0}, &s, false, f, (proven_allocator_t){0}, args, 2);
-    return proven_is_ok(r.err) ? proven_u8str_as_cstr(&s) : "<err>";
+    r = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s, false, f, (proven_allocator_t){0}, args, 2);
+    if (s.internal.len >= cap) return "<no C string space>";
+    buf[s.internal.len] = 0;  /* Test adapter for strcmp. */
+    return proven_is_ok(r.err) ? (const char *)buf : "<err>";
 }
 
 #define EQ(spec, arg, want) do { \
@@ -44,7 +46,7 @@ static proven_err_t scan1(const char *in, const char *f, proven_scan_arg_t a) {
 int main(void) {
     PROVEN_TEST_SUITE("printf's %g in the formatter, and the float letters in the scanner",
         "{:g}, {:.Ng}, {:G}, {:E} and # write what printf writes, digit for digit; {:r} is the shortest form that reads back; under a printf letter infinity and NaN are inf and nan; the scanner reads a double under {:f}, {:e}, {:g} as under {}.",
-        "A vector row names its spec and value: compare with printf(\"%.*g\") on the same double. Inspect proven_float_format_g_exact and the GENERAL mode in src/proven/float_format.c, the type letters in src/proven/fmt.c, placeholder_len in src/proven/scan.c.");
+        "A vector row names its spec and value: compare with printf(\"%.*g\") on the same double. Inspect proven_float_format_g_exact and the GENERAL mode in float/src/float_format.c, the type letters in fmt/src/fmt.c, placeholder_len in fmt/src/scan.c.");
     proven_byte_t buf[256];
 
     PROVEN_TEST_SECTION("the vectors", "Boundaries of the fixed and scientific forms (1e-4, 1e-5, P digits), rounding that carries (999999.5, 9.9999995), zeros, subnormals, DBL_MAX, precisions 0 to 20, G, # and E.",
@@ -127,16 +129,16 @@ int main(void) {
         proven_size_t n = 0;
         proven_float_format_options_t o = proven_float_format_options_general();
         PROVEN_TEST_ASSERT(proven_is_ok(proven_float_format_f64_policy(out, sizeof out, SUM_01_02, PROVEN_FLOAT_FORMAT_POLICY_DEFAULT, o, &n)) &&
-                           n == 3 && strcmp(out, "0.3") == 0, "six significant digits by default", "");
+                           n == 3 && memcmp(out, "0.3", n) == 0, "six significant digits by default", "");
         o.precision = 0;
         PROVEN_TEST_ASSERT(proven_is_ok(proven_float_format_f64_policy(out, sizeof out, 25.0, PROVEN_FLOAT_FORMAT_POLICY_DEFAULT, o, &n)) &&
-                           strcmp(out, "2e+01") == 0, "precision 0 means one digit", "");
+                           n == sizeof("2e+01") - 1 && memcmp(out, "2e+01", n) == 0, "precision 0 means one digit", "");
         o.precision = 3; o.alternate = true; o.uppercase = true;
         PROVEN_TEST_ASSERT(proven_is_ok(proven_float_format_f64_policy(out, sizeof out, 1e-7, PROVEN_FLOAT_FORMAT_POLICY_DEFAULT, o, &n)) &&
-                           strcmp(out, "1.00E-07") == 0, "alternate keeps the zeros, uppercase the letter", "");
+                           n == sizeof("1.00E-07") - 1 && memcmp(out, "1.00E-07", n) == 0, "alternate keeps the zeros, uppercase the letter", "");
         o.printf_specials = false;
         PROVEN_TEST_ASSERT(proven_is_ok(proven_float_format_f64_policy(out, sizeof out, -1e308 * 10.0, PROVEN_FLOAT_FORMAT_POLICY_DEFAULT, o, &n)) &&
-                           strcmp(out, "-Inf") == 0, "without printf_specials, the library's spelling", "");
+                           n == sizeof("-Inf") - 1 && memcmp(out, "-Inf", n) == 0, "without printf_specials, the library's spelling", "");
         o = proven_float_format_options_general();
         PROVEN_TEST_ASSERT(proven_float_format_f64_policy(out, 4, 123456.0, PROVEN_FLOAT_FORMAT_POLICY_DEFAULT, o, &n) == PROVEN_ERR_OUT_OF_BOUNDS,
                            "a buffer too small is refused, not cut", "");
@@ -148,7 +150,7 @@ int main(void) {
     }
 
     PROVEN_TEST_SECTION("the scanner's float letters", "{:f}, {:e}, {:E}, {:g}, {:G} read a double as {} does - every spelling the formatter writes, inf and nan included; on any other destination they are refused.",
-        "Check placeholder_len in src/proven/scan.c.");
+        "Check placeholder_len in fmt/src/scan.c.");
     {
         double d = 0;
         PROVEN_TEST_ASSERT(scan1("x=1e+06", "x={:g}", PROVEN_SCAN_ARG(&d)) == PROVEN_OK && d == 1e6, "{:g} reads 1e+06", "");

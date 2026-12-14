@@ -19,7 +19,7 @@ static uint64_t rnd(void) { g_seed ^= g_seed << 13; g_seed ^= g_seed >> 7; g_see
 int main(void) {
     PROVEN_TEST_SUITE("numfmt: numbers with a place's conventions, as a value",
         "RFC-0058 D-19: presets, grouping, multi-byte separators, refusal, decimals, and round trips.",
-        "Inspect src/proven/numfmt.c: group_before for the grouping, localize, delocalize.");
+        "Inspect fmt/src/numfmt.c: group_before for the grouping, localize, delocalize.");
     proven_byte_t buf[800];
     proven_size_t n = 0;
     const proven_mem_mut_t out = { buf, sizeof buf };

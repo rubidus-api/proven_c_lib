@@ -22,7 +22,7 @@ int main(void) {
     // 2. Append Policies Verification
     PROVEN_TEST_INFO("Verifying u16 string append policies...");
     {
-        proven_result_u16str_t res = proven_u16str_create(alloc, 5); // space for 5 + null
+        proven_result_u16str_t res = proven_u16str_create(alloc, 5); // space for 5 units
         proven_u16str_t str = res.value;
 
         // A. Atomic Fixed-Capacity (append)
@@ -41,7 +41,7 @@ int main(void) {
         PROVEN_TEST_ASSERT(proven_u16str_len(&str) == 5, "Length should be 5 on partial write", "Verify length partial");
         
         const proven_u16 *ptr = proven_u16str_as_ptr(&str);
-        PROVEN_TEST_ASSERT(ptr[0] == 'A' && ptr[4] == 'E' && ptr[5] == 0, "Data integrity after partial append", "Check data");
+        PROVEN_TEST_ASSERT(ptr[0] == 'A' && ptr[4] == 'E' && str.internal.cap == 5 * sizeof(*ptr), "Data integrity after partial append", "Check data");
 
         proven_u16str_destroy(alloc, &str);
     }

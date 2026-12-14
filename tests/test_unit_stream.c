@@ -42,7 +42,7 @@ static proven_result_size_t trickle_read(void *ctx, proven_mem_mut_t dst) {
 int main(void) {
     PROVEN_TEST_SUITE("writers and readers",
         "One piece of code must be able to move bytes without knowing where they go, and a sink must refuse rather than truncate.",
-        "Inspect src/proven/stream.c. Buffering uses caller-supplied memory: there is no hidden global state and no allocation the caller did not ask for.");
+        "Inspect io/src/stream.c. Buffering uses caller-supplied memory: there is no hidden global state and no allocation the caller did not ask for.");
 
     proven_allocator_t heap = proven_heap_allocator();
 
@@ -59,7 +59,7 @@ int main(void) {
     proven_writer_u8str_t sw_state;
     proven_writer_t sw = proven_writer_from_u8str(&sw_state, &s.value, heap);
     PROVEN_TEST_ASSERT(proven_is_ok(emit_report(sw)), "writing to a string failed", "");
-    PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&s.value), expected) == 0,
+    PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&s.value), proven_u8str_view_from_cstr(expected)),
         "the string sink produced the wrong bytes", "");
     proven_u8str_destroy(heap, &s.value);
 
@@ -71,6 +71,19 @@ int main(void) {
     PROVEN_TEST_ASSERT(bw_state.len == strlen(expected) &&
                        memcmp(fixed, expected, bw_state.len) == 0,
         "the buffer sink produced the wrong bytes", "");
+
+    {
+        proven_byte_t bytes[513];
+        proven_writer_buf_t dest = { .buf = { .ptr = bytes, .size = sizeof bytes } };
+        proven_writer_t sink = proven_writer_from_buffer(&dest);
+        proven_fmt_result_t fit = proven_fprint(sink, "{:>512}", PROVEN_ARG(1));
+        PROVEN_TEST_ASSERT(fit.err == PROVEN_OK && dest.len == 512 && bytes[511] == '1',
+                           "the entire scratch buffer is available", "");
+        dest.len = 0;
+        proven_fmt_result_t over = proven_fprint(sink, "{:>513}", PROVEN_ARG(1));
+        PROVEN_TEST_ASSERT(over.err == PROVEN_ERR_OUT_OF_BOUNDS && dest.len == 0,
+                           "a longer line never reaches the sink", "");
+    }
 
     /* into a file */
     proven_u8str_view_t path = PROVEN_LIT("test_stream_out.txt");

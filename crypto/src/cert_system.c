@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/cert.h"
-#include "proven/fs.h"
+#include "proven/env.h"
 #include "../platform/proven_sys_trust.h"
-#include "proven/sysio.h"
 
 /* The operating system's trusted roots, into a store. Hosted only. */
 
@@ -24,12 +23,10 @@ static bool cert_visit(void *ctx, const uint8_t *der, size_t len) {
 }
 
 static proven_err_t cert_add_file(proven_cert_store_t *store, proven_allocator_t alloc, const char *path, proven_size_t *added) {
-    proven_size_t n = 0;
-    while (path[n]) ++n;
-    proven_result_mem_mut_t file = proven_fs_read_all_bounded(alloc, (proven_u8str_view_t){ .ptr = (const proven_byte_t *)path, .size = n }, CERT_BUNDLE_MAX);
+    proven_result_mem_mut_t file = proven_sys_trust_read(alloc, path, CERT_BUNDLE_MAX);
     if (file.err != PROVEN_OK) return file.err == PROVEN_ERR_NOMEM ? PROVEN_ERR_NOMEM : PROVEN_ERR_NOT_FOUND;
     proven_err_t e = proven_cert_store_add_pem(store, (proven_mem_view_t){ .ptr = file.value.ptr, .size = file.value.size }, added);
-    alloc.free_fn(alloc.ctx, file.value.ptr);
+    if (file.value.ptr) alloc.free_fn(alloc.ctx, file.value.ptr);
     if (e == PROVEN_ERR_INVALID_ENCODING && *added > 0) e = PROVEN_OK;     /* a damaged tail does not cost the entries before it */
     return e == PROVEN_OK || e == PROVEN_ERR_NOMEM ? e : PROVEN_ERR_NOT_FOUND;
 }

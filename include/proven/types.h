@@ -139,7 +139,11 @@ typedef enum {
     /** A link (symlink, junction, any reparse point) stands where the call does not follow one:
      *  a name under a directory handle (fs.h, RFC-0070). Told apart from PROVEN_ERR_PERMISSION so
      *  that a server can log "a link was planted here" as what it is. */
-    PROVEN_ERR_IS_LINK
+    PROVEN_ERR_IS_LINK,
+    /** A limit on the work or the size was reached: one the caller set (a regular expression's
+     *  steps, a scratch area's bytes) or one the library documents (a pattern's length). Not a
+     *  "no" to the question asked: the answer is not known (regex.h, RFC-0075). */
+    PROVEN_ERR_LIMIT
 } proven_err_t;
 
 /**
@@ -148,7 +152,7 @@ typedef enum {
  * Compare against this, not against a code you happened to know was last: a range check
  * written against `PROVEN_ERR_INVALID_FORMAT` silently stops covering the next code added.
  */
-#define PROVEN_ERR_LAST PROVEN_ERR_IS_LINK
+#define PROVEN_ERR_LAST PROVEN_ERR_LIMIT
 
 /**
  * @brief Every proven_err_t value is below this, in this version and every later one.

@@ -24,7 +24,7 @@ static proven_err_t render_point(proven_fmt_sink_t out, const void *obj) {
     proven_byte_t tmp[64];
     proven_u8str_t s = proven_u8str_borrow(tmp, sizeof tmp);
     proven_arg_t args[3] = { proven_arg_none(), PROVEN_ARG(p->x), PROVEN_ARG(p->y) };
-    proven_fmt_result_t r = proven_u8str_fmt_internal((proven_allocator_t){0}, &s, false, "({}, {})",
+    proven_fmt_result_t r = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s, false, "({}, {})",
                                                       (proven_allocator_t){0}, args, 3);
     if (!proven_is_ok(r.err)) return r.err;
     return proven_fmt_put(out, proven_u8str_as_view(&s));
@@ -50,15 +50,17 @@ static const char *fmt_one(proven_byte_t *buf, proven_size_t cap, proven_fmt_res
                            const char *f, proven_arg_t a) {
     proven_u8str_t s = proven_u8str_borrow(buf, cap);
     proven_arg_t args[2] = { proven_arg_none(), a };
-    *out = proven_u8str_fmt_internal((proven_allocator_t){0}, &s, false, f,
+    *out = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s, false, f,
                                      (proven_allocator_t){0}, args, 2);
-    return proven_u8str_as_cstr(&s);
+    if (s.internal.len >= cap) return "<no C string space>";
+    buf[s.internal.len] = 0;  /* Test adapter for strcmp. */
+    return (const char *)buf;
 }
 
 int main(void) {
     PROVEN_TEST_SUITE("formatting a type the library has never heard of",
         "PROVEN_ARG_OF renders a user type through a user function, with width and alignment applied to the result.",
-        "Inspect render_custom and the two sinks in src/proven/fmt.c.");
+        "Inspect render_custom and the two sinks in fmt/src/fmt.c.");
 
     proven_byte_t buf[128];
     proven_fmt_result_t r;

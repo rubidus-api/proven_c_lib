@@ -11,7 +11,7 @@ static void require_impl(bool cond, const char *cond_text, const char *msg, cons
         fprintf(stderr, "\n[PROVEN][CHECK][FAIL] file=%s line=%d\n", file, line);
         fprintf(stderr, "[PROVEN][CHECK][COND] %s\n", cond_text);
         fprintf(stderr, "[PROVEN][CHECK][INTENT] %s\n", msg);
-        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect the shortest float formatting path in src/proven/float_format.c and keep the policy branch enabled for RYU requests.\n");
+        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect the shortest float formatting path in float/src/float_format.c and keep the policy branch enabled for RYU requests.\n");
         exit(1);
     }
 }
@@ -30,7 +30,7 @@ static void check_f64(double value, const char *expected) {
         &written
     );
     require(err == PROVEN_OK, "shortest f64 formatting should succeed");
-    require(strcmp(buf, expected) == 0, expected);
+    require(written == strlen(expected) && memcmp(buf, expected, written) == 0, expected);
     require(written == strlen(expected), expected);
 }
 
@@ -46,7 +46,7 @@ static void check_f32(float value, const char *expected) {
         &written
     );
     require(err == PROVEN_OK, "shortest f32 formatting should succeed");
-    require(strcmp(buf, expected) == 0, expected);
+    require(written == strlen(expected) && memcmp(buf, expected, written) == 0, expected);
     require(written == strlen(expected), expected);
 }
 
@@ -54,7 +54,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_float_shortest_known",
         "Verify the shortest float format policy emits the documented exact spellings for representative f64 and f32 values.",
-        "Inspect src/proven/float_format.c if the shortest-policy output drifts or if RYU requests stop reaching the active backend."
+        "Inspect float/src/float_format.c if the shortest-policy output drifts or if RYU requests stop reaching the active backend."
     );
 
     PROVEN_TEST_SECTION(

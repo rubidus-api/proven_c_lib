@@ -15,7 +15,7 @@ int main(void) {
         proven_u8str_t str = res.value;
 
         PROVEN_TEST_ASSERT(PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, "Val: {}", PROVEN_ARG(12345))), "Growth format", "Check growth format");
-        PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&str), "Val: 12345") == 0, "Growth integrity", "Check growth integrity");
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), proven_u8str_view_from_cstr("Val: 12345")), "Growth integrity", "Check growth integrity");
         
         proven_u8str_destroy(alloc, &str);
     }
@@ -33,7 +33,7 @@ int main(void) {
         // Should fail ATOMICALLY.
         proven_fmt_result_t fmt_res_fail = proven_u8str_append_fmt(&str, "Number: {}", PROVEN_ARG(100));
         PROVEN_TEST_ASSERT(fmt_res_fail.err == PROVEN_ERR_OUT_OF_BOUNDS, "Expected OOB in fixed format", "Check format overflow");
-        PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&str), "ab") == 0, "Atomic format should not modify string on failure", "Check atomic failure");
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), proven_u8str_view_from_cstr("ab")), "Atomic format should not modify string on failure", "Check atomic failure");
 
         // B. Best-Effort / Truncating (append_fmt_trunc)
         proven_fmt_result_t fmt_res = proven_u8str_append_fmt_trunc(&str, "Number: {}", PROVEN_ARG(100));
@@ -42,7 +42,7 @@ int main(void) {
         PROVEN_TEST_ASSERT(fmt_res.required == 11, "Required 11 chars", "Check required count");
         
         // Should have "abNum"
-        PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&str), "abNum") == 0, "Truncated format result", "Check content");
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), proven_u8str_view_from_cstr("abNum")), "Truncated format result", "Check content");
 
         proven_u8str_destroy(alloc, &str);
     }

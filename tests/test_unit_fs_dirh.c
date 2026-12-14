@@ -331,7 +331,7 @@ int main(void) {
             const proven_u8str_view_t wtail = sv("shared\\a.txt");
             const bool ends = v.size > tail.size && (memcmp(v.ptr + v.size - tail.size, tail.ptr, tail.size) == 0 ||
                                                     memcmp(v.ptr + v.size - wtail.size, wtail.ptr, wtail.size) == 0);
-            PROVEN_TEST_ASSERT(ends, "it names the file", (const char *)v.ptr);
+            PROVEN_TEST_ASSERT(ends && v.size == fin.value.internal.cap, "counted final name", "Check the path suffix and capacity.");
             proven_u8str_destroy(g_heap, &fin.value);
         }
         PROVEN_TEST_ASSERT(proven_fs_close(f.value) == PROVEN_OK, "", "");

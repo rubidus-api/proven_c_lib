@@ -246,7 +246,7 @@ int main(void) {
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("proven_fs_mkdir_all",
         "Every missing directory of the path is created; one that is already a directory is not an error; a file in the way is.",
-        "Inspect proven_fs_mkdir_all in src/proven/fs.c. PROVEN_OK over a file means the stat after EXISTS was dropped.");
+        "Inspect proven_fs_mkdir_all in io/src/fs.c. PROVEN_OK over a file means the stat after EXISTS was dropped.");
     // ---------------------------------------------------------------
     e = proven_fs_mkdir_all(heap, V(ROOT "/all/a/b/c"));
     PROVEN_TEST_ASSERT(e == PROVEN_OK, "four missing levels are created in one call", "");

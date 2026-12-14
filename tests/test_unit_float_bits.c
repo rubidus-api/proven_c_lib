@@ -5,14 +5,14 @@
 #include <stdbool.h>
 #include <string.h>
 #include <stdint.h>
-#include "../src/proven/float_decimal.h"
+#include "../float/src/float_decimal.h"
 
 static void require_impl(bool cond, const char *cond_text, const char *msg, const char *file, int line) {
     if (!cond) {
         fprintf(stderr, "\n[PROVEN][CHECK][FAIL] file=%s line=%d\n", file, line);
         fprintf(stderr, "[PROVEN][CHECK][COND] %s\n", cond_text);
         fprintf(stderr, "[PROVEN][CHECK][INTENT] %s\n", msg);
-        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect the shared float bit helpers in src/proven/float_decimal.c and keep them using safe byte copies rather than unions or pointer casts.\n");
+        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect the shared float bit helpers in float/src/decimal_input.c and keep them using safe byte copies rather than unions or pointer casts.\n");
         exit(1);
     }
 }
@@ -35,7 +35,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_float_bits",
         "Verify the internal float bit extraction helpers preserve the raw IEEE-754 bit patterns used by the future formatter and parser helpers.",
-        "Inspect src/proven/float_decimal.h and src/proven/float_decimal.c if the bit helpers stop matching the raw object representation."
+        "Inspect float/src/float_decimal.h and float/src/decimal_input.c if the bit helpers stop matching the raw object representation."
     );
 
     PROVEN_TEST_SECTION(

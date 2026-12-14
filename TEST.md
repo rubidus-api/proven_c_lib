@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.136.0)
+# proven Test Matrix (v0.137.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 161 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 163 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -309,7 +309,7 @@ What it checks:
 - The shared ASCII parser, the `proven_strtod()` wrapper, and host `strtod` can be timed on the same path-oriented corpora.
 - The benchmark output stays suitable for archival in a dated docs file.
 
-Failure tip: if a path corpus fails, inspect `src/proven/float_parse.c` and `src/proven/float_decimal.c` first. If the timing rows look implausible, check the compiler mode, the corpus split, and any host-specific CPU throttling before changing the parser.
+Failure tip: if a path corpus fails, inspect `float/src/float_parse.c` and `float/src/decimal_input.c` first. If the timing rows look implausible, check the compiler mode, the corpus split, and any host-specific CPU throttling before changing the parser.
 
 ### `freestanding`
 
@@ -320,6 +320,11 @@ What it checks:
 - Hosted-only modules are excluded.
 - `PROVEN_FMT_NO_FLOAT` and `PROVEN_NO_U16STR` builds still work.
 - Core allocator-backed containers, formatting without floats, scanning, and algorithms work without OS-backed services.
+
+The separate GCC/ELF check `scan-no-float/run.sh` tests the default input path with
+floating output disabled and links `PROVEN_SCAN_NO_FLOAT` without the decimal object.
+It checks cursor state and partial writes, then inspects an integer-only formatted
+scan linked with section garbage collection, with and without LTO.
 
 Failure tip: any dependency on filesystem, mmap, sysio, environment, time, threads, or hosted heap is suspicious in this mode. Keep the freestanding subset small and explicit.
 
@@ -347,12 +352,12 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 v0.134.0, 2026-12-09, partial (NFC and NFD; portable code, no platform change): the 15 tests and manual examples whose path names unicode or ex_03, x86-64 15 PASS and i686 15 PASS, 0 FAIL (run again on the final commit, the same). v0.133.1, 2026-12-09: documentation only (the README's opening), no Windows run. v0.133.0, 2026-12-09, partial again (the TLS exporter): the same 49, x86-64 48 PASS and 1 FAIL - `test_unit_http_event`, an idle TLS connection quiet for a second held 1,184 bytes against a bound of 1,152, the exporter's 48 bytes; the bound raised to 1,216 - then the 20 whose path names the event server, x86-64 20 PASS and i686 20 PASS; i686 49 PASS on the first run. v0.132.1, 2026-12-09, again partial (the TLS 1.3 client only), x86-64 49 PASS and i686 49 PASS, 0 FAIL. v0.132.0, 2026-12-08, a partial run (as D-64 for v0.131.0: the release changed TLS and certificate code only, not the platform layer): the 49 tests and manual examples whose path names TLS, QUIC, HTTP/3, certificates, random or the event server, `test_unit_tls_adversary` among them, x86-64 49 PASS and i686 49 PASS, 0 FAIL. The last full run follows.
 
-Last full run, 2026-12-11, Windows 11 test VM (v0.136.0's code, before the version commit): x86-64 452 PASS, 0 FAIL, 11 SKIP; i686 452 PASS, 0 FAIL, 11 SKIP. `test_unit_fs_owner_only` and the chapter 5 owner-only example had their output fetched: every section ran on both, the widening by `icacls` included. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
+Last full run, 2026-12-14, Windows 11 test VM (v0.137.0's code, before the version commit): x86-64 456 PASS, 0 FAIL, 11 SKIP; i686 456 PASS, 0 FAIL, 11 SKIP. `test_unit_fs_owner_only` had its output fetched on both (every section passed, the widening by `icacls` included), and `ex_05_owner_only` (en/ko) passed on both. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
 ## Test catalog
 
 
-The hosted full run builds and executes 225 registered tests - 225 executables in all. The manual's 228 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 238 test files: the 225 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 227 registered tests - 227 executables in all. The manual's 230 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 240 test files: the 227 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -458,9 +463,9 @@ Sub-checks:
 - Confirms buffer append rejects out-of-bounds writes.
 - Creates a U8 string and appends multiple fragments.
 - Converts a slice to a heap-owned C string.
-- Confirms C-string termination, equality helpers, and integer overflow guards.
+- Confirms explicit C-string conversion, equality helpers, and integer overflow guards.
 
-Failure tip: inspect `src/proven/buffer.c` and `src/proven/u8str.c`. Off-by-one capacity mistakes usually show up here first, especially around the extra NUL byte for C-string compatibility.
+Failure tip: inspect `src/proven/buffer.c` and `src/proven/u8str.c`. Off-by-one capacity mistakes usually show up here first, especially at exact capacity.
 
 ### `tests/test_unit_calendar` - calendars
 
@@ -484,7 +489,7 @@ Sub-checks:
 - A short buffer is refused, an exact fit is not; decimals past 340 are refused.
 - Reading: separators only between digits, one decimal mark, partial reads with `used`, refusals, overflow; 100,000 integers and 100,000 decimals per preset read back exactly as written.
 
-Failure tip: inspect `src/proven/numfmt.c`: `group_before`, `localize`, `delocalize`.
+Failure tip: inspect `fmt/src/numfmt.c`: `group_before`, `localize`, `delocalize`.
 
 ### `tests/test_unit_libc_gaps` - bit.h, bytes.h, error names, integer parsing in any base
 
@@ -559,7 +564,7 @@ Failure tip: inspect `include/proven/error.h` and generated/result typedefs. Do 
 
 Intent: verify the big-integer divide/modulo used by the exact float fallback.
 
-Failure tip: inspect `src/proven/float_decimal.c`; a wrong quotient or remainder here silently corrupts the exact arbiter that decides ties.
+Failure tip: inspect `float/src/decimal_input.c`; a wrong quotient or remainder here silently corrupts the exact arbiter that decides ties.
 
 ### `tests/test_unit_float_shortest_format_roundtrip` - shortest formatter round-trip
 
@@ -567,7 +572,7 @@ Intent: verify values formatted by the shortest formatter parse back to the iden
 
 Note: this test existed on disk but was never registered in `nob.c`, so it had never run. It is registered now.
 
-Failure tip: inspect `src/proven/float_format.c` and the Grisu3/Dragon4 shortest-digit engines if a value fails to round-trip.
+Failure tip: inspect `float/src/float_format.c` and the Grisu3/Dragon4 shortest-digit engines if a value fails to round-trip.
 
 ### `tests/test_unit_fmt_f64_accuracy` - float formatter accuracy
 
@@ -580,7 +585,7 @@ Sub-checks:
 - Checks scientific notation carry around the mantissa boundary.
 - Checks NaN and infinity text stay stable.
 
-Failure tip: inspect `src/proven/fmt.c` and `tests/test_unit_fmt_f64_accuracy.c`.
+Failure tip: inspect `fmt/src/fmt.c` and `tests/test_unit_fmt_f64_accuracy.c`.
 
 ### `tests/test_unit_fmt_custom` - formatting a user-defined type
 
@@ -594,7 +599,7 @@ Sub-checks:
 - A renderer that returns `PROVEN_ERR_IO` makes the format call return `PROVEN_ERR_IO`; a NULL renderer is `PROVEN_ERR_INVALID_ARG`, not a crash.
 - A renderer that emits two bytes on the measuring pass and eight on the real one is rejected, because emitting it would silently break the column it was being aligned into.
 
-Failure tip: inspect `render_custom` and the counting/emitting sinks in `src/proven/fmt.c`.
+Failure tip: inspect `render_custom` and the counting/emitting sinks in `fmt/src/fmt.c`.
 
 ### `tests/test_unit_fmt_spec` - format spec grammar
 
@@ -611,7 +616,7 @@ Sub-checks:
 - A width of 200 produces exactly 200 characters - the first version of the renderer assembled the padded number in a 128-byte buffer and silently produced 127 while returning OK.
 - Every pre-existing spelling still means what it meant.
 
-Failure tip: inspect the spec parser and `render_integer` / the float case in `src/proven/fmt.c`.
+Failure tip: inspect the spec parser and `render_integer` / the float case in `fmt/src/fmt.c`.
 
 ### `tests/test_unit_sign` - sign.h, der.h, aes.h, PBKDF2: public signing crypto
 
@@ -663,7 +668,7 @@ Failure tip: inspect `crypto/src/aead.c`, `crypto/src/kex.c`, `crypto/src/dh.c` 
 
 ### `tests/test_unit_fmt_to` - fmt: string precision, argument counts, proven_fmt_to
 
-Intent: verify `{:.N}` on strings keeps at most N bytes and no partial UTF-8 character, `proven_fmt_arg_count` gives the count a call must pass, and `proven_fmt_to` ends its text with a NUL and cuts between characters.
+Intent: verify `{:.N}` on strings keeps at most N bytes and no partial UTF-8 character, `proven_fmt_arg_count` gives the count a call must pass, and `proven_fmt_to` uses all bytes and cuts between characters.
 
 Sub-checks:
 
@@ -671,17 +676,17 @@ Sub-checks:
 - A text of one-, two-, three- and four-byte characters cut at every N from 1 to 11 and at 40, as a C string and as a view: each cut back to a whole character. A C string with no NUL within N is not read past it; bytes that are not UTF-8 are cut at N; a NULL C string is empty. A C string that starts at the output buffer's end is formatted, one that starts at its last byte refused as the output's own (v0.112.3: the empty-range alias check took the end too, and gcc 16's stack layout put the test's own array there).
 - A precision on an integer or a char is still `PROVEN_ERR_INVALID_FORMAT`; a float's above 60 `PROVEN_ERR_OUT_OF_BOUNDS`; a string's of 300 keeps 300 bytes.
 - `proven_fmt_arg_count` on twelve formats - none, escaped braces, automatic, positional, both, with specs - and `PROVEN_ERR_INVALID_FORMAT` for `{`, `}` and `{:q}`; a call one argument short or over writes nothing and says `PROVEN_ERR_INVALID_ARG`; `{1}` with two arguments is allowed.
-- `proven_fmt_to`: a whole line with `written` and `required`; cut at `cap - 1` between characters, and before a character that would be split; a buffer of one byte holds the NUL; after a format error the text is empty and ends; `cap` 0 with no buffer measures; a buffer of NULL with a size is refused. `proven_u8str_append_fmt_trunc` also cuts between characters.
+- `proven_fmt_to`: a whole line with `written` and `required`; cut at `cap` between characters, and before a character that would be split; a buffer of one byte holds one data byte; a format error reports zero written; `cap` 0 with no buffer measures; a buffer of NULL with a size is refused. `proven_u8str_append_fmt_trunc` also cuts between characters.
 
 The panic of a library built with `-DPROVEN_FMT_CHECK_ARGS` is not in the suite (the suite's library is built without it); it was checked by hand for too few, too many and a positional index past the arguments.
 
-Failure tip: inspect `fmt_utf8_whole`, the CSTR and STR_VIEW cases of `render_arg`, `proven_fmt_arg_count` and `proven_fmt_to_internal` in `src/proven/fmt.c`.
+Failure tip: inspect `fmt_utf8_whole`, the CSTR and STR_VIEW cases of `render_arg`, `proven_fmt_arg_count` and `proven_fmt_to_v2_internal` in `fmt/src/fmt.c`.
 
 ### `tests/test_unit_fmt_scientific` - the `{:e}` scientific float form
 
 Intent: verify `{:e}` renders always-scientific notation (mantissa, default six fractional digits, signed two-digit-minimum exponent, half-to-even rounding) digit-for-digit like `printf %e`, that `{:.Ne}` honours a chosen precision, that it forces scientific where `{:f}`/`{:g}` would not, and that `{:e}` on a non-float is refused.
 
-Failure tip: inspect the `{:e}` branch in `src/proven/fmt.c` and `PROVEN_FLOAT_FORMAT_MODE_SCIENTIFIC` in `float_format.c`. Every expected value is exactly `printf %e`.
+Failure tip: inspect the `{:e}` branch in `fmt/src/fmt.c` and `PROVEN_FLOAT_FORMAT_MODE_SCIENTIFIC` in `float_format.c`. Every expected value is exactly `printf %e`.
 
 ### `tests/test_unit_fmt_general` - printf's `%g`, `{:r}`, and the scanner's float letters
 
@@ -697,7 +702,7 @@ Sub-checks:
 - `PROVEN_FLOAT_FORMAT_MODE_GENERAL` directly: default, precision 0, `alternate`, `uppercase`, `printf_specials` off, a buffer too small, a negative precision.
 - The scanner: `{:g}`, `{:E}`, `{:f}`, `{:e}`, `{:G}` on doubles (`1e+06`, `-inf`, `nan`), refused into an `int`; 2,000 random doubles written with `{:r}` and read with `{:g}`, bit for bit.
 
-Failure tip: a vector row names its spec and value - compare with printf on the same double; inspect `proven_float_format_g_exact` in `src/proven/float_format.c`, the type letters in `src/proven/fmt.c`, `placeholder_len` in `src/proven/scan.c`.
+Failure tip: a vector row names its spec and value - compare with printf on the same double; inspect `proven_float_format_g_exact` in `float/src/float_format.c`, the type letters in `fmt/src/fmt.c`, `placeholder_len` in `fmt/src/scan_float.c`.
 
 ### `tests/test_unit_fmt_fastpath` - formatter truncation comparison
 
@@ -710,7 +715,7 @@ Sub-checks:
 - Checks excess-argument validation.
 - Checks malformed-format validation.
 
-Failure tip: inspect `src/proven/fmt.c` and `tests/test_unit_fmt_fastpath.c`.
+Failure tip: inspect `fmt/src/fmt.c` and `tests/test_unit_fmt_fastpath.c`.
 
 ### `tests/test_unit_foundation` - foundation primitives
 
@@ -755,7 +760,7 @@ Sub-checks:
 - Verifies an exclusive create over the existing file is `PROVEN_ERR_EXISTS` and a missing name opened for reading is `PROVEN_ERR_NOT_FOUND` (RFC-0009 X-009).
 - Verifies absolute path classification for POSIX, drive-letter Windows paths, UNC paths, and extended Windows paths.
 
-Failure tip: inspect `src/proven/fs.c` and `platform/proven_sys_fs.c`. If only Windows path cases fail, check path-prefix parsing rather than POSIX filesystem behavior.
+Failure tip: inspect `io/src/fs.c` and `platform/proven_sys_fs.c`. If only Windows path cases fail, check path-prefix parsing rather than POSIX filesystem behavior.
 
 ### `tests/test_unit_fs_metadata_perms` - filesystem metadata and permissions
 
@@ -1247,6 +1252,21 @@ Sub-checks:
 - Keys and text that is not: a key ends in 0; every room too small gives the size needed; measuring with no buffer; malformed UTF-8 as U+FFFD per maximal subpart; empty, NULL and what weighs nothing; ten thousand combining marks; the sign of `memcmp` of keys equal to every comparison of 17 strings under six options and three collators.
 
 Failure tip: inspect `locale/src/collation.c`; the tables are `scripts/generate_collation_data.py`'s.
+
+### `tests/test_unit_regex` - regular expressions
+
+RFC-0075 phases 1 and 2 (`regex.h`): patterns compiled once, run by a Pike VM in time linear in the text when there are no back references, and by a step- and memory-bounded backtracking executor when back references are present. The meaning is that of the owner's editor prov (plus `PROVEN_REGEX_UNICODE_LINES` for LF, CR, CRLF, U+0085, U+2028 and U+2029); phase 1 was also compared outside the suite with prov's own engine on 500,000 random cases (every span and group equal).
+
+Sub-checks:
+
+- Spec vectors written by hand: alternation and repetition priorities, empty loops (`(|a)*` against `(|a)+`), counted repetition, classes of code points, the dot and lines (`PROVEN_REGEX_UNICODE_LINES` included), anchors, `\b`, case, escapes and `\Q...\E`, one-character look-around, `\zs \ze`, back references `\1`..`\9` (case folding, uncaptured/self-referential/empty-loop cases), malformed text as U+FFFD per maximal subpart, the anchored forms.
+- Malformed patterns refused with the documented error and offset (unknown back-reference groups included); every limit (groups, nesting, branches, pattern length, instructions, scratch per pattern, a caller's scratch, backtracking stack limit, steps, ReDoS bounds); arguments; positions inside a character refused.
+- `next` walks every match once, empty ones included, and ends.
+- Random patterns against two references written in the test and the second executor: a back-tracker over the syntax tree (patterns where no unbounded repetition can match empty), a depth-first search over the same tree compiled again to prov's program shape, and `regex_back.c` directly on every backref-free program (with and without `PROVEN_REGEX_UNICODE_LINES`); every span of every group, in all three search forms.
+- Random bytes, malformed ones included: positions inside a character refused, the dot covers one unit, the character before a position is the unit forward decoding ends there, an empty match steps one unit.
+- Each allocation in turn fails (both Pike VM and backtracking stack growth): `NOMEM`, nothing left allocated; four threads share one compiled pattern (both executors).
+
+Failure tip: inspect `regex/src/regex_compile.c` (meaning), `regex/src/regex_pike.c` (Pike VM) and `regex/src/regex_back.c` (backtracker).
 
 ### `tests/test_unit_loop` - the event loop
 
@@ -1770,7 +1790,7 @@ Sub-checks:
 - A FIFO seek is `PROVEN_ERR_UNSUPPORTED`, not `PROVEN_ERR_IO`: not being seekable is a property of a pipe, not a failure.
 - `proven_fs_write_file_durable` round-trips, preserves the target's permissions, and leaves no temp file behind.
 
-Failure tip: inspect `proven_fs_seek` and friends in `src/proven/fs.c`, and the libc calls behind them in `platform/proven_sys_io.c`.
+Failure tip: inspect `proven_fs_seek` and friends in `io/src/fs.c`, and the libc calls behind them in `platform/proven_sys_io.c`.
 
 ### `tests/test_unit_list` - intrusive list
 
@@ -1869,7 +1889,7 @@ Sub-checks:
 - Modifies mapped memory and syncs/unmaps it.
 - Reads the file back to verify the modification reached disk when mapping mode requires it.
 
-Failure tip: inspect `src/proven/mmap.c` and `platform/proven_sys_fs.c`. Pay special attention to offset alignment, map length, file handle lifetime, and unmap ownership.
+Failure tip: inspect `io/src/mmap.c` and `platform/proven_sys_fs.c`. Pay special attention to offset alignment, map length, file handle lifetime, and unmap ownership.
 
 ### `tests/test_unit_pool` - pool allocator
 
@@ -1939,7 +1959,7 @@ Failure tip: inspect `src/proven/ring.c`. The first suspects are head/tail modul
 
 ### `tests/test_unit_scan` - scanner
 
-Intent: verify scanner parsing for integers, floats, tokens, skip-until operations, format scanning, and fixed-width integer destinations.
+Intent: verify scanner parsing for integers, floats, tokens, skip-until operations, format scanning, and fixed-width integer destinations. Check tokens in read-only storage with an embedded zero and no trailing sentinel.
 
 Sub-checks:
 
@@ -1953,7 +1973,7 @@ Sub-checks:
 - Scans native and fixed-width integer aliases.
 - A compound-literal view wrapped in parentheses passes through `proven_scan_fmt` as one argument and scans (the form the headers and manual chapter 1 document for every view-taking macro, RFC-0009 X-008).
 
-Failure tip: inspect `src/proven/scan.c`. The most common bugs are cursor advancement on failure, overflow detection, and accepting invalid trailing characters.
+Failure tip: inspect `fmt/src/scan.c`. The most common bugs are cursor advancement on failure, overflow detection, and accepting invalid trailing characters.
 
 ### `tests/test_unit_scan_f64_accuracy` - float scanner accuracy
 
@@ -1968,11 +1988,22 @@ Sub-checks:
 - Confirms malformed input restores the scanner cursor to its original position.
 - `tests/test_unit_scan_f64_bounds` covers underflow-to-signed-zero spellings, the true-min half threshold, subnormal-boundary spellings around DBL_MIN, and overflow boundary behavior at the same parser boundary.
 
-Failure tip: inspect `src/proven/scan.c`, especially the decimal mantissa accumulation, exponent scaling, and final finite-value check. If a malformed token leaves the cursor advanced, inspect the failure-atomic rollback path first.
+Failure tip: inspect `fmt/src/scan_float.c`, especially the decimal mantissa accumulation, exponent scaling, and final finite-value check. If a malformed token leaves the cursor advanced, inspect the failure-atomic rollback path first.
+
+### `tests/test_unit_counted_io` - counted I/O
+
+Intent: check complete records and byte counts through typed conversion, cursor, list and console calls.
+
+Sub-checks:
+
+- Check integer limits, indexing, UTF-8 precision, custom fields, embedded zeros and exact capacity.
+- Compare borrowed and copied names, bad input and aliased destinations. Check partial writes, a failed flush, an impossible count and a read carrying both data and an error.
+
+Failure tip: inspect `fmt/src/format.c`, `fmt/src/record.c` and `io/src/console_in.c`.
 
 ### `tests/test_unit_stream` - writers and readers
 
-Intent: verify one piece of code can move bytes without knowing where they go, and that the sinks refuse rather than truncate.
+Intent: verify one piece of code can move bytes without knowing where they go, and that the sinks refuse rather than truncate. Check the 512-byte stack limit and rejection of 513 bytes before any write.
 
 Sub-checks:
 
@@ -1984,7 +2015,7 @@ Sub-checks:
 - End of input is `PROVEN_ERR_EOF`, never a zero-byte success.
 - Lines arriving one byte per read (RFC-0009 P-104): a CRLF split across arrivals, an empty line, a raw read of three bytes between lines, a line that is completed after a compaction, and a final unterminated line - each exactly once. Then a source whose second read brings a newline and the next two lines at once: each comes back separately (a search position not reset after a line merged them).
 
-Failure tip: inspect `src/proven/stream.c`. Buffering uses caller-supplied memory: there is no hidden global state and no allocation the caller did not ask for.
+Failure tip: inspect `io/src/stream.c`. Buffering uses caller-supplied memory: there is no hidden global state and no allocation the caller did not ask for.
 
 ### `tests/test_unit_stream_u16` - UTF-16 text through writers, readers and the formatter
 
@@ -2000,11 +2031,11 @@ Sub-checks:
 - A file round-trips in each encoding through `proven_sysio_u16_lines_open(AUTO)`, and the wrapper may be moved between calls.
 - For 2,400 bytes of UTF-16LE with a surrogate pair every seven units - valid, with a lone low surrogate mid-text, and ending in a lone high surrogate - reading with every `cap` from 2 to 9 delivers the same units and ends with the same error as `cap` 512 (RFC-0009 P-103: the reader validates only `cap + 1` units per call; a window one unit too small is caught).
 
-Failure tip: inspect the UTF-16 section of `src/proven/stream.c` (`u16r_decode`, `proven_u16_reader_read_line`) and `render_u16` in `src/proven/fmt.c`. A failure only with the one-byte source is the carry between reads.
+Failure tip: inspect the UTF-16 section of `io/src/stream_text.c` (`u16r_decode`, `proven_u16_reader_read_line`) and `render_u16` in `fmt/src/fmt.c`. A failure only with the one-byte source is the carry between reads.
 
 ### `tests/test_unit_sysio_console` - UTF-8 text through a UTF-16 console
 
-Intent: verify the Windows console edge (`src/proven/proven_internal_console.h`) against a fake UTF-16 console, on every host.
+Intent: verify the Windows console edge (`io/src/proven_internal_console.h`) against a fake UTF-16 console, on every host.
 
 Sub-checks:
 
@@ -2014,7 +2045,7 @@ Sub-checks:
 - Ctrl+Z as the first unit of a read is end of input; a lone low surrogate, and a high surrogate followed by the end, are refused after the valid text before them.
 - On POSIX the standard streams are never consoles.
 
-Failure tip: inspect `src/proven/proven_internal_console.h`. A failure at one split offset is the write carry; at one destination size, the read carry; at one-unit chunks, the pending high surrogate. The real console is checked on Windows by `b039-console-check.c`.
+Failure tip: inspect `io/src/proven_internal_console.h`. A failure at one split offset is the write carry; at one destination size, the read carry; at one-unit chunks, the pending high surrogate. The real console is checked on Windows by `b039-console-check.c`.
 
 ### `tests/test_unit_sysio_streams` - the standard streams are writers and readers
 
@@ -2031,7 +2062,7 @@ Sub-checks:
 - A line longer than the buffer is `PROVEN_ERR_OUT_OF_BOUNDS`, never a silently truncated line.
 - A null state or an empty buffer is `PROVEN_ERR_INVALID_ARG`.
 
-Failure tip: inspect the standard-stream bridge in `src/proven/sysio.c`. It composes `stream.h`'s writer/reader over a handle parked in caller-owned storage; it re-implements nothing, because a second buffered reader would be a second place for the same bug.
+Failure tip: inspect the standard-stream bridge in `io/src/sysio.c`. It composes `stream.h`'s writer/reader over a handle parked in caller-owned storage; it re-implements nothing, because a second buffered reader would be a second place for the same bug.
 
 ### `tests/test_unit_sysio_env` - sysio and environment
 
@@ -2045,7 +2076,7 @@ Sub-checks:
 - Confirms a fake environment variable reports failure.
 - Creates and reads an environment variable whose key is larger than the old fixed stack limit.
 
-Failure tip: inspect `src/proven/sysio.c` and `platform/proven_sys_env.c`. Long-key failures usually mean a fixed-size C-string conversion path returned. Windows failures may involve UTF-8 to UTF-16 conversion and allocator ownership.
+Failure tip: inspect `src/proven/env.c` and `platform/proven_sys_env.c`. Long-key failures usually mean a fixed-size C-string conversion path returned. Windows failures may involve UTF-8 to UTF-16 conversion and allocator ownership.
 
 ### `tests/test_unit_sysio_scanner` - sysio-backed scanner
 
@@ -2060,7 +2091,7 @@ Sub-checks:
 - Verifies `tests/test_unit_sysio_scanner_boundary` resumes across a chunk boundary, refills as needed, and only reports EOF after the final token is consumed.
 - Cleans up scanner and file resources.
 
-Failure tip: inspect `src/proven/sysio.c`, `src/proven/scan.c`, and file read wrappers. If in-memory scan tests pass but this fails, suspect buffer refill or file-position behavior, especially at the current-buffer boundary.
+Failure tip: inspect `io/src/io_scan.c`, `fmt/src/scan.c`, and file read wrappers. If in-memory scan tests pass but this fails, suspect buffer refill or file-position behavior, especially at the current-buffer boundary.
 
 ### `tests/test_unit_sysio_scanner_init` - sysio scanner init allocator validation
 
@@ -2073,7 +2104,7 @@ Sub-checks:
 - Confirms a rejected initialization leaves the scanner fields cleared.
 - In hosted builds, confirms a valid heap allocator still initializes and deinitializes the scanner normally.
 
-Failure tip: inspect `proven_sysio_scanner_init` in `src/proven/sysio.c`. If a partial allocator is accepted, the full allocator trait check is missing; if the scanner keeps non-zero state after failure, the failure path is not zero-safe.
+Failure tip: inspect `proven_sysio_scanner_init` in `io/src/io_scan.c`. If a partial allocator is accepted, the full allocator trait check is missing; if the scanner keeps non-zero state after failure, the failure path is not zero-safe.
 
 ### `tests/test_unit_time_fmt` - time and formatting integration
 
@@ -2088,7 +2119,7 @@ Sub-checks:
 - Formats a datetime value through `PROVEN_ARG`.
 - Verifies `{{` and `}}` produce literal braces.
 
-Failure tip: inspect `platform/proven_sys_time.c` for clock conversion and `src/proven/fmt.c` for datetime formatting. Timing failures can be caused by a broken clock source or by assuming exact scheduling latency.
+Failure tip: inspect `platform/proven_sys_time.c` for clock conversion and `fmt/src/fmt.c` for datetime formatting. Timing failures can be caused by a broken clock source or by assuming exact scheduling latency.
 
 ### `tests/test_unit_time_fmt_u16_parity` - `u16` matches `u8` across the whole `fmt.h` spec grammar
 
@@ -2476,7 +2507,7 @@ Sub-checks:
 - Search: find from an offset, an empty needle at its start, a start past the end finding nothing; find_last with overlap and an empty needle at the end; the unit searches both ways; contains; slice clamping and its {NULL, 0}; trim of the six ASCII units only (not U+00A0); remove_prefix and an absent suffix left alone.
 - Splitting: "a,,b," into four fields with the empty ones kept, "" as one field; tokens over ";; a;b ;" giving "a" and "b", two copies of an iterator running apart, an empty set giving the whole, only separators giving none.
 - Integers: u64, i64, u32 and i32 at their limits and one past; no sign on unsigned, no whitespace, the whole view with `used` NULL and a prefix with it; hex with and without 0x, "0xg" read as 0; bases other than 10 and 16 refused; `*out` untouched on error.
-- `copy_to`: a fit, a cut at a unit (a surrogate pair cut too) with OUT_OF_BOUNDS and the 0 written, `cap` 0, an empty view; `proven_u16str_as_view` of an owned string and of NULL.
+- `copy_to`: a fit, a cut at a unit (a surrogate pair cut too) with OUT_OF_BOUNDS with no terminator written, `cap` 0, an empty view; `proven_u16str_as_view` of an owned string and of NULL.
 
 ### `tests/test_unit_unicode` - Unicode case and classes
 
@@ -2508,7 +2539,7 @@ Sub-checks:
 - The malformed forms the standard names (overlong, encoded surrogate, above U+10FFFF, stray continuation, bad lead, bad continuation) stop the conversion exactly where they start.
 - Input cut mid-character is `PROVEN_ERR_NEED_MORE` in the partial forms and `PROVEN_ERR_INVALID_ENCODING` in the whole forms; a trailing high surrogate likewise.
 - A full output never receives half a character; the atomic forms write nothing on refusal.
-- The grow forms append, and roll back length and terminator on malformed input, aliasing input, and an allocator that fails mid-way.
+- The grow forms append, and roll back length and data on malformed input, aliasing input, and an allocator that fails mid-way.
 - One code point out and a whole text checked (RFC-0022, v0.76.0): `proven_utf8_encode_one` writes every value from 0 to 0x110010 - each scalar value as the reference does, decoding back through `proven_utf8_decode_next` to the same value and length; the 2,048 surrogates, everything past U+10FFFF and 0xFFFFFFFF give 0 and write nothing; each length boundary. `proven_utf8_validate` agrees with the reference, verdict and first bad offset, over every input of one and two bytes and every seventh of three; NULL with size 0 is valid, with a size `PROVEN_ERR_INVALID_ARG`; a character cut off at the end is malformed at its first byte.
 
 - Lossy forms (v0.112.0): UTF-16 with a lone high, a lone low, a high before a non-low and a high at the end gives one EF BF BD each and a pair converted, with the size and a buffer a byte short (nothing written); UTF-8 with C0, E2 82, ED A0 80 and a cut F0 9F 98 gives one U+FFFD per maximal subpart (three for the encoded surrogate) and one for the cut end; well-formed text as the strict form. On Windows, `WideCharToMultiByte` with no flags gives the same bytes (asserted) and `MultiByteToWideChar`'s answer is logged.
@@ -2574,13 +2605,13 @@ Failure tip: inspect the view vocabulary at the end of `src/proven/u8str.c`. `fi
 
 Intent: verify the internal float bit helpers preserve raw IEEE-754 bit patterns for f32 and f64 values, including signed zero, infinities, and NaN payloads.
 
-Failure tip: inspect src/proven/float_decimal.c if the raw byte-copy helpers stop matching the object representation.
+Failure tip: inspect float/src/decimal_input.c if the raw byte-copy helpers stop matching the object representation.
 
 ### `tests/test_unit_float_exact_range` - float exact-range backend
 
 Intent: verify representative exact-range decimal spellings keep their documented bit patterns without the host strtod fallback.
 
-Failure tip: inspect src/proven/scan.c and the shared float decimal helper if the exact-range backend falls back to host strtod or the corpus drifts.
+Failure tip: inspect fmt/src/scan_float.c and the shared float decimal helper if the exact-range backend falls back to host strtod or the corpus drifts.
 
 ### `tests/test_unit_float_f32_boundaries` - float32 boundary neighbors
 
@@ -2590,15 +2621,15 @@ Failure tip: inspect tests/test_differential_float_corpus_f64.c and tests/test_u
 
 ### `tests/test_unit_float_format_policy` - float format policy scaffold
 
-Intent: verify the new float format policy seam preserves the current simple formatter behavior, rejects unsupported shortest-mode requests, and reports invalid inputs clearly.
+Intent: verify the new float format policy seam preserves the current simple formatter behavior, rejects unsupported shortest-mode requests, and reports invalid inputs clearly. Check exact output capacities and the guard byte after alternate scientific output.
 
-Failure tip: inspect src/proven/float_format.c and include/proven/float_format.h if the policy dispatch or fixed formatter helper regresses.
+Failure tip: inspect float/src/float_format.c and float/include/proven/float_format.h if the policy dispatch or fixed formatter helper regresses.
 
 ### `tests/test_unit_float_parse_api` - float parse API
 
 Intent: verify the public ASCII float parser and strtod-like wrapper expose consumed-length, endptr, and range signaling over the shared exact backend, and read hexadecimal floats as C's strtod does.
 
-Failure tip: inspect include/proven/float_parse.h, src/proven/float_parse.c, and src/proven/float_decimal.c if the public parser seam or wrapper contract drifts.
+Failure tip: inspect float/include/proven/float_parse.h, float/src/float_parse.c, and float/src/decimal_input.c if the public parser seam or wrapper contract drifts.
 
 ### `tests/test_unit_float_env` - the floating-point environment as a value
 
@@ -2663,7 +2694,7 @@ RFC-0056's and RFC-0058's `float_math.h` (35 functions), binary64 and binary32, 
 
 ### `tests/test_unit_small_tables` - the size switches change no result
 
-The test compiles its own copy of `src/proven/float_decimal.c` with `PROVEN_FLOAT_DECIMAL_SMALL=1` and of `src/proven/hash.c` with `PROVEN_CRC32_SMALL=1`, under other names (`tests/test_unit_small_tables_copy.h`), and compares it with the library in the same program.
+The test compiles its own copy of `float/src/decimal_input.c` with `PROVEN_FLOAT_DECIMAL_SMALL=1` and of `src/proven/hash.c` with `PROVEN_CRC32_SMALL=1`, under other names (`tests/test_unit_small_tables_copy.h`), and compares it with the library in the same program.
 
 - Shortest digits: every power of two of both formats and its neighbours, every subnormal power of two, sixteen values whose shortest form is exactly on a rounding boundary, 20,000 random values of each format: the same digits and exponent.
 - Parsing: the edges of overflow and underflow, ties, 4,000 integers on or next to a tie, 20,000 random decimals of up to 45 digits, 10,000 shortest forms read back: the same bits and the same error. The copy's counters show it took the exact path.
@@ -2675,25 +2706,25 @@ Failure tip: a difference in digits or bits is in `proven_float_shortest_digits_
 
 Intent: verify the decimal-to-binary64 rewrite still satisfies the explicit named cases from RFC-0001.
 
-Failure tip: inspect RFC-0001, include/proven/float_parse.h, src/proven/float_parse.c, and src/proven/float_decimal.c if a named RFC audit case fails.
+Failure tip: inspect RFC-0001, float/include/proven/float_parse.h, float/src/float_parse.c, and float/src/decimal_input.c if a named RFC audit case fails.
 
 ### `tests/test_unit_float_shortest_known` - float shortest known values
 
 Intent: verify the shortest float formatting policy emits the documented exact spellings for representative f64 and f32 values.
 
-Failure tip: inspect src/proven/float_format.c if the shortest-policy output drifts or if RYU requests stop reaching the active backend.
+Failure tip: inspect float/src/float_format.c if the shortest-policy output drifts or if RYU requests stop reaching the active backend.
 
 ### `tests/test_unit_float_shortest_roundtrip` - float shortest round-trip
 
 Intent: verify shortest float formatting round-trips through host strtod for representative f64 and f32 values.
 
-Failure tip: inspect src/proven/float_format.c if the shortest output stops round-tripping, and keep the host strtod oracle limited to tests.
+Failure tip: inspect float/src/float_format.c if the shortest output stops round-tripping, and keep the host strtod oracle limited to tests.
 
 ### `tests/test_unit_float_shortest_scientific_guard` - float shortest scientific guard
 
 Intent: verify the shortest float formatter handles very small finite values by producing a valid shortest candidate instead of an invalid scientific normalization result.
 
-Failure tip: inspect src/proven/float_decimal.c and src/proven/float_format.c if the shortest formatter rejects a tiny finite value or emits an invalid scientific spelling.
+Failure tip: inspect float/src/decimal_input.c and float/src/float_format.c if the shortest formatter rejects a tiny finite value or emits an invalid scientific spelling.
 
 ### `tests/test_unit_float_shortest_tie_break` - float shortest tie-break corpus
 
@@ -2717,23 +2748,23 @@ Failure tip: inspect proven_scan_f64 exponent-to-value handling and final finite
 
 Intent: verify buffered sysio scanning resumes across a chunk boundary, refills as needed, and only reports EOF after the final token is consumed.
 
-Failure tip: inspect proven_sysio_scanner_scan_impl staging, refill handling, and EOF transition behavior when a token reaches the end of the buffer.
+Failure tip: inspect proven_sysio_scanner_scan_v2_impl staging, refill handling, and EOF transition behavior when a token reaches the end of the buffer.
 
 ### `tests/test_unit_u128_mul` - wide multiply helper
 
 Intent: verify the shared 64x64 to 128-bit multiply helper returns exact high and low halves for representative operands.
 
-Failure tip: inspect src/proven/float_decimal.c if the wide multiply helper stops matching the reference product.
+Failure tip: inspect float/src/decimal_input.c if the wide multiply helper stops matching the reference product.
 
 ### `tests/test_unit_u8str_borrow` - U8 string borrow (fixed-capacity over caller memory)
 
-Intent: verify proven_u8str_borrow/_reset: fixed-capacity ops and fmt work, growing ops refuse to reallocate caller memory, and destroy is a no-op.
+Intent: verify proven_u8str_borrow/_reset: fixed-capacity ops and fmt work, growing ops refuse to reallocate caller memory, and destroy is a no-op. Check exact fits, untouched spare storage, zero capacity, embedded zeros and explicit C conversion.
 
 Failure tip: inspect proven_u8str_borrow/_reset and the borrowed-flag guards in reserve/append_grow/replace_at_grow/destroy.
 
 ### `tests/test_unit_public_surface_gaps` - the public functions nothing had ever called
 
-Intent: exercise the shipped, documented public API that no test touched - `proven_fs_symlink` (creation, resolution, stat-follows, refusal to clobber), the bounds-checked mem slices (including `offset+size` overflow), the formatter's caller-supplied-scratch path, the mutable map/array lookups (a write through `get_mut` must be visible), `linear_search` on an UNSORTED array, `proven_u16str_create_from_view` (sealed at the right unit index), and the standard-stream bridges that shipped with only their siblings covered.
+Intent: exercise the shipped, documented public API that no test touched - `proven_fs_symlink` (creation, resolution, stat-follows, refusal to clobber), the bounds-checked mem slices (including `offset+size` overflow), the formatter's caller-supplied-scratch path, the mutable map/array lookups (a write through `get_mut` must be visible), `linear_search` on an UNSORTED array, `proven_u16str_create_from_view` (exact unit capacity), and the standard-stream bridges that shipped with only their siblings covered.
 
 Failure tip: the gap list was found by diffing every `proven_*` symbol in `include/proven` against every one named in `tests/` or `manual/examples/`. Untested public API is where bugs live, because nothing has ever disagreed with it.
 
@@ -2780,13 +2811,13 @@ Sub-checks:
 - Confirms content after truncation matches the expected prefix.
 - Checks extremely large padding specs for safe overflow handling.
 
-Failure tip: inspect `src/proven/fmt.c`. Track `written`, `required`, and destination length separately. Atomic failure must not modify the destination.
+Failure tip: inspect `fmt/src/fmt.c`. Track `written`, `required`, and destination length separately. Atomic failure must not modify the destination.
 
 ### `tests/test_contract_fmt_atomic` - the fixed-capacity format is atomic on failure
 
 Intent: verify a failed fixed-capacity format leaves the string byte-for-byte as it was - after an overflow, after a format error discovered halfway through the output, and after an argument-count error - and that it still reports how many bytes it needed.
 
-Failure tip: inspect the single-pass branch of `proven_u8str_fmt_internal` in `src/proven/fmt.c`. It writes as it goes, so atomicity rests on the rollback restoring `internal.len` and resealing the NUL.
+Failure tip: inspect the single-pass branch of `proven_u8str_fmt_v2_internal` in `fmt/src/fmt_grow.c`. It writes as it goes, so atomicity rests on the rollback restoring `internal.len`.
 
 ### `tests/test_contract_map_hardening` - map borrowed-key hardening
 
@@ -2823,7 +2854,7 @@ Sub-checks:
 - Scans it as `f64`.
 - Confirms the error is `PROVEN_ERR_OVERFLOW`.
 
-Failure tip: inspect `proven_scan_f64` in `src/proven/scan.c` and math helper behavior in the PAL. Do not accept `inf` as a successful parsed finite value.
+Failure tip: inspect `proven_scan_f64` in `fmt/src/scan_float.c` and math helper behavior in the PAL. Do not accept `inf` as a successful parsed finite value.
 
 ### `tests/test_contract_sysio_scan_nonseekable` - non-seekable sysio rejection
 
@@ -2835,7 +2866,7 @@ Sub-checks:
 - Checks the scan destination is left unchanged on the early rejection path.
 - Checks the original pipe payload is still readable after the rejected scan attempt.
 
-Failure tip: inspect `src/proven/sysio.c` and make sure the one-chunk scan path probes seekability before reading.
+Failure tip: inspect `io/src/io_scan.c` and make sure the one-chunk scan path probes seekability before reading.
 
 ### `tests/test_contract_sysio_scan_truncation` - chunked sysio scan truncation
 
@@ -2848,13 +2879,13 @@ Sub-checks:
 - Checks the trailing integer is not consumed by the failed scan.
 - Checks a string-view destination is refused before reading, stays unchanged, and leaves the input available to a subsequent scalar scan.
 
-Failure tip: inspect `src/proven/sysio.c` and `tests/test_contract_sysio_scan_truncation.c`.
+Failure tip: inspect `io/src/io_scan.c` and `tests/test_contract_sysio_scan_truncation.c`.
 
 ### `tests/test_contract_float_module_layout` - float module scaffold
 
 Intent: verify the shared float helpers live in a dedicated internal translation unit instead of being copied into fmt.c and scan.c.
 
-Failure tip: inspect src/proven/float_decimal.c, src/proven/float_decimal.h, fmt.c, scan.c, and nob.c if the shared decimal helper scaffold regresses.
+Failure tip: inspect float/src/decimal_input.c, float/src/float_decimal.h, fmt.c, scan.c, and nob.c if the shared decimal helper scaffold regresses.
 
 ### `tests/test_contract_public_structs` - public array/map/filesystem contracts
 
@@ -2915,13 +2946,13 @@ Sub-checks:
 - A line *genuinely* longer than the buffer is still `OUT_OF_BOUNDS`, never a truncated line returned as a success - that is the corruption the check existed to prevent, and the fix must not trade one for the other.
 - The ordinary cases keep working at every buffer size that fits them.
 
-Failure tip: inspect the buffer-full branch of `proven_reader_read_line` in `src/proven/stream.c`, and the `peek` / `has_peek` lookahead on `proven_reader_buffered_t`. The looked-at byte belongs to the stream: it is stashed, not dropped.
+Failure tip: inspect the buffer-full branch of `proven_reader_read_line` in `io/src/stream_input.c`, and the `peek` / `has_peek` lookahead on `proven_reader_buffered_t`. The looked-at byte belongs to the stream: it is stashed, not dropped.
 
 ### `tests/test_regression_read_line_peek_eof` - a stream byte stranded after a too-long line is not lost
 
 Intent: verify that after `proven_reader_read_line` reports `OUT_OF_BOUNDS` (stashing one lookahead byte), a following raw `proven_reader_read` reaches that byte instead of returning a spurious EOF - so a read-to-EOF loop does not silently lose the byte peeked past the over-long line.
 
-Failure tip: inspect `reader_buffered_fill` in `src/proven/stream.c`. It must report whether it made the buffer non-empty (a re-inserted peek byte is progress), not just whether the source handed over new bytes this call. `return r.value > 0` alone stranded the peek at EOF.
+Failure tip: inspect `reader_buffered_fill` in `io/src/stream_input.c`. It must report whether it made the buffer non-empty (a re-inserted peek byte is progress), not just whether the source handed over new bytes this call. `return r.value > 0` alone stranded the peek at EOF.
 
 ### `tests/test_regression_split_empty_sep` - an empty separator ends the split
 
@@ -2939,7 +2970,7 @@ Intent: verify an exact halfway value in the `56..350` exponent window breaks to
 
 Note: the exact big-integer tier is the one that makes "correctly rounded, ties-to-even, bit-identical to a correct `strtod`" true. It built `5^q` above the exact table by shifting a **rounded** Eisel-Lemire table entry, and `5^q` is odd, so the shift was never exact. A differential run against glibc found 2,923 misrounded values - all of them exact ties. The expectations here were verified with exact rational arithmetic, not against a host `strtod`, so the test states what is true rather than what this machine agrees with.
 
-Failure tip: inspect `proven_float_bigint_build_pow5_cached` in `src/proven/float_decimal.c`.
+Failure tip: inspect `proven_float_bigint_build_pow5_cached` in `float/src/decimal_input.c`.
 
 ### `tests/test_regression_job_permit_starvation` - job permit starvation deadlock
 
@@ -2969,13 +3000,13 @@ Sub-checks:
 - Checks the consumed length and exact binary64 bits on every conversion.
 - Gives TSAN a focused regression for the process-global path counters that previously raced.
 
-Failure tip: run this test under TSAN and inspect `src/proven/float_decimal.c` for global path counters or shared scratch storage.
+Failure tip: run this test under TSAN and inspect `float/src/decimal_input.c` for global path counters or shared scratch storage.
 
 ### `tests/test_regression_scanner_float_split` - a float split across the scanner buffer
 
 Intent: verify a float whose exponent, sign, or mantissa lands on the buffered scanner's refill boundary still scans to its exact value (not a mantissa-only truncation, not a dropped sign that desyncs the stream), across every buffer size, and that genuine garbage is still an error rather than an endless refill.
 
-Failure tip: inspect `proven_scan_f64` in `src/proven/scan.c`. It must flag `needs_more` both when a valid float might still grow and when a FAILED parse left only a float prefix. Found by a fmt -> file -> scanner -> float round-trip.
+Failure tip: inspect `proven_scan_f64` in `fmt/src/scan_float.c`. It must flag `needs_more` both when a valid float might still grow and when a FAILED parse left only a float prefix. Found by a fmt -> file -> scanner -> float round-trip.
 
 ### `tests/test_regression_scanner_short_read` - the scanner over a pipe
 
@@ -2985,7 +3016,7 @@ Also: a hexadecimal `0x` that arrives before its digits, and hex digits split ac
 
 Note: runs on both platforms - an anonymous pipe (`pipe()` or `CreatePipe`) fed by a writer thread. `read()` on a pipe returns whatever has arrived; treating that as EOF truncated the token *and* discarded the rest of the stream. Regular files hide the bug entirely, which is why the whole suite passed.
 
-Failure tip: inspect `scanner_fill` in `src/proven/sysio.c`.
+Failure tip: inspect `scanner_fill` in `io/src/io_scan.c`.
 
 ### `tests/test_regression_map_churn` - a map with churn does not grow without bound
 
@@ -3013,7 +3044,7 @@ Sub-checks:
 - Two thousand names: no two alike.
 - Refusals: prefixes with a separator, a NUL, a staging name's end or too long, and on Windows what is no name there; a directory that is not there; each allocation failing in turn; nothing made and no memory kept.
 
-Failure tip: inspect the last section of `src/proven/fs.c`.
+Failure tip: inspect the last section of `io/src/fs.c`.
 
 ### `tests/test_unit_fs_dirh` - names under a directory handle
 
@@ -3029,7 +3060,7 @@ Sub-checks:
 - Times: set in seconds and nanoseconds and read back as the file system keeps them, one kept with `PROVEN_FS_TIME_KEEP`, an out-of-range nanosecond count refused; the link count of a hard-linked file; `proven_fs_final_name` ends with the name as stored.
 - The swap race: 4,000 rounds of another thread swapping a directory and a link at one name while this one opens under it; no open ever reaches the target.
 
-Failure tip: inspect the last section of `src/proven/fs.c` (the name rule and the error mapping) and of `platform/proven_sys_fs.c` (the calls per platform).
+Failure tip: inspect the last section of `io/src/fs.c` (the name rule and the error mapping) and of `platform/proven_sys_fs.c` (the calls per platform).
 
 ### `tests/test_unit_fs_owner_only` - owner-only files
 
@@ -3043,7 +3074,7 @@ Sub-checks:
 - Narrowed: a widened file made owner-only (POSIX 0640 to 0600; Windows the DACL read back); a directory narrowed while the widened file inside keeps its permissions until narrowed itself; a missing path.
 - Windows: a file made by a plain create inside an owner-only directory inherits the two entries only. POSIX: a link at the name refused by the owner-only create and mkdir under a handle, and followed by the path check.
 
-Failure tip: inspect the owner-only section at the end of `src/proven/fs.c` and `proven_sys_fs_*owner_only*` in `platform/proven_sys_fs.c` (`pv_owner_only_sd` and `pv_judge` on Windows).
+Failure tip: inspect the owner-only section at the end of `io/src/fs.c` and `proven_sys_fs_*owner_only*` in `platform/proven_sys_fs.c` (`pv_owner_only_sd` and `pv_judge` on Windows).
 
 ### `tests/test_unit_fs_unnamed` - a file with no name, a file's time, processor time
 
@@ -3064,7 +3095,7 @@ Intent: verify `proven_fs_walk` reports every entry once in pre-order with the r
 
 Note: this test was written **from the contract, before the implementation existed** - the first feature under the rule in `TESTING.md` section 5.1 - and it landed red, in its own commit. It earned its keep immediately: it found the first draft of the contract ("follow symlinked directories, but stop at a cycle") quietly walking all of `/tmp`, and it found the implementation writing a NUL into the middle of a path view the caller was still holding. Neither would have been asked about by a test written afterwards to confirm code that already looked right.
 
-Failure tip: inspect `proven_fs_walk_open/_next/_close` in `src/proven/fs.c`.
+Failure tip: inspect `proven_fs_walk_open/_next/_close` in `io/src/fs.c`.
 
 ### `tests/test_regression_fs_walk_errors` - the walk's error branches and TOCTOU safety
 
@@ -3087,7 +3118,7 @@ Note: the list of doors is the point. This test exists because the rule was true
 
 Skipped as root (file modes refuse root nothing) and on a filesystem that does not honour a `0444` chmod, each with its reason printed.
 
-Failure tip: inspect `internal_refuse_if_protected` in `src/proven/fs.c` and its call sites. Adding a public function that replaces a file means adding a door here.
+Failure tip: inspect `internal_refuse_if_protected` in `io/src/fs.c` and its call sites. Adding a public function that replaces a file means adding a door here.
 
 ### `tests/test_regression_fs_backslash_parent` - a backslash in a POSIX filename is not a separator (RFC-0008 H-003)
 
@@ -3104,7 +3135,7 @@ Note: POSIX-only; compiles to a skip on Windows, where a backslash *is* a separa
 
 What it does not prove: the Windows path rules - drive roots, UNC shares, extended-length paths - have no result here. `proven_fs_is_absolute` is deliberately left accepting Windows spellings everywhere; it classifies a path that may have come from elsewhere rather than resolving one on this machine.
 
-Failure tip: inspect `internal_is_separator` and `internal_parent_dir` in `src/proven/fs.c`.
+Failure tip: inspect `internal_is_separator` and `internal_parent_dir` in `io/src/fs.c`.
 
 ### `tests/test_regression_job_seq_wrap` - queue sequence comparison at the sign boundary (RFC-0008 H-004)
 
@@ -3139,7 +3170,7 @@ Note: POSIX-only; compiles to a skip on Windows, whose confidentiality story is 
 
 What it does not prove: nothing here addresses a hostile writer in the directory, readers who already held the old file open, ACL preservation, or secure erasure.
 
-Failure tip: inspect `internal_write_file_atomic` and `proven_fs_copy` in `src/proven/fs.c`, and the private-create flag in `platform/proven_sys_fs.c`.
+Failure tip: inspect `internal_write_file_atomic` and `proven_fs_copy` in `io/src/fs.c`, and the private-create flag in `platform/proven_sys_fs.c`.
 
 ### `tests/test_regression_fs_perms_and_types` - filesystem permissions and entry types
 
@@ -3155,7 +3186,7 @@ Sub-checks:
 
 Note: POSIX-only; compiles to a skip on Windows. The `close()`-failure defect from the same audit cannot be provoked without an `LD_PRELOAD`, so it is pinned by the `[[nodiscard]]` on `proven_fs_close` instead - the compiler now refuses to let a write path ignore it.
 
-Failure tip: inspect `proven_fs_copy` and `internal_write_file_atomic` in `src/proven/fs.c`, the `is_regular` mapping in `platform/proven_sys_fs.c`, and `proven_mmap_sync`.
+Failure tip: inspect `proven_fs_copy` and `internal_write_file_atomic` in `io/src/fs.c`, the `is_regular` mapping in `platform/proven_sys_fs.c`, and `proven_mmap_sync`.
 
 ### `tests/test_contract_allocator_trait` - the trait means the same thing for every allocator
 
@@ -3178,7 +3209,7 @@ Sub-checks:
 
 Note: all three defects were in code written the same day, and all three passed every test that existed - because every sink the tests used behaved perfectly. The bug in each case was a contract that only a well-behaved sink could honour.
 
-Failure tip: inspect `writer_buffered_flush` and `reader_buffered_fill` in `src/proven/stream.c`, and `never_scientific` in `src/proven/float_format.c`.
+Failure tip: inspect `writer_buffered_flush` and `reader_buffered_fill` in `io/src/stream_input.c`, and `never_scientific` in `float/src/float_format.c`.
 
 ### `tests/test_regression_fmt_spec_silently_wrong` - formatter specs that used to be silently wrong
 
@@ -3186,7 +3217,7 @@ Intent: verify `{:08}` zero-pads instead of eating the `0` as a width digit, and
 
 Note: both defects failed the worst way available - silently. `{:08}` on 42 produced `"      42"` and returned OK; `{:x}` on a double printed `3.500000` and returned OK. A spelling that is accepted and quietly does the wrong thing is worse than one that is rejected.
 
-Failure tip: inspect the spec parser and the applicability guard in `src/proven/fmt.c`.
+Failure tip: inspect the spec parser and the applicability guard in `fmt/src/fmt.c`.
 
 ### `tests/test_regression_fs_copy_to_self` - filesystem self-copy regression
 
@@ -3212,12 +3243,12 @@ Sub-checks:
 - Verifies `proven_fs_write_file` truncates a longer existing file.
 - Verifies an empty file reads as `{NULL, 0}` with `PROVEN_OK`.
 - Reads a source whose size cannot be known up front (`/proc/self/status`, whose `st_size` is 0) and requires a non-empty result. Skipped where the path is unavailable.
-- Verifies `proven_fs_read_all_u8str` is NUL-terminated and valid, including for an empty file.
+- Verifies `proven_fs_read_all_u8str` is valid and counted, including for an empty file.
 - Verifies `proven_fs_write_file_atomic` replaces the contents, creates a missing target, and leaves no temp file behind.
 - Verifies `proven_fs_read_all_bounded` reads a file of exactly `max_bytes`, refuses one byte more with `PROVEN_ERR_OUT_OF_BOUNDS` without allocating a buffer, reads an empty file under a bound of 0, and - on POSIX - refuses `/dev/zero` at a 4096-byte bound without the buffer growing past it and `/proc/self/status` under a 1-byte bound (RFC-0009 S-003).
 - Verifies an invalid allocator and a missing path are rejected as values.
 
-Failure tip: `proven_fs_size` reports 0 for anything that is not a regular file, so the reported size may only seed the read capacity - never bound the read. Inspect `internal_slurp_path` and `internal_read_to_eof` in `src/proven/fs.c`.
+Failure tip: `proven_fs_size` reports 0 for anything that is not a regular file, so the reported size may only seed the read capacity - never bound the read. Inspect `internal_slurp_path` and `internal_read_to_eof` in `io/src/fs.c`.
 
 ### `tests/test_regression_fs_staging_names` - random staging names
 
@@ -3231,7 +3262,7 @@ Sub-checks:
 - Afterwards exactly the 72 planted names have the staging shape: no write left its own.
 - A write into a missing directory is `PROVEN_ERR_NOT_FOUND` at once, not retried.
 
-Failure tip: inspect `internal_write_file_atomic` and `internal_tmp_bits` in `src/proven/fs.c`. A failure past the planted names means the suffix is predictable again; a higher staging count means a rename or cleanup path lost its temp file.
+Failure tip: inspect `internal_write_file_atomic` and `internal_tmp_bits` in `io/src/fs.c`. A failure past the planted names means the suffix is predictable again; a higher staging count means a rename or cleanup path lost its temp file.
 
 ### `tests/test_regression_fs_refusal_codes` - refusal codes for directory, mode, link and lock calls
 
@@ -3248,7 +3279,7 @@ Sub-checks:
 - `proven_fs_mkdir_all` creates four missing levels in one call, is `PROVEN_OK` when repeated, creates one level under an existing parent, accepts a trailing and a doubled separator and `.`, answers `PROVEN_ERR_EXISTS` for a file at the last name or in the middle of the path and leaves the file a file, and answers `PROVEN_ERR_INVALID_ARG` for the empty path.
 - `proven_fs_mkdir_all` with an absolute path creates two missing levels and is `PROVEN_OK` when repeated; the root (`/`, or the drive root on Windows) is `PROVEN_OK`. On Windows an extended-length `\\?\` path and a UNC path through the drive's administrative share are created too; the UNC case is skipped with a reason where that share cannot be reached.
 
-Failure tip: inspect `path_refusal` and the `*_checked` functions in `platform/proven_sys_fs.c`, then `internal_err_from_refusal` and `proven_fs_mkdir_all` in `src/proven/fs.c`. `PROVEN_ERR_IO` where a reason is expected means the platform reason was dropped; `PROVEN_OK` over a file means `proven_fs_mkdir_all` stopped asking what is there.
+Failure tip: inspect `path_refusal` and the `*_checked` functions in `platform/proven_sys_fs.c`, then `internal_err_from_refusal` and `proven_fs_mkdir_all` in `io/src/fs.c`. `PROVEN_ERR_IO` where a reason is expected means the platform reason was dropped; `PROVEN_OK` over a file means `proven_fs_mkdir_all` stopped asking what is there.
 
 ### `tests/test_regression_platform_text` - platform text: environment values and directory names
 
@@ -3263,7 +3294,7 @@ Sub-checks:
 - `proven_fs_walk_next` reports the bad entry once, naming the directory it is in, and goes on.
 - The directory part is skipped, and says so, where the filesystem refuses such a name.
 
-Failure tip: inspect `platform/proven_sys_env.c`, `proven_env_get` in `src/proven/sysio.c`, `proven_sys_fs_dir_step`, and `internal_dir_step_text` and the walk in `src/proven/fs.c`. A `U+FFFD` or raw bytes coming back as `PROVEN_OK` is the defect.
+Failure tip: inspect `platform/proven_sys_env.c`, `proven_env_get` in `src/proven/env.c`, `proven_sys_fs_dir_step`, and `internal_dir_step_text` and the walk in `io/src/fs.c`. A `U+FFFD` or raw bytes coming back as `PROVEN_OK` is the defect.
 
 ### `tests/test_regression_scanner_rollback` - scanner rollback after a failed scan
 
@@ -3277,7 +3308,7 @@ Sub-checks:
 - Requires a retry of the oversized token to fail the same way, not succeed from stale bytes.
 - Scans the same file with a buffer large enough and requires every token to come back in order.
 
-Failure tip: `scanner_fill` compacts the buffer (it memmoves unconsumed bytes to the front and resets the cursor). A snapshot taken before compaction cannot be written back afterwards without accounting for how far the contents moved. Inspect the rollback in `proven_sysio_scanner_scan_impl`.
+Failure tip: `scanner_fill` compacts the buffer (it memmoves unconsumed bytes to the front and resets the cursor). A snapshot taken before compaction cannot be written back afterwards without accounting for how far the contents moved. Inspect the rollback in `proven_sysio_scanner_scan_v2_impl`.
 
 ### `tests/test_regression_sort_duplicates` - sort on duplicate keys
 
@@ -3330,12 +3361,12 @@ Failure tip: this file is intentionally a set of historical tripwires. Do not co
 
 ### `tests/test_regression_v26_07` - v26.07 regressions
 
-Intent: protect the fixed `u8str` NUL-seal, datetime formatting, and pool init defects.
+Intent: protect the counted strings, datetime formatting, and pool init defects.
 
 Sub-checks:
 
-- `proven_u8str_reserve` on a zero-initialized string leaves `ptr[len] == 0`, so `proven_u8str_as_cstr` is readable and `proven_u8str_is_valid` accepts it.
-- A format that produces no output still leaves the string sealed after its growth allocation.
+- Reserve, format and wide append leave poisoned spare storage untouched.
+- Empty growth needs no allocation.
 - A `proven_datetime_t` with year `-1` renders as `-0001-...`, and `INT32_MIN` renders correctly.
 - A `proven_pool_init` whose bin allocation fails leaves `bin_cap == 0`, so the free trait cannot write through a null bin.
 
@@ -3420,7 +3451,7 @@ Failure tip: the linker names the undefined symbol. Route it through the platfor
 
 Intent: verify scan and format float conversion paths stay double-only and keep target-deterministic behavior without long double dependence.
 
-Failure tip: inspect src/proven/scan.c and src/proven/fmt.c if long double returns, casts, or target-specific float drift reappear.
+Failure tip: inspect fmt/src/scan_float.c and fmt/src/fmt.c if long double returns, casts, or target-specific float drift reappear.
 
 ### `tests/test_portability_nob_std_probe` - build driver standard probe
 
@@ -3546,19 +3577,19 @@ Failure tip: inspect tests/test_differential_float_corpus_f64.c if the float32 c
 
 Intent: verify the representative exact-range, subnormal-boundary, and shortest-format corpus stays pinned to the documented spellings while the float upgrade remains staged.
 
-Failure tip: inspect src/proven/scan.c and src/proven/float_format.c if a representative corpus value changes bit pattern or shortest spelling.
+Failure tip: inspect fmt/src/scan_float.c and float/src/float_format.c if a representative corpus value changes bit pattern or shortest spelling.
 
 ### `tests/test_differential_float_host_oracle_f32` - float host oracle float32
 
 Intent: verify representative finite float32 fixed-format rendering matches the platform C library on the same inputs without sharing implementation code.
 
-Failure tip: inspect src/proven/float_format.c if the float32 fixed formatter stops matching the host oracle corpus.
+Failure tip: inspect float/src/float_format.c if the float32 fixed formatter stops matching the host oracle corpus.
 
 ### `tests/test_differential_float_host_oracle_f64` - float host oracle
 
 Intent: verify representative finite float parsing and simple fixed-format rendering match the platform C library on the same inputs without sharing implementation code.
 
-Failure tip: inspect src/proven/scan.c and src/proven/float_format.c if the host oracle and library disagree on the representative finite corpus.
+Failure tip: inspect fmt/src/scan_float.c and float/src/float_format.c if the host oracle and library disagree on the representative finite corpus.
 
 
 ## Stress tests
@@ -3653,7 +3684,7 @@ Sub-checks:
 - Opens a file with append-plus-create, writes through the returned handle, and confirms POSIX append mode keeps write intent explicit.
 - Confirms append plus truncation is rejected as `PROVEN_ERR_INVALID_ARG`.
 
-Failure tip: inspect `src/proven/array.c`, `src/proven/map.c`, `src/proven/fs.c`, and `platform/proven_sys_fs.c`. If a corrupted struct reaches an allocator callback or append behaves like read-only open, the public contract guard is missing.
+Failure tip: inspect `src/proven/array.c`, `src/proven/map.c`, `io/src/fs.c`, and `platform/proven_sys_fs.c`. If a corrupted struct reaches an allocator callback or append behaves like read-only open, the public contract guard is missing.
 
 ### 34a. `tests/test_contract_map_hardening` - map borrowed-key hardening
 
@@ -3716,7 +3747,7 @@ Sub-checks:
 - Builds with no-float formatting enabled.
 - Links the formatter without float-specific argument handling.
 
-Failure tip: inspect `include/proven/fmt.h` and `src/proven/fmt.c` for unguarded `float`, `double`, or math-helper references.
+Failure tip: inspect `fmt/include/proven/fmt.h` and `fmt/src/fmt.c` for unguarded `float`, `double`, or math-helper references.
 
 ### `tests/test_portability_compile_nou16str`
 
@@ -3767,7 +3798,7 @@ Failure tip: if a checksum drifts the backend changed behaviour; if a timing reg
 
 Intent: compare the shared float parser, wrapper, and host strtod on separate path-oriented decimal corpora and record dated docs output.
 
-Failure tip: inspect src/proven/float_parse.c, src/proven/float_decimal.c, and the path-specific corpus split if the timing harness fails or any checksum drifts.
+Failure tip: inspect float/src/float_parse.c, float/src/decimal_input.c, and the path-specific corpus split if the timing harness fails or any checksum drifts.
 
 ### `tests/test_bench_float_host` - float engine against the host C library
 
@@ -3793,7 +3824,7 @@ Failure tip: timings are compared with the budget in the maintainers' benchmark 
 
 Intent: time the decimal parser against the host strtod on a mixed corpus and record the result.
 
-Failure tip: inspect src/proven/float_parse.c and src/proven/float_decimal.c if a timing run regresses or a checksum drifts.
+Failure tip: inspect float/src/float_parse.c and float/src/decimal_input.c if a timing run regresses or a checksum drifts.
 
 ## Cross-build matrix
 
@@ -3839,29 +3870,29 @@ Intent: verify scan and format float conversion paths stay double-only and keep 
 
 Sub-checks:
 
-- Confirms `src/proven/scan.c` no longer contains `long double` in the decimal conversion path.
+- Confirms `fmt/src/scan.c` no longer contains `long double` in the decimal conversion path.
 - Confirms `proven_scan_scale_pow10` and `proven_scan_convert_decimal` use double-only scaling.
-- Confirms `src/proven/fmt.c` no longer contains `long double` in the float formatter path.
+- Confirms `fmt/src/fmt.c` no longer contains `long double` in the float formatter path.
 - Confirms `proven_fmt_normalize_scientific` uses double-only working values.
 - Confirms representative formatting and scanning still produce the documented values for a carried scientific number and a round-trip-style decimal.
 
-Failure tip: inspect `src/proven/scan.c` and `src/proven/fmt.c`. If the source-contract checks fail, the float portability cleanup regressed back to long double-dependent code. If the runtime checks fail, inspect the double-only conversion and normalization math first.
+Failure tip: inspect `fmt/src/scan_float.c` and `fmt/src/fmt.c`. If the source-contract checks fail, the float portability cleanup regressed back to long double-dependent code. If the runtime checks fail, inspect the double-only conversion and normalization math first.
 
 ### 36. `tests/test_contract_float_module_layout` - float module scaffold
 
-Intent: verify the shared decimal float helpers live in a dedicated internal translation unit and are not re-embedded inline inside `src/proven/fmt.c` or `src/proven/scan.c`, while the shortest-literal helper stays centralized with the shared float decimal code.
+Intent: verify the shared decimal float helpers live in a dedicated internal translation unit and are not re-embedded inline inside `fmt/src/fmt.c` or `fmt/src/scan_float.c`, while the shortest-literal helper stays centralized with the shared float decimal code.
 
 Sub-checks:
 
-- Confirms `src/proven/float_decimal.h` declares the shared ASCII parser, decimal conversion, scientific normalization, and shortest-literal helpers.
-- Confirms `src/proven/float_decimal.h` also declares the internal conversion metrics helpers used to distinguish fast paths from the exact fallback in tests.
-- Confirms `src/proven/float_decimal.c` defines the shared ASCII parser, exact midpoint comparison, decimal conversion, scientific normalization, shortest-literal helpers, and internal path counters.
-- Confirms `src/proven/float_decimal.c` includes the generated cached-power header and that `scripts/generate_float_decimal_tables.py` remains the documented source of that header.
-- Confirms `src/proven/scan.c` and `src/proven/fmt.c` include `float_decimal.h` instead of defining the shared helper bodies inline, and that `src/proven/float_format.c` calls the shared shortest-literal helpers instead of keeping the literal tables inline.
-- Confirms `nob.c` compiles `src/proven/float_decimal.c` as part of the library build.
+- Confirms `float/src/float_decimal.h` declares the shared ASCII parser, decimal conversion, scientific normalization, and shortest-literal helpers.
+- Confirms `float/src/float_decimal.h` also declares the internal conversion metrics helpers used to distinguish fast paths from the exact fallback in tests.
+- Confirms `float/src/decimal_input.c` defines the shared ASCII parser, exact midpoint comparison, decimal conversion, scientific normalization, shortest-literal helpers, and internal path counters.
+- Confirms `float/src/decimal_input.c` includes the generated cached-power header and that `scripts/generate_float_decimal_tables.py` remains the documented source of that header.
+- Confirms `fmt/src/scan_float.c` and `fmt/src/fmt.c` include `float_decimal.h` instead of defining the shared helper bodies inline, and that `float/src/float_format.c` calls the shared shortest-literal helpers instead of keeping the literal tables inline.
+- Confirms `nob.c` compiles `float/src/decimal_input.c` as part of the library build.
 - Confirms `THIRD_PARTY_NOTICES.md` records the clean-room status of the float parse rewrite.
 
-Failure tip: inspect `src/proven/float_decimal.c`, `src/proven/float_decimal.h`, `src/proven/float_format.c`, `src/proven/scan.c`, and `nob.c` if the shared float helper scaffold drifts back into the scanner or formatter files.
+Failure tip: inspect `float/src/decimal_input.c`, `float/src/float_decimal.h`, `float/src/float_format.c`, `fmt/src/scan_float.c`, and `nob.c` if the shared float helper scaffold drifts back into the scanner or formatter files.
 
 ### 37. `tests/test_unit_float_bits` - float bit extraction
 
@@ -3873,7 +3904,7 @@ Sub-checks:
 - Confirms `proven_float_bits_f32()` preserves `+0.0f`, `-0.0f`, `1.0f`, `+Inf`, and NaN payload bits.
 - Confirms the helpers return the raw object representation instead of normalizing or reinterpreting the values.
 
-Failure tip: inspect `src/proven/float_decimal.c` and `src/proven/float_decimal.h` if the raw byte-copy helpers stop matching the object representation.
+Failure tip: inspect `float/src/decimal_input.c` and `float/src/float_decimal.h` if the raw byte-copy helpers stop matching the object representation.
 
 ### 38. `tests/test_unit_u128_mul` - wide multiply helper
 
@@ -3885,7 +3916,7 @@ Sub-checks:
 - Confirms a few asymmetric hand-computed vectors also match the reference product.
 - Confirms the helper exposes the product in a stable high/low part structure for later float algorithms.
 
-Failure tip: inspect `src/proven/float_decimal.c` if the wide multiply helper stops matching the reference product.
+Failure tip: inspect `float/src/decimal_input.c` if the wide multiply helper stops matching the reference product.
 
 ### 38a. `tests/test_unit_float_parse_api` - float parse public API
 
@@ -3904,7 +3935,7 @@ Sub-checks:
 - Reads hexadecimal floats: twenty-six spellings with the value and length C's `strtod` gives (no exponent, a point at either end, leading zeros, more digits than a double holds, the smallest subnormal and the tie below it, ties to even both ways, an exponent past any range, a `p` with no digits not taken); `0x` with no hex digit after it read as the decimal `0`; and 200,000 doubles written exactly in hex, each six ways - as is, with a zero, with digits below the half, the half, and past it - read to the double the digits round to (on the half, the even one; past the largest double, `PROVEN_ERR_OVERFLOW`).
 - A number too large for binary64, decimal or hexadecimal, is `PROVEN_ERR_OVERFLOW` from `proven_parse_double_ascii` with the signed infinity and its length (up to v0.107.3, `PROVEN_ERR_INVALID_ARG` with no length); `proven_strtod` reads hexadecimal floats too and sets `ERANGE` for one that underflows or overflows.
 
-Failure tip: inspect `include/proven/float_parse.h`, `src/proven/float_parse.c`, and `src/proven/float_decimal.c` if the public parser seam or wrapper contract drifts.
+Failure tip: inspect `float/include/proven/float_parse.h`, `float/src/float_parse.c`, and `float/src/decimal_input.c` if the public parser seam or wrapper contract drifts.
 
 ### 38b. `tests/test_unit_float_rfc_0001_cases` - RFC-0001 parse audit
 
@@ -3919,7 +3950,7 @@ Sub-checks:
 - Confirms a 110-digit significand plus huge overflow/underflow exponents scan safely.
 - Confirms malformed/endptr RFC cases such as `123abc`, `.`, `e10`, `1e`, `1e+`, and leading whitespace through the wrapper keep the documented behavior.
 
-Failure tip: inspect the RFC-0001 case list in the test itself, `include/proven/float_parse.h`, `src/proven/float_parse.c`, and `src/proven/float_decimal.c` if a named RFC audit case fails.
+Failure tip: inspect the RFC-0001 case list in the test itself, `float/include/proven/float_parse.h`, `float/src/float_parse.c`, and `float/src/decimal_input.c` if a named RFC audit case fails.
 
 ### 39. `tests/test_unit_float_format_policy` - float format policy scaffold
 
@@ -3934,7 +3965,7 @@ Sub-checks:
 - Confirms too-small output buffers return `PROVEN_ERR_OUT_OF_BOUNDS`.
 - Confirms the `f32` policy entry point follows the same shortest and fixed-precision behavior.
 
-Failure tip: inspect `src/proven/float_format.c`, `include/proven/float_format.h`, and `include/proven/float_config.h` if the policy seam or fixed formatter helper regresses.
+Failure tip: inspect `float/src/float_format.c`, `float/include/proven/float_format.h`, and `include/proven/float_config.h` if the policy seam or fixed formatter helper regresses.
 
 ### 40. `tests/test_unit_float_shortest_known` - float shortest known values
 
@@ -3946,7 +3977,7 @@ Sub-checks:
 - Confirms representative finite f32 values format to the expected shortest strings through the float32 policy shim.
 - Confirms zero, signed zero, integer, power-of-ten, subnormal, and max-finite edge cases keep their documented spellings.
 
-Failure tip: inspect `src/proven/float_format.c` if the shortest-policy output drifts or if RYU requests stop reaching the active backend.
+Failure tip: inspect `float/src/float_format.c` if the shortest-policy output drifts or if RYU requests stop reaching the active backend.
 
 ### 41. `tests/test_unit_float_shortest_roundtrip` - float shortest round-trip
 
@@ -3957,7 +3988,7 @@ Sub-checks:
 - Representative finite f32 values
 - Fixed-versus-scientific tie-break cases around 0.001 for both widths
 
-Failure tip: inspect `src/proven/float_format.c` if the shortest output stops round-tripping or if the representative corpus drifts.
+Failure tip: inspect `float/src/float_format.c` if the shortest output stops round-tripping or if the representative corpus drifts.
 
 ### 41a. `tests/test_unit_float_shortest_tie_break` - float shortest tie-break corpus
 
@@ -4001,7 +4032,7 @@ Sub-checks:
 - Chooses the same scientific-versus-fixed branch threshold as the library for the comparison corpus.
 - Compares the library text against host `snprintf` on the same finite inputs.
 
-Failure tip: inspect `src/proven/scan.c` and `src/proven/float_format.c` if the host oracle and library disagree on the representative finite corpus.
+Failure tip: inspect `fmt/src/scan_float.c` and `float/src/float_format.c` if the host oracle and library disagree on the representative finite corpus.
 
 ### 43a. `tests/test_differential_float_host_oracle_f32` - float host oracle float32
 
@@ -4014,7 +4045,7 @@ Sub-checks:
 - Compares the library text against host `snprintf` on the same finite float32 inputs.
 - Confirms the written count matches the host oracle string length.
 
-Failure tip: inspect `src/proven/float_format.c` if the float32 host oracle and library disagree on the representative finite corpus.
+Failure tip: inspect `float/src/float_format.c` if the float32 host oracle and library disagree on the representative finite corpus.
 
 ### 44. `tests/test_differential_float_corpus_f64` - float upgrade corpus
 
@@ -4028,7 +4059,7 @@ Sub-checks:
 - Confirms the expected shortest spellings for `DBL_MIN`, `DBL_MAX`, `DBL_TRUE_MIN`, and their negative counterparts, plus nearby exact values.
 - Confirms the shortest corpus also keeps representative float32 samples pinned for `0.0001f`, `0.2f`, `0.29999998f`, `1.0000002f`, `2.5f`, and `33554432.0f`.
 
-Failure tip: inspect `src/proven/scan.c` and `src/proven/float_format.c` if a representative corpus value changes bit pattern or shortest spelling.
+Failure tip: inspect `fmt/src/scan_float.c` and `float/src/float_format.c` if a representative corpus value changes bit pattern or shortest spelling.
 
 ### 44a. `tests/test_differential_float_corpus_f32` - float upgrade corpus float32 coverage
 
@@ -4061,10 +4092,10 @@ Intent: verify that the decimal-to-double path stays deterministic without the h
 
 Sub-checks:
 - Confirms representative exact-range, subnormal-boundary, true-min half-threshold, and high-end boundary spellings still parse to the documented bits.
-- Confirms `src/proven/scan.c` no longer calls host `strtod` for decimal conversion.
-- Confirms `src/proven/float_format.c` keeps the shortest-format helper routed through the shared direct-dispatch helper path.
+- Confirms `fmt/src/scan.c` no longer calls host `strtod` for decimal conversion.
+- Confirms `float/src/float_format.c` keeps the shortest-format helper routed through the shared direct-dispatch helper path.
 
-Failure tip: inspect `src/proven/scan.c` and the shared float decimal helper if the exact-range backend falls back to host strtod or the corpus drifts.
+Failure tip: inspect `fmt/src/scan_float.c` and the shared float decimal helper if the exact-range backend falls back to host strtod or the corpus drifts.
 
 ### 49. `tests/test_unit_float_shortest_scientific_guard` - float shortest scientific guard
 
@@ -4075,7 +4106,7 @@ Sub-checks:
 - Confirms the formatted spelling round-trips through the library scanner.
 - Confirms the formatted spelling matches the shortest candidate found by exhaustive fixed-precision search over the documented precision range.
 
-Failure tip: inspect `src/proven/float_decimal.c` and `src/proven/float_format.c` if the shortest formatter rejects a tiny finite value, emits an invalid scientific spelling, or stops matching the shortest exhaustive candidate.
+Failure tip: inspect `float/src/decimal_input.c` and `float/src/float_format.c` if the shortest formatter rejects a tiny finite value, emits an invalid scientific spelling, or stops matching the shortest exhaustive candidate.
 
 ### 51. `tests/test_unit_u8str_borrow` - U8 string borrow (fixed-capacity over caller memory)
 

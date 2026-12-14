@@ -1,42 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "proven_internal_locale.h"
-
-/* The shape of a number pattern: what stands before and after the number, and its groups. */
-typedef struct { proven_u8str_view_t before, after; proven_u8 group[2]; } pattern_t;
-
-static bool in_number(proven_byte_t c) { return c == '#' || c == '0' || c == ',' || c == '.'; }
-
-static pattern_t pattern_read(proven_u8str_view_t p) {
-    pattern_t r = { 0 };
-    proven_size_t i = 0, end, dot;
-    bool quoted = false;
-    while (i < p.size && (quoted || !in_number(p.ptr[i]))) { if (p.ptr[i] == '\'') quoted = !quoted; i++; }
-    r.before = (proven_u8str_view_t){ .ptr = p.ptr, .size = i };
-    for (end = i; end < p.size && in_number(p.ptr[end]); ++end) { }
-    r.after = (proven_u8str_view_t){ .ptr = p.ptr + end, .size = p.size - end };
-    for (dot = i; dot < end && p.ptr[dot] != '.'; ++dot) { }
-    proven_size_t run = 0;
-    int k = 0;
-    for (proven_size_t j = dot; j > i && k < 2; --j) {
-        if (p.ptr[j - 1] == ',') { r.group[k++] = (proven_u8)run; run = 0; } else run++;
-    }
-    return r;
-}
-
-/* The part of a pattern for positive or negative numbers; *minus: a minus is to be put before. */
-static proven_u8str_view_t pattern_side(proven_u8str_view_t p, bool negative, bool *minus) {
-    proven_size_t i = 0;
-    bool quoted = false;
-    while (i < p.size && (quoted || p.ptr[i] != ';')) { if (p.ptr[i] == '\'') quoted = !quoted; i++; }
-    *minus = negative && i == p.size;
-    if (negative && i < p.size) return (proven_u8str_view_t){ .ptr = p.ptr + i + 1, .size = p.size - i - 1 };
-    return (proven_u8str_view_t){ .ptr = p.ptr, .size = i };
-}
-
-static void set_groups(proven_numfmt_t *f, const pattern_t *p) {
-    f->grouping[0] = p->group[0];
-    f->grouping[1] = p->group[1] != p->group[0] ? p->group[1] : 0;
-}
+#include "proven_internal_number.h"
 
 proven_numfmt_t proven_locale_numfmt(const proven_locale_t *l) {
     if (!l) return proven_numfmt_c;
@@ -47,43 +10,6 @@ proven_numfmt_t proven_locale_numfmt(const proven_locale_t *l) {
     f.min_grouping = m.size ? (proven_u8)(m.ptr[0] - '0') : 1;
     return f;
 }
-
-static void put_affix(loc_out_t *o, proven_u8str_view_t a, const proven_locale_t *l, proven_u8str_view_t currency) {
-    bool quoted = false;
-    for (proven_size_t i = 0; i < a.size; ++i) {
-        if (a.ptr[i] == '\'') { if (i + 1 < a.size && a.ptr[i + 1] == '\'') { loc_put(o, (proven_u8str_view_t){ .ptr = a.ptr + i, .size = 1 }); i++; } else quoted = !quoted; continue; }
-        if (!quoted && a.ptr[i] == '%') { loc_put(o, loc_get(l, LOC_PERCENT_SIGN)); continue; }
-        if (!quoted && a.ptr[i] == '-') { loc_put(o, loc_get(l, LOC_MINUS)); continue; }
-        if (!quoted && a.ptr[i] == '+') { loc_put(o, loc_get(l, LOC_PLUS)); continue; }
-        if (a.ptr[i] == 0xc2 && i + 1 < a.size && a.ptr[i + 1] == 0xa4) { loc_put(o, currency); i++; continue; }
-        loc_put(o, (proven_u8str_view_t){ .ptr = a.ptr + i, .size = 1 });
-    }
-}
-
-proven_err_t proven_locale_percent(const proven_locale_t *l, double v, int decimals, proven_mem_mut_t out, proven_size_t *written) {
-    if (!l || !written || (!out.ptr && out.size) || decimals < 0 || decimals > 340) return PROVEN_ERR_INVALID_ARG;
-    proven_numfmt_t f = proven_locale_numfmt(l);
-    proven_byte_t buf[2048];
-    proven_size_t n = 0;
-    /* The sign is the pattern's to place. */
-    union { double d; proven_u64 u; } x = { .d = v * 100 };
-    const bool negative = x.u >> 63;
-    x.u &= ~((proven_u64)1 << 63);
-    bool minus;
-    const pattern_t p = pattern_read(pattern_side(loc_get(l, LOC_PERCENT), negative, &minus));
-    set_groups(&f, &p);
-    const proven_err_t e = proven_numfmt_f64(&f, x.d, decimals, (proven_mem_mut_t){ .ptr = buf, .size = sizeof buf }, &n);
-    if (e != PROVEN_OK) return e;
-    loc_out_t o = { .p = out.ptr, .cap = out.size };
-    if (minus) loc_put(&o, f.minus);
-    put_affix(&o, p.before, l, (proven_u8str_view_t){ 0 });
-    loc_put(&o, (proven_u8str_view_t){ .ptr = buf, .size = n });
-    put_affix(&o, p.after, l, (proven_u8str_view_t){ 0 });
-    if (o.over) return PROVEN_ERR_OUT_OF_BOUNDS;
-    *written = o.n;
-    return PROVEN_OK;
-}
-
 proven_u8str_view_t proven_locale_currency(const proven_locale_t *l) { return loc_get(l, LOC_CURRENCY); }
 
 /* The symbol of a code: entries of three letters and the symbol, each ended by 1; the nearest level first. */

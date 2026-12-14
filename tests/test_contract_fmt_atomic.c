@@ -15,8 +15,7 @@
  * every argument. It writes as it goes now, and restores the length if it fails.
  *
  * So the promise now rests on a rollback, and a rollback is a thing that can be wrong.
- * This test is what keeps it honest: after a failure the visible string - bytes, length,
- * NUL - must be indistinguishable from the string before the call, whether the failure
+ * This test is what keeps it honest: after a failure the visible string - bytes and length - must be indistinguishable from the string before the call, whether the failure
  * was "it does not fit", "the format is malformed", or "the argument count is wrong",
  * and whether the failure came before any output or halfway through it.
  */
@@ -26,19 +25,17 @@ static void expect_unchanged(proven_u8str_t *s, const char *what,
     proven_u8str_view_t v = proven_u8str_as_view(s);
     PROVEN_TEST_ASSERT(v.size == before_len,
         what,
-        "A failed atomic format left the string a different length. The rollback in the fixed-capacity path of proven_u8str_fmt_internal did not put the length back.");
+        "A failed atomic format left the string a different length. The rollback in the fixed-capacity path of proven_u8str_fmt_v2_internal did not put the length back.");
     PROVEN_TEST_ASSERT(memcmp(v.ptr, before, before_len) == 0,
         what,
         "A failed atomic format changed the visible bytes.");
-    PROVEN_TEST_ASSERT(proven_u8str_as_cstr(s)[before_len] == '\0',
-        what,
-        "A failed atomic format left the string without its NUL terminator, so as_cstr reads past the end.");
+    PROVEN_TEST_ASSERT(proven_u8str_is_valid(s), what, "Invalid length after rollback.");
 }
 
 int main(void) {
     PROVEN_TEST_SUITE("the fixed-capacity format is atomic on failure",
         "A failed format must leave the string byte-for-byte as it was - it writes as it goes now, so this rests on a rollback rather than on never having written.",
-        "Inspect the single-pass branch of proven_u8str_fmt_internal in src/proven/fmt.c: on any error it restores internal.len and reseals the NUL.");
+        "Inspect the single-pass branch of proven_u8str_fmt_v2_internal in fmt/src/fmt.c: on any error it restores internal.len.");
 
     proven_byte_t buf[32];
     proven_u8str_t s = proven_u8str_borrow(buf, sizeof buf);
@@ -90,7 +87,7 @@ int main(void) {
     // ---------------------------------------------------------------
     {
         proven_arg_t args[3] = { proven_arg_none(), PROVEN_ARG(1), PROVEN_ARG(2) };
-        r = proven_u8str_fmt_internal((proven_allocator_t){0}, &s, false, "only={}",
+        r = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s, false, "only={}",
                                       (proven_allocator_t){0}, args, 3);
         PROVEN_TEST_ASSERT(r.err == PROVEN_ERR_INVALID_ARG, "an unconsumed argument must be an error", "");
         expect_unchanged(&s, "the string is unchanged after an argument-count error", before, before_len);
@@ -105,26 +102,26 @@ int main(void) {
         r = proven_u8str_append_fmt(&s, "{}", PROVEN_ARG(42));
         PROVEN_TEST_ASSERT(proven_is_ok(r.err), "a format that fits must succeed", "");
         PROVEN_TEST_ASSERT(r.written == 2 && r.required == 2, "and must report what it wrote", "");
-        PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&s), "keep=42") == 0,
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&s), proven_u8str_view_from_cstr("keep=42")),
             "and the output must be appended to what was there", "");
     }
 
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("an exact fit is not an overflow",
-        "The NUL needs a byte too. Off by one here means either a rejected string that fits or a buffer overrun.",
+        "Off by one here means either a rejected string that fits or a buffer overrun.",
         "");
     // ---------------------------------------------------------------
     {
-        proven_byte_t tight[8];
-        proven_u8str_t t = proven_u8str_borrow(tight, sizeof tight);   /* 7 usable + NUL */
+        proven_byte_t tight[7];
+        proven_u8str_t t = proven_u8str_borrow(tight, sizeof tight);
         proven_fmt_result_t f = proven_u8str_append_fmt(&t, "{}", PROVEN_ARG("1234567"));
-        PROVEN_TEST_ASSERT(proven_is_ok(f.err) && strcmp(proven_u8str_as_cstr(&t), "1234567") == 0,
-            "seven bytes into an eight-byte buffer must fit exactly", "");
+        PROVEN_TEST_ASSERT(proven_is_ok(f.err) && proven_u8str_view_eq(proven_u8str_as_view(&t), proven_u8str_view_from_cstr("1234567")),
+            "seven bytes into a seven-byte buffer must fit exactly", "");
 
         proven_u8str_t u = proven_u8str_borrow(tight, sizeof tight);
         f = proven_u8str_append_fmt(&u, "{}", PROVEN_ARG("12345678"));
         PROVEN_TEST_ASSERT(f.err == PROVEN_ERR_OUT_OF_BOUNDS && f.required == 8,
-            "eight bytes into an eight-byte buffer must not fit: the NUL needs one",
+            "eight bytes into a seven-byte buffer must not fit",
             "");
         PROVEN_TEST_ASSERT(proven_u8str_as_view(&u).size == 0,
             "and the string must still be empty", "");

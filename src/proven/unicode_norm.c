@@ -318,7 +318,6 @@ static proven_err_t uni_append_form(proven_allocator_t alloc, proven_u8str_t *st
     const proven_err_t e = uni_normalize(alloc, str, text, compose);
     if (e != PROVEN_OK && str->internal.ptr) {          /* all or nothing */
         str->internal.len = was;
-        str->internal.ptr[was] = 0;
     }
     return e;
 }

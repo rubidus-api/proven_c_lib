@@ -18,6 +18,67 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.137.0] - 2026-12-14
+
+### Added
+
+- Independent io, fmt and float modules, a static installation script,
+  counted format cursors and lists, record parsing, direct buffered transfers,
+  32-bit decimal integer conversions and bounded console calls. See
+  [Counted I/O and formatting](docs/counted-io.md).
+
+- Define `PROVEN_SCAN_NO_FLOAT` when compiling the scanner to omit its dependency
+  on decimal conversion. Valid double scans return `PROVEN_ERR_UNSUPPORTED`.
+  The default scanner and the output option `PROVEN_FMT_NO_FLOAT` are unchanged.
+
+- A regular-expression library, **proven_regex** (`regex/`, RFC-0075 phases 1 and 2), on the
+  base library's public headers alone: `proven_regex_compile` makes an immutable pattern that
+  threads share; `proven_regex_find`, `proven_regex_at`, `proven_regex_matches` and
+  `proven_regex_next` run it in a scratch area the caller owns (`proven_regex_scratch_create`)
+  and within steps the caller bounds. Patterns without back references (`info.linear == true`)
+  run on a Pike VM in time linear in the text; patterns with back references `\1`..`\9`
+  (`info.linear == false`) run on a bounded explicit-stack backtracking executor limited by both
+  `max_steps` and scratch `max_bytes`, with an active-path empty-loop guard and staged group open
+  slots. The meaning is that of the text editor prov: leftmost-first, `.` and `^ $` with `\n`
+  only (or LF, CR, CRLF, U+0085, U+2028 and U+2029 under `PROVEN_REGEX_UNICODE_LINES`,
+  `XCV_REGEX_UNICODE_LINES`), ASCII `\d \w \s \b` and case, `\zs \ze`, and empty loops ended
+  where a path would pass the same point twice at one position. Added to it: classes of code
+  points (`[\x{AC00}-\x{D7A3}]`), inline flags `(?i) (?m) (?s)` and `(?i:...)`, one-character
+  look-around, `\Q...\E`, `\x{...}` and `\uhhhh`. Malformed text is matched as U+FFFD per
+  maximal subpart; a position inside a character is refused.
+- `PROVEN_ERR_LIMIT`, the new last error code (`PROVEN_ERR_LAST` names it): a limit on the work or
+  the size was reached - a caller's steps or bytes, or a documented limit such as a pattern's
+  length. The answer is not known; it is not a "no".
+
+### Changed
+
+- Breaking source and ABI changes to I/O, formatting and scanning. Rebuild
+  callers and regenerate source lists. Macro support uses versioned v2
+  entry points for the new argument layouts. Fixed output uses
+  `proven_fmt_fixed_internal`. These helpers are private to the macros.
+  Time formatting moved to fmt. Environment lookup remains in base.
+  Crypto reads system trust files through its own platform layer.
+- Nonempty sequential transfers reject zero progress without a status and
+  counts beyond the request. Buffered flush failures persist. Complete
+  lines received with an error remain readable before the error surfaces.
+
+- Breaking change (RFC-0077). U8 and U16 strings, `proven_fmt_to`, both
+  float policy formatters and
+  `proven_u16str_view_copy_to` use their full capacity without adding a terminator.
+  Rebuild callers and pass the returned length. Empty strings may have null storage.
+  The stack writer accepts 512 bytes. Replace the removed `proven_u8str_as_cstr`
+  and its xcv alias with a view or an explicit `proven_u8str_view_to_cstr` copy.
+
+- The README and manual site use a checked C on a Chili Pepper background. The icon
+  has a wider opening at small sizes and a grayscale SVG for print.
+
+### Fixed
+
+- Realign the stack to 16 bytes on 32-bit x86 (`__i386__`) Win32 thread/callback
+  trampolines (`CreateThread`, `_beginthreadex`, threadpool wait, console ctrl) and
+  x86 SIMD entry points so AES-NI/SSE instructions with 128-bit memory operands do
+  not fault under Windows threads.
+
 ## [0.136.0] - 2026-12-11
 
 ### Added

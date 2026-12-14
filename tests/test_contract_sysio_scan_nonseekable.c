@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven_test.h"
 #include "proven/fs.h"
-#include "proven/sysio.h"
+#include "proven/io_fmt.h"
 
 #include <string.h>
 
@@ -46,7 +46,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_contract_sysio_scan_nonseekable",
         "Verify one-chunk sysio scanning rejects non-seekable inputs before consuming data.",
-        "If this fails, inspect proven_sysio_scan_chunk_impl and make sure the helper does not rely on rewinding a pipe or stdin."
+        "If this fails, inspect proven_sysio_scan_chunk_v2_impl and make sure the helper does not rely on rewinding a pipe or stdin."
     );
 
     const char *payload = "123 456\n";
@@ -73,9 +73,9 @@ int main(void) {
 
     proven_u64 number = 0;
     proven_scan_arg_t args[] = { proven_scan_arg_none(), PROVEN_SCAN_ARG(&number) };
-    proven_err_t err = proven_sysio_scan_chunk_impl(read_file, "{}", args, 2u);
-    PROVEN_TEST_ASSERT(err == PROVEN_ERR_UNSUPPORTED, "non-seekable scan_chunk is rejected explicitly", "Inspect the seekability probe in proven_sysio_scan_chunk_impl.");
-    PROVEN_TEST_ASSERT(number == 0u, "failed probe leaves the destination untouched", "Inspect the early-reject path in proven_sysio_scan_chunk_impl.");
+    proven_err_t err = proven_sysio_scan_chunk_v2_impl(read_file, "{}", args, 2u);
+    PROVEN_TEST_ASSERT(err == PROVEN_ERR_UNSUPPORTED, "non-seekable scan_chunk is rejected explicitly", "Inspect the seekability probe in proven_sysio_scan_chunk_v2_impl.");
+    PROVEN_TEST_ASSERT(number == 0u, "failed probe leaves the destination untouched", "Inspect the early-reject path in proven_sysio_scan_chunk_v2_impl.");
 
     proven_size_t remaining = drain_pipe_into_buffer(read_file, observed, sizeof(observed) - 1u);
     PROVEN_TEST_ASSERT(remaining == strlen(payload), "pipe payload remains available after rejection", "Inspect cursor handling; the scan helper should reject before consuming bytes.");

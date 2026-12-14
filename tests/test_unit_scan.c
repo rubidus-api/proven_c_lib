@@ -64,6 +64,16 @@ int main(void) {
         PROVEN_TEST_ASSERT(t3.val.size == 6 && t3.val.ptr[0] == 'p', "Testing condition: t3.val.size == 6 && t3.val.ptr[0] == 'p'", "Review logic surrounding t3.val.size == 6 && t3.val.ptr[0] == 'p'");
     }
 
+    {
+        static const proven_byte_t raw[] = { 'a', 0, 'b', ' ', 'c' };
+        proven_scan_t scan = proven_scan_init(proven_u8str_view_from_bytes(raw, sizeof raw));
+        proven_result_u8str_view_t a = proven_scan_str(&scan);
+        proven_result_u8str_view_t b = proven_scan_str(&scan);
+        PROVEN_TEST_ASSERT(a.err == PROVEN_OK && a.val.ptr == raw && a.val.size == 3 &&
+                           b.err == PROVEN_OK && b.val.ptr == raw + 4 && b.val.size == 1,
+                           "borrow tokens including embedded zero up to the exact input boundary", "");
+    }
+
     // Test 4: Skip Until
     PROVEN_TEST_INFO("Testing skip until substring...");
     {
@@ -329,7 +339,7 @@ int main(void) {
             PROVEN_SCAN_ARG(&value)
         };
 
-        proven_err_t e = proven_scan_fmt_internal(&scan, "{}", args, 2u);
+        proven_err_t e = proven_scan_fmt_v2_internal(&scan, "{}", args, 2u);
         PROVEN_TEST_ASSERT(e == PROVEN_ERR_INVALID_ARG, "corrupted sentinel rejected before scan", "");
         PROVEN_TEST_ASSERT(scan.cursor == 0, "cursor unchanged on corrupted sentinel", "");
         PROVEN_TEST_ASSERT(value == 0, "destination unchanged on corrupted sentinel", "");
@@ -378,7 +388,7 @@ int main(void) {
 
     PROVEN_TEST_SECTION("hexadecimal integers, on their own and as {:x} in a format",
         "Digits in either case, an optional 0x taken only before a digit, overflow at 2^64, a sign for the signed form, and the stream signal at the end of what has arrived.",
-        "Inspect scan_hex_magnitude and placeholder_len in src/proven/scan.c.");
+        "Inspect scan_hex_magnitude and placeholder_len in fmt/src/scan.c.");
     {
         proven_scan_t s1 = proven_scan_init(PROVEN_LIT("  1F 0x1f 0XaB ffffffffffffffff"));
         proven_result_u64_t a = proven_scan_u64_hex(&s1);

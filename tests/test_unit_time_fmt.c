@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MIT */
-#include "proven/sysio.h"
+#include "proven/io_fmt.h"
 
 #include "proven.h"
 #include "proven_test.h"
-#include "proven/time.h"
+#include "proven/time_fmt.h"
 #include "proven/fmt.h"
 #include <string.h>
 
@@ -39,7 +39,7 @@ int main() {
             "Hello {} v{}! Hex: {:x}, Again: {0}", 
             PROVEN_ARG(name), PROVEN_ARG(version), PROVEN_ARG(hex))), "Format string parsing", "Check proven_u8str_append_fmt_grow");
         
-        PROVEN_TEST_INFO("Modern Format Result: {}", PROVEN_ARG((const char*)str.internal.ptr));
+        PROVEN_TEST_INFO("Modern Format Result: {}", PROVEN_ARG(proven_u8str_as_view(&str)));
         
         // Simple verification
         PROVEN_TEST_ASSERT(str.internal.len > 0, "Testing condition: str.internal.len > 0", "Review logic surrounding str.internal.len > 0");
@@ -60,7 +60,7 @@ int main() {
         // Smart Rendering: Pass an object directly!
         PROVEN_TEST_ASSERT(PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, "Current Time: {}", PROVEN_ARG(dt))), "Testing condition: PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, 'Current Time: {}', PROVEN_ARG(dt)))", "Review logic surrounding PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, 'Current Time: {}', PROVEN_ARG(dt)))");
         
-        PROVEN_TEST_INFO("Formatted Datetime (Smart): {}", PROVEN_ARG((const char*)str.internal.ptr));
+        PROVEN_TEST_INFO("Formatted Datetime (Smart): {}", PROVEN_ARG(proven_u8str_as_view(&str)));
         
         proven_arena_destroy(&arena);
     }
@@ -77,7 +77,7 @@ int main() {
         // Print literal { and }
         PROVEN_TEST_ASSERT(PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, "Braces: {{ and }} and {}", PROVEN_ARG("value"))), "Testing condition: PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, 'Braces: {{ and }} and {}', PROVEN_ARG('value')))", "Review logic surrounding PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, 'Braces: {{ and }} and {}', PROVEN_ARG('value')))");
         
-        PROVEN_TEST_INFO("Escape Result: {}", PROVEN_ARG((const char*)str.internal.ptr));
+        PROVEN_TEST_INFO("Escape Result: {}", PROVEN_ARG(proven_u8str_as_view(&str)));
         // Expected: Braces: { and } and value
         
         proven_arena_destroy(&arena);
@@ -101,7 +101,7 @@ int main() {
         // 3. Left align with dots: {:.<10}
         PROVEN_TEST_ASSERT(PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, "Dots: {:.<10}\n", PROVEN_ARG("End"))), "Testing condition: PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, 'Dots: {:.<10}\n', PROVEN_ARG('End')))", "Review logic surrounding PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, 'Dots: {:.<10}\n', PROVEN_ARG('End')))");
 
-        (void)proven_print("Zig-style Results:\n{}", PROVEN_ARG((const char*)str.internal.ptr));
+        (void)proven_print("Zig-style Results:\n{}", PROVEN_ARG(proven_u8str_as_view(&str)));
         
         proven_arena_destroy(&arena);
     }
@@ -118,7 +118,7 @@ int main() {
         
         PROVEN_TEST_ASSERT(PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, "Data: {}", PROVEN_ARG(ubuf))), "Testing condition: PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, 'Data: {}', PROVEN_ARG(ubuf)))", "Review logic surrounding PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, 'Data: {}', PROVEN_ARG(ubuf)))");
         
-        PROVEN_TEST_INFO("Unsigned Char Result: {}", PROVEN_ARG((const char*)str.internal.ptr));
+        PROVEN_TEST_INFO("Unsigned Char Result: {}", PROVEN_ARG(proven_u8str_as_view(&str)));
         
         proven_arena_destroy(&arena);
     }
@@ -139,7 +139,7 @@ int main() {
         // Function pointer using the safety macro
         PROVEN_TEST_ASSERT(PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, "Func: {}\n", PROVEN_ARG_FN(main))), "Testing condition: PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, 'Func: {}\n', PROVEN_ARG_FN(main)))", "Review logic surrounding PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, 'Func: {}\n', PROVEN_ARG_FN(main)))");
         
-        (void)proven_print("Pointer Results:\n{}", PROVEN_ARG((const char*)str.internal.ptr));
+        (void)proven_print("Pointer Results:\n{}", PROVEN_ARG(proven_u8str_as_view(&str)));
         
         proven_arena_destroy(&arena);
     }
@@ -160,8 +160,8 @@ int main() {
             PROVEN_ARG("One"), 
             PROVEN_ARG("Two"))), "Testing condition: PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(...))", "Review logic for explicit positional parsing");
             
-        (void)proven_print("Positional Result: {}\n", PROVEN_ARG((const char*)str.internal.ptr));
-        PROVEN_TEST_ASSERT(strcmp((const char*)str.internal.ptr, "Two One Two Zero") == 0, "Checking positional layout result", "Ensure explicit indices match correctly");
+        (void)proven_print("Positional Result: {}\n", PROVEN_ARG(proven_u8str_as_view(&str)));
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), proven_u8str_view_from_cstr("Two One Two Zero")), "Checking positional layout result", "Ensure explicit indices match correctly");
         
         proven_arena_destroy(&arena);
     }
@@ -181,8 +181,8 @@ int main() {
             PROVEN_ARG(42), 
             PROVEN_ARG("Test"))), "Testing condition: PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(...))", "Review logic for positional + formatting combo");
             
-        (void)proven_print("Positional+Formatting Result: {}\n", PROVEN_ARG((const char*)str.internal.ptr));
-        PROVEN_TEST_ASSERT(strcmp((const char*)str.internal.ptr, "***Test*** 00042") == 0, "Checking positional+formatting layout result", "Ensure explicit indices combinations match correctly");
+        (void)proven_print("Positional+Formatting Result: {}\n", PROVEN_ARG(proven_u8str_as_view(&str)));
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), proven_u8str_view_from_cstr("***Test*** 00042")), "Checking positional+formatting layout result", "Ensure explicit indices combinations match correctly");
         
         proven_arena_destroy(&arena);
     }
@@ -209,8 +209,8 @@ int main() {
             PROVEN_ARG(proven_time_locale_en.weekday_short_names[dt.weekday]),
             PROVEN_ARG(proven_time_locale_en.weekday_names[dt.weekday]))), "Testing condition: PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(...localized dates))", "Review logic for date localization combo");
             
-        (void)proven_print("Datetime Localized Result: '{}'\n", PROVEN_ARG((const char*)str.internal.ptr));
-        PROVEN_TEST_ASSERT(strcmp((const char*)str.internal.ptr, "January, Jan, Thu, Thursday") == 0, "Checking datetime localized formatting output match", "Ensure string arrays mapping values identically");
+        (void)proven_print("Datetime Localized Result: '{}'\n", PROVEN_ARG(proven_u8str_as_view(&str)));
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), proven_u8str_view_from_cstr("January, Jan, Thu, Thursday")), "Checking datetime localized formatting output match", "Ensure string arrays mapping values identically");
         
         proven_arena_destroy(&arena);
     }
@@ -227,8 +227,8 @@ int main() {
         
         PROVEN_TEST_ASSERT(PROVEN_IS_OK(proven_time_u8_fmt(alloc, &str, dt, NULL, "{year}-{month:0>2}-{day:0>2} {hour:0>2}:{min:0>2}:{sec:0>2} {wday}, {Month}")), "Time Format parsing correctness", "Check expected length formatting");
         
-        (void)proven_print("Custom Time Formatter: {}\n", PROVEN_ARG((const char*)str.internal.ptr));
-        PROVEN_TEST_ASSERT(strcmp((const char*)str.internal.ptr, "2026-05-01 14:05:09 Fri, May") == 0, "Checking expected output mappings against explicit format", "Check time formatting logic matches explicitly");
+        (void)proven_print("Custom Time Formatter: {}\n", PROVEN_ARG(proven_u8str_as_view(&str)));
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), proven_u8str_view_from_cstr("2026-05-01 14:05:09 Fri, May")), "Checking expected output mappings against explicit format", "Check time formatting logic matches explicitly");
         
         proven_arena_destroy(&arena);
     }
@@ -247,13 +247,12 @@ int main() {
         
         // Convert to u8str to test it correctly
         proven_u8str_t u8str = {0};
-        for (proven_size_t i = 0; i < str.internal.len; i++) {
-            proven_u16 ch = ((const proven_u16*)str.internal.ptr)[i];
-            (void)proven_u8str_append_grow(alloc, &u8str, (proven_u8str_view_t){(const proven_byte_t*)&ch, 1});
-        }
+        PROVEN_TEST_ASSERT(proven_utf16_append_to_u8str(alloc, &u8str, proven_u16str_as_ptr(&str),
+                                                        proven_u16str_len(&str)) == PROVEN_OK,
+                           "convert UTF-16 by code unit count", "");
         
-        (void)proven_print("Custom Time Formatter (u16 -> u8): {}\n", PROVEN_ARG((const char*)u8str.internal.ptr));
-        PROVEN_TEST_ASSERT(strcmp((const char*)u8str.internal.ptr, "2026-05-01 14:05:09 Fri, May") == 0, "Checking expected output mappings against explicit format in u16 mode", "Check conversion output");
+        (void)proven_print("Custom Time Formatter (u16 -> u8): {}\n", PROVEN_ARG(proven_u8str_as_view(&u8str)));
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&u8str), proven_u8str_view_from_cstr("2026-05-01 14:05:09 Fri, May")), "Checking expected output mappings against explicit format in u16 mode", "Check conversion output");
         
         proven_arena_destroy(&arena);
     }
@@ -271,19 +270,18 @@ int main() {
         
         // The formatter should silently discard the invalid array accesses or ignore them
         PROVEN_TEST_ASSERT(PROVEN_IS_OK(proven_time_u8_fmt(alloc, &str, dt, NULL, "{year}-{Month}-{wday}")), "Time Format handling invalid bounds", "Check invalid OOB logic bounds padding");
-        (void)proven_print("OOB u8 Result: '{}'\n", PROVEN_ARG((const char*)str.internal.ptr));
-        PROVEN_TEST_ASSERT(strcmp((const char*)str.internal.ptr, "-2147483647--") == 0, "Checking OOB month/weekday fallback", "Check bounds fallback");
+        (void)proven_print("OOB u8 Result: '{}'\n", PROVEN_ARG(proven_u8str_as_view(&str)));
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), proven_u8str_view_from_cstr("-2147483647--")), "Checking OOB month/weekday fallback", "Check bounds fallback");
         
         // Large padding bounds test (e.g., zero pad > 9 should cap without overflowing buffer!)
         proven_u16str_t u16str = {0};
         PROVEN_TEST_ASSERT(PROVEN_IS_OK(proven_time_u16_fmt(alloc, &u16str, dt, NULL, "{year:0>9}")), "Large padding u16 handling", "Check large zero padding cap");
         
         proven_u8str_t u8_from_16 = {0};
-        for (proven_size_t i = 0; i < u16str.internal.len; i++) {
-            proven_u16 ch = ((const proven_u16*)u16str.internal.ptr)[i];
-            (void)proven_u8str_append_grow(alloc, &u8_from_16, (proven_u8str_view_t){(const proven_byte_t*)&ch, 1});
-        }
-        (void)proven_print("Padding u16 Result: '{}'\n", PROVEN_ARG((const char*)u8_from_16.internal.ptr));
+        PROVEN_TEST_ASSERT(proven_utf16_append_to_u8str(alloc, &u8_from_16, proven_u16str_as_ptr(&u16str),
+                                                        proven_u16str_len(&u16str)) == PROVEN_OK,
+                           "convert UTF-16 by code unit count", "");
+        (void)proven_print("Padding u16 Result: '{}'\n", PROVEN_ARG(proven_u8str_as_view(&u8_from_16)));
         
         // Should cap pad to max 9 safely (so -2147483647 since it's already >9 length, or pad -0000...)
         // It's up to specific impl handling length, but no crash = pass.

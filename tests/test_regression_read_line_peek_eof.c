@@ -48,7 +48,7 @@ static proven_reader_t dribble_reader(dribble_t *d) {
 int main(void) {
     PROVEN_TEST_SUITE("a stream byte stranded after a too-long line is not lost",
         "After read_line reports OUT_OF_BOUNDS it stashes one lookahead byte. A later raw read must be able to reach that byte; it must not come back EOF while a buffered byte is unread.",
-        "Inspect reader_buffered_fill in src/proven/stream.c: it must report whether it made the buffer non-empty (re-inserting a peek byte is progress), not merely whether the source handed over new bytes this call.");
+        "Inspect reader_buffered_fill in io/src/stream.c: it must report whether it made the buffer non-empty (re-inserting a peek byte is progress), not merely whether the source handed over new bytes this call.");
 
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("the minimal trigger: read_line OOB, then read to the end",

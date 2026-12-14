@@ -115,7 +115,7 @@ DIR *opendir(const char *path) {
 int main(void) {
     PROVEN_TEST_SUITE("the walk's error branches, and its TOCTOU safety",
         "A readdir failure must name the directory correctly and give its own depth; a directory that becomes a symlink under the walk must not be followed out of the tree.",
-        "Inspect the readdir-failure branch in proven_fs_walk_next and the fd-relative descent (proven_sys_fs_dir_open_at) in src/proven/fs.c and platform/proven_sys_fs.c.");
+        "Inspect the readdir-failure branch in proven_fs_walk_next and the fd-relative descent (proven_sys_fs_dir_open_at) in io/src/fs.c and platform/proven_sys_fs.c.");
 
     proven_allocator_t heap = proven_heap_allocator();
 

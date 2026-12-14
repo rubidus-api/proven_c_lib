@@ -73,16 +73,18 @@ static proven_err_t throttled_flush(void *ctx) { (void)ctx; return PROVEN_OK; }
 static const char *fmt_one(proven_byte_t *buf, proven_size_t cap, const char *f, proven_arg_t a) {
     proven_u8str_t s = proven_u8str_borrow(buf, cap);
     proven_arg_t args[2] = { proven_arg_none(), a };
-    proven_fmt_result_t r = proven_u8str_fmt_internal((proven_allocator_t){0}, &s, false, f,
+    proven_fmt_result_t r = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s, false, f,
                                                       (proven_allocator_t){0}, args, 2);
     if (!proven_is_ok(r.err)) return "<format failed>";
-    return proven_u8str_as_cstr(&s);
+    if (s.internal.len >= cap) return "<no C string space>";
+    buf[s.internal.len] = 0;  /* Test adapter for strcmp. */
+    return (const char *)buf;
 }
 
 int main(void) {
     PROVEN_TEST_SUITE("streams and {:f}: three defects found by adversarial audit",
         "A partial write must not duplicate bytes; a failed read must not look like EOF; {:f} must force the fixed form.",
-        "Inspect writer_buffered_flush, reader_buffered_fill (src/proven/stream.c), and the never_scientific flag (src/proven/float_format.c).");
+        "Inspect writer_buffered_flush, reader_buffered_fill (io/src/stream.c), and the never_scientific flag (float/src/float_format.c).");
 
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("a sink that takes part of a chunk gets each byte exactly once",

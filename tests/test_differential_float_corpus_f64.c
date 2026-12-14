@@ -50,7 +50,7 @@ static void expect_shortest_case(double value, const char *expected) {
         &written
     );
     PROVEN_TEST_ASSERT(err == PROVEN_OK, expected, "Inspect the shortest float formatter if a representative value stops formatting.");
-    PROVEN_TEST_ASSERT(strcmp(buf, expected) == 0, expected, "Inspect the shortest-policy backend if a representative spelling changes.");
+    PROVEN_TEST_ASSERT(written == strlen(expected) && memcmp(buf, expected, written) == 0, expected, "Inspect the shortest-policy backend if a representative spelling changes.");
     PROVEN_TEST_ASSERT(written == strlen(expected), expected, "Inspect the written-count bookkeeping if the spelled output length changes.");
 }
 
@@ -66,7 +66,7 @@ static void expect_shortest_case_f32(float value, const char *expected) {
         &written
     );
     PROVEN_TEST_ASSERT(err == PROVEN_OK, expected, "Inspect the float32 shortest formatter if a representative value stops formatting.");
-    PROVEN_TEST_ASSERT(strcmp(buf, expected) == 0, expected, "Inspect the float32 shortest-policy backend if a representative spelling changes.");
+    PROVEN_TEST_ASSERT(written == strlen(expected) && memcmp(buf, expected, written) == 0, expected, "Inspect the float32 shortest-policy backend if a representative spelling changes.");
     PROVEN_TEST_ASSERT(written == strlen(expected), expected, "Inspect the float32 written-count bookkeeping if the spelled output length changes.");
 }
 
@@ -74,7 +74,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_differential_float_corpus_f64",
         "Pin representative exact-range, subnormal-boundary, and shortest-format float spellings for the ongoing parser and formatter upgrade path.",
-        "Inspect src/proven/scan.c and src/proven/float_format.c if the representative corpus drifts or the upgrade target stops matching the documented spellings."
+        "Inspect fmt/src/scan.c and float/src/float_format.c if the representative corpus drifts or the upgrade target stops matching the documented spellings."
     );
 
     PROVEN_TEST_SECTION(

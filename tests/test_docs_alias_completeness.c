@@ -123,12 +123,12 @@ int main(void) {
         "could not read include/proven/alias_xcv.h",
         "This test must run from the repository root; check the build driver's working directory.");
 
-    static char names[1024][96];
+    static char names[2048][96];
     int count = 0;
 
     /* The base library's headers, the crypto, codec (RFC-0045) and network (RFC-0043) libraries':
      * one alias layer for all. */
-    static const char *const dirs[] = { "include/proven", "crypto/include/proven", "codec/include/proven", "net/include/proven", "math/include/proven", "locale/include/proven" };
+    static const char *const dirs[] = { "include/proven", "crypto/include/proven", "codec/include/proven", "net/include/proven", "math/include/proven", "locale/include/proven", "regex/include/proven", "io/include/proven", "fmt/include/proven", "float/include/proven" };
     int headers = 0;
     for (size_t di = 0; di < sizeof dirs / sizeof dirs[0]; ++di) {
     DIR *d = opendir(dirs[di]);
@@ -145,7 +145,7 @@ int main(void) {
         snprintf(path, sizeof path, "%s/%s", dirs[di], n);
         char *src = read_text_file(path);
         PROVEN_TEST_ASSERT(src != NULL, "could not read a public header", "");
-        count = collect_public_fns(src, names, 1024, count);
+        count = collect_public_fns(src, names, 2048, count);
         free(src);
         ++headers;
     }

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-#include "proven/sysio.h"
+#include "proven/io_fmt.h"
 #include "proven/fs.h"
 #include "proven/heap.h"
 #include "proven_test.h"
@@ -24,7 +24,7 @@
 int main(void) {
     PROVEN_TEST_SUITE("scanner rollback after a failed scan",
         "A scan that fails on an oversized token must leave the byte stream untouched, not shifted or duplicated.",
-        "Inspect scanner_fill's compaction and the rollback in proven_sysio_scanner_scan_impl; the snapshot must be reconciled with how far the buffer moved.");
+        "Inspect scanner_fill's compaction and the rollback in proven_sysio_scanner_scan_v2_impl; the snapshot must be reconciled with how far the buffer moved.");
 
     proven_allocator_t heap = proven_heap_allocator();
     proven_u8str_view_t path = PROVEN_LIT("test_scanner_rollback.txt");

@@ -22,11 +22,11 @@ static void expect_scan_bits(const char *label, const char *input, double expect
 }
 
 static void require_text_missing(const char *text, const char *needle, const char *label) {
-    PROVEN_TEST_ASSERT(strstr(text, needle) == NULL, label, "Inspect src/proven/scan.c if the host-dependent float fallback reappears.");
+    PROVEN_TEST_ASSERT(strstr(text, needle) == NULL, label, "Inspect fmt/src/scan.c if the host-dependent float fallback reappears.");
 }
 
 static void require_text_present(const char *text, const char *needle, const char *label) {
-    PROVEN_TEST_ASSERT(strstr(text, needle) != NULL, label, "Inspect src/proven/float_format.c if the staged shortest-policy helper is missing.");
+    PROVEN_TEST_ASSERT(strstr(text, needle) != NULL, label, "Inspect float/src/float_format.c if the staged shortest-policy helper is missing.");
 }
 
 static char *read_file_text(const char *path) {
@@ -49,7 +49,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_float_exact_range",
         "Verify that the decimal-to-double path stays deterministic without the host strtod fallback and preserves representative exact-range spellings.",
-        "Inspect src/proven/scan.c and the float decimal helper if the exact-range backend falls back to host strtod or the representative corpus drifts."
+        "Inspect fmt/src/scan.c and the float decimal helper if the exact-range backend falls back to host strtod or the representative corpus drifts."
     );
 
     PROVEN_TEST_SECTION(
@@ -79,9 +79,9 @@ int main(void) {
     PROVEN_TEST_SECTION(
         "source contract",
         "Confirm the scanner no longer depends on host strtod for decimal conversion.",
-        "Inspect src/proven/scan.c if the host-dependent fallback or strtod call reappears."
+        "Inspect fmt/src/scan.c if the host-dependent fallback or strtod call reappears."
     );
-    char *scan_src = read_file_text("src/proven/scan.c");
+    char *scan_src = read_file_text("fmt/src/scan.c");
     require_text_missing(scan_src, "strtod(", "scan.c should not call host strtod for decimal conversion");
     require_text_missing(scan_src, "proven_scan_host_f64_fallback", "scan.c should not keep the host fallback helper");
     free(scan_src);
@@ -89,9 +89,9 @@ int main(void) {
     PROVEN_TEST_SECTION(
         "shortest-policy f32 helper contract",
         "Confirm the float32 shortest-policy path reuses the staged helper instead of keeping a separate brute-force precision sweep.",
-        "Inspect src/proven/float_format.c if the f32 shortest backend stops sharing the same first-roundtrip helper shape as f64."
+        "Inspect float/src/float_format.c if the f32 shortest backend stops sharing the same first-roundtrip helper shape as f64."
     );
-    char *fmt_src = read_file_text("src/proven/float_format.c");
+    char *fmt_src = read_file_text("float/src/float_format.c");
     require_text_present(fmt_src, "proven_float_format_shortest_from_digits", "float_format.c should keep the shared shortest helper");
     require_text_present(fmt_src, "proven_float_format_build_shortest_f32", "float_format.c should keep the float32 shortest shim");
     require_text_present(fmt_src, "proven_float_format_build_shortest_f64", "float_format.c should keep the float64 shortest shim");

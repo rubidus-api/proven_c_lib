@@ -4,7 +4,7 @@
 #include <string.h>
 
 /*
- * Written from the contract in include/proven/sysio.h before the bridge existed
+ * Written from the contract in io/include/proven/sysio.h before the bridge existed
  * (TESTING.md section 5.1). Two things were missing, and one thing was a lie:
  *
  *   - There was NO WAY to read stdin a line at a time. The standard streams were
@@ -116,7 +116,7 @@ static proven_size_t drain(end_t fd, char *out, proven_size_t cap) {
 int main(void) {
     PROVEN_TEST_SUITE("the standard streams are writers and readers",
         "stdin, stdout and stderr bridged onto stream.h: a line reader over stdin, a buffered writer over stdout, and a flush that finally means something.",
-        "Inspect the bridge in src/proven/sysio.c. The test drives the real standard streams through pipes, so a pass means the standard streams themselves work, not a stand-in.");
+        "Inspect the bridge in io/src/sysio.c. The test drives the real standard streams through pipes, so a pass means the standard streams themselves work, not a stand-in.");
 
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("reading stdin a line at a time",

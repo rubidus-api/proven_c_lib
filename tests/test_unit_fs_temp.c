@@ -35,7 +35,7 @@ static proven_size_t entries(proven_u8str_view_t dir) {
 }
 
 int main(void) {
-    PROVEN_TEST_SUITE("temporary files", "RFC-0062: names, modes, the three ways out, refusals, and nothing left behind.", "Inspect the last section of src/proven/fs.c, and proven_sys_fs_temp_dir and _mkdir_private.");
+    PROVEN_TEST_SUITE("temporary files", "RFC-0062: names, modes, the three ways out, refusals, and nothing left behind.", "Inspect the last section of io/src/fs.c, and proven_sys_fs_temp_dir and _mkdir_private.");
     g_heap = proven_heap_allocator();
     proven_allocator_t count = { .ctx = g_heap.ctx, .alloc_fn = c_alloc, .realloc_fn = c_realloc, .free_fn = c_free };
 

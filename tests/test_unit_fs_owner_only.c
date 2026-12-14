@@ -90,7 +90,7 @@ static unsigned mode_of(proven_u8str_view_t path) {
 int main(void) {
     g_heap = proven_heap_allocator();
     PROVEN_TEST_SUITE("owner-only files", "RFC-0070 P2.",
-                      "Inspect the owner-only section at the end of src/proven/fs.c and proven_sys_fs_*owner_only* in platform/proven_sys_fs.c.");
+                      "Inspect the owner-only section at the end of io/src/fs.c and proven_sys_fs_*owner_only* in platform/proven_sys_fs.c.");
     char p[1024], q[1024];
 
     proven_result_u8str_t usual = proven_fs_temp_dir(g_heap);

@@ -394,7 +394,7 @@ int main(void) {
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("the grow forms append, and undo themselves on failure",
         "Appending to a string that already holds text keeps that text; malformed input, aliasing input and an allocator that runs dry all leave the string exactly as it was, terminator included.",
-        "A string left one unit longer, or unterminated, after a failure is the rollback missing.");
+        "A string left one unit longer after a failure is the rollback missing.");
     // ---------------------------------------------------------------
     {
         proven_result_u16str_t r16 = proven_u16str_create(g_heap, 4);
@@ -403,14 +403,14 @@ int main(void) {
         PROVEN_TEST_ASSERT(proven_is_ok(proven_utf8_append_to_u16str(g_heap, &s16, bv("x", 1))), "first append", "");
         PROVEN_TEST_ASSERT(proven_is_ok(proven_utf8_append_to_u16str(g_heap, &s16, bv("\xED\x95\x9C\xEA\xB8\x80", 6))),
             "Hangul appends", "");
-        const proven_u16 want[] = { 'x', 0xD55C, 0xAE00, 0 };
+        const proven_u16 want[] = { 'x', 0xD55C, 0xAE00 };
         PROVEN_TEST_ASSERT(proven_u16str_len(&s16) == 3 && memcmp(proven_u16str_as_ptr(&s16), want, sizeof want) == 0,
-            "the string holds both appends, terminated", "");
+            "the string holds both appends", "");
         PROVEN_TEST_ASSERT(proven_utf8_append_to_u16str(g_heap, &s16, bv("ok\xFF", 3)) == PROVEN_ERR_INVALID_ENCODING &&
                            proven_u16str_len(&s16) == 3, "malformed input changes nothing", "");
 
         /* A long text through an allocator that refuses: the string must come back exactly as
-         * it was, length and terminator. (The grow now happens once, before any conversion, so
+         * it was, length and contents. (The grow now happens once, before any conversion, so
          * there is no half-appended state to undo - this pins that no state is left either.) */
         static char big[3 * 600];
         for (size_t i = 0; i < 600; ++i) memcpy(big + 3 * i, "\xED\x95\x9C", 3);
@@ -418,11 +418,11 @@ int main(void) {
         proven_allocator_t starved = { &budget, b_alloc, b_realloc, b_free };
         proven_err_t e = proven_utf8_append_to_u16str(starved, &s16, bv(big, sizeof big));
         const proven_u16 *p = proven_u16str_as_ptr(&s16);
-        PROVEN_TEST_ASSERT(e == PROVEN_ERR_NOMEM && proven_u16str_len(&s16) == 3 && p[3] == 0,
-            "a refused allocation leaves the old length and terminator", "");
+        PROVEN_TEST_ASSERT(e == PROVEN_ERR_NOMEM && proven_u16str_len(&s16) == 3 && memcmp(p, want, sizeof want) == 0,
+            "a refused allocation leaves the old length and contents", "");
         budget.budget = 1;
         e = proven_utf8_append_to_u16str(starved, &s16, bv(big, sizeof big));
-        PROVEN_TEST_ASSERT(proven_is_ok(e) && proven_u16str_len(&s16) == 603 && proven_u16str_as_ptr(&s16)[603] == 0 &&
+        PROVEN_TEST_ASSERT(proven_is_ok(e) && proven_u16str_len(&s16) == 603 &&
                            proven_u16str_as_ptr(&s16)[602] == 0xD55C,
             "and one allocation is all a 600-syllable append needs", "");
         proven_u16str_destroy(g_heap, &s16);
@@ -433,8 +433,8 @@ int main(void) {
         PROVEN_TEST_ASSERT(proven_is_ok(proven_u8str_append_grow(g_heap, &s8, bv("x", 1))), "seed", "");
         const proven_u16 han2[] = { 0xD55C, 0xAE00, 0xD83D, 0xDE00 };
         PROVEN_TEST_ASSERT(proven_is_ok(proven_utf16_append_to_u8str(g_heap, &s8, han2, 4)), "UTF-16 appends", "");
-        PROVEN_TEST_ASSERT(s8.internal.len == 11 && memcmp(proven_u8str_as_cstr(&s8), "x\xED\x95\x9C\xEA\xB8\x80\xF0\x9F\x98\x80", 12) == 0,
-            "the bytes are the UTF-8 of the units, terminated", "");
+        PROVEN_TEST_ASSERT(s8.internal.len == 11 && memcmp(s8.internal.ptr, "x\xED\x95\x9C\xEA\xB8\x80\xF0\x9F\x98\x80", 11) == 0,
+            "the bytes are the UTF-8 of the units", "");
         PROVEN_TEST_ASSERT(proven_utf16_append_to_u8str(g_heap, &s8, han2, 3) == PROVEN_ERR_INVALID_ENCODING &&
                            s8.internal.len == 11, "a trailing high surrogate is malformed as a whole and changes nothing", "");
         PROVEN_TEST_ASSERT(proven_utf16_append_to_u8str(g_heap, &s8, (const proven_u16 *)(void *)s8.internal.ptr, 2) == PROVEN_ERR_INVALID_ARG,

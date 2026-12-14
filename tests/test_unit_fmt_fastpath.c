@@ -19,20 +19,18 @@ static void expect_trunc_matches_reference(
     proven_u8str_t trunc = trunc_res0.value;
     proven_u8str_t ref = ref_res0.value;
 
-    proven_fmt_result_t trunc_res = proven_u8str_fmt_internal((proven_allocator_t){0}, &trunc, true, fmt, (proven_allocator_t){0}, args, args_count);
-    proven_fmt_result_t ref_res = proven_u8str_fmt_internal(alloc, &ref, false, fmt, (proven_allocator_t){0}, args, args_count);
+    proven_fmt_result_t trunc_res = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &trunc, true, fmt, (proven_allocator_t){0}, args, args_count);
+    proven_fmt_result_t ref_res = proven_u8str_fmt_v2_internal(alloc, &ref, false, fmt, (proven_allocator_t){0}, args, args_count);
 
-    const char *trunc_text = proven_u8str_as_cstr(&trunc);
-    const char *ref_text = proven_u8str_as_cstr(&ref);
-    proven_size_t ref_len = proven_cstr_len(ref_text);
-    proven_size_t trunc_limit = (capacity > 0) ? (capacity - 1u) : 0u;
+    proven_size_t ref_len = ref.internal.len;
+    proven_size_t trunc_limit = capacity;
     proven_size_t expected_len = ref_len < trunc_limit ? ref_len : trunc_limit;
 
     PROVEN_TEST_ASSERT(trunc_res.err == (ref_res.err == PROVEN_OK && ref_len > trunc_limit ? PROVEN_ERR_OUT_OF_BOUNDS : ref_res.err), label, "Inspect truncation mode error handling and compare it with the reference path.");
     PROVEN_TEST_ASSERT(trunc_res.required == ref_res.required || (ref_res.err == PROVEN_OK && ref_len > trunc_limit && trunc_res.required == ref_res.required), label, "Inspect required-byte accounting in truncation mode.");
-    PROVEN_TEST_ASSERT(trunc_res.written == expected_len, label, "Inspect truncation-length accounting and trailing NUL placement.");
-    PROVEN_TEST_ASSERT(strncmp(trunc_text, ref_text, expected_len) == 0, label, "Inspect truncation output bytes against the reference path.");
-    PROVEN_TEST_ASSERT(trunc_text[expected_len] == '\0', label, "Inspect trailing NUL placement after truncation.");
+    PROVEN_TEST_ASSERT(trunc_res.written == expected_len, label, "Inspect truncation-length accounting.");
+    PROVEN_TEST_ASSERT(!expected_len || memcmp(trunc.internal.ptr, ref.internal.ptr, expected_len) == 0, label, "Inspect truncation output bytes against the reference path.");
+    PROVEN_TEST_ASSERT(trunc.internal.len == expected_len, label, "Inspect length.");
 
     proven_u8str_destroy(alloc, &ref);
     proven_u8str_destroy(alloc, &trunc);
@@ -44,7 +42,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_fmt_fastpath",
         "Validate truncating fixed-capacity formatting against a reference growable path across exact-fit, truncating, excess-argument, and malformed-format inputs.",
-        "Inspect proven_u8str_fmt_internal if truncation output, required-byte accounting, or error reporting drifts from the reference path."
+        "Inspect proven_u8str_fmt_v2_internal if truncation output, required-byte accounting, or error reporting drifts from the reference path."
     );
 
     PROVEN_TEST_SECTION(
@@ -77,7 +75,7 @@ int main(void) {
         proven_result_u8str_t out_res = proven_u8str_create(alloc, 16);
         PROVEN_TEST_ASSERT(out_res.err == PROVEN_OK, "invalid arg type setup", "Inspect the helper allocator if test setup fails.");
         proven_u8str_t out = out_res.value;
-        proven_fmt_result_t res = proven_u8str_fmt_internal(alloc, &out, false, "{}", (proven_allocator_t){0}, args, 1u);
+        proven_fmt_result_t res = proven_u8str_fmt_v2_internal(alloc, &out, false, "{}", (proven_allocator_t){0}, args, 1u);
         PROVEN_TEST_ASSERT(res.err == PROVEN_ERR_INVALID_ARG, "invalid arg type should fail", "Inspect render_arg default handling if unknown argument types are ignored.");
         proven_u8str_destroy(alloc, &out);
     }

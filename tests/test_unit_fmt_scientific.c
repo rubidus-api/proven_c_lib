@@ -15,10 +15,12 @@
 static const char *fe(proven_byte_t *buf, proven_size_t cap, const char *f, double v) {
     proven_u8str_t s = proven_u8str_borrow(buf, cap);
     proven_arg_t args[2] = { proven_arg_none(), proven_arg_f64(v) };
-    proven_fmt_result_t r = proven_u8str_fmt_internal((proven_allocator_t){0}, &s, false, f,
+    proven_fmt_result_t r = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s, false, f,
                                                       (proven_allocator_t){0}, args, 2);
     if (!proven_is_ok(r.err)) return "<err>";
-    return proven_u8str_as_cstr(&s);
+    if (s.internal.len >= cap) return "<no C string space>";
+    buf[s.internal.len] = 0;  /* Test adapter for strcmp. */
+    return (const char *)buf;
 }
 
 #define EQ(spec, val, want) do { \
@@ -31,7 +33,7 @@ static const char *fe(proven_byte_t *buf, proven_size_t cap, const char *f, doub
 int main(void) {
     PROVEN_TEST_SUITE("the {:e} scientific float form",
         "Always scientific, printf %e: mantissa, a fixed number of fractional digits, and a signed two-digit exponent, correctly rounded.",
-        "Inspect the {:e} branch in src/proven/fmt.c and PROVEN_FLOAT_FORMAT_MODE_SCIENTIFIC in float_format.c.");
+        "Inspect the {:e} branch in fmt/src/fmt.c and PROVEN_FLOAT_FORMAT_MODE_SCIENTIFIC in float_format.c.");
 
     proven_byte_t buf[128];
 
@@ -99,7 +101,7 @@ int main(void) {
         (void)g;
         proven_u8str_t s = proven_u8str_borrow(buf, sizeof buf);
         proven_arg_t args[2] = { proven_arg_none(), PROVEN_ARG(42) };
-        proven_fmt_result_t r = proven_u8str_fmt_internal((proven_allocator_t){0}, &s, false, "{:e}",
+        proven_fmt_result_t r = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s, false, "{:e}",
                                                           (proven_allocator_t){0}, args, 2);
         PROVEN_TEST_ASSERT(r.err == PROVEN_ERR_INVALID_FORMAT,
             "{:e} on an integer must be PROVEN_ERR_INVALID_FORMAT", "");

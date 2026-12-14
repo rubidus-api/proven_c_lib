@@ -131,7 +131,7 @@ int main(void) {
     require(!contains(fs, "SetFilePointer(h, 0, NULL, FILE_END)"), "Windows append does not emulate O_APPEND with a one-time seek");
     free(fs);
 
-    char *fs_c = read_text_file("src/proven/fs.c");
+    char *fs_c = read_text_file("io/src/fs.c");
     require(contains(fs_c, "proven_sys_fs_dir_step"), "the public directory walk uses the failure-reporting PAL entry point");
     require(!contains(fs_c, "if (!proven_sys_fs_dir_next(dh, &se)) return PROVEN_ERR_EOF;"),
             "a failed directory read is not reported to the caller as end-of-directory");
@@ -142,7 +142,7 @@ int main(void) {
     require(contains(env, "MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, NULL, 0)"), "Windows env key conversion sizes its buffer first");
     free(env);
 
-    char *sysio = read_text_file("src/proven/sysio.c");
+    char *sysio = read_text_file("io/src/sysio.c");
     require(!contains(sysio, "char key_buf[256]"), "public env API has no 255-byte fixed key limit");
     require(!contains(sysio, "key.size >= 256"), "public env API does not reject oversized keys before PAL lookup");
     free(sysio);
@@ -191,15 +191,15 @@ int main(void) {
      * is a decision, so it has to be added here, marked, and said in the CHANGELOG. */
     {
         static const char *const allowed[] = {
-            "proven_u8str_fmt_internal", "proven_scan_fmt_internal", "proven_scan_fmt_internal_view",
-            "proven_fmt_to_writer_impl", "proven_sysio_scanner_scan_impl", "proven_sysio_print_impl",
-            "proven_sysio_scan_chunk_impl", "proven_fmt_to_internal",
+            "proven_fmt_fixed_internal", "proven_u8str_fmt_v2_internal", "proven_scan_fmt_v2_internal", "proven_scan_fmt_internal_view",
+            "proven_fmt_to_writer_v2_impl", "proven_sysio_scanner_scan_v2_impl", "proven_sysio_print_v2_impl",
+            "proven_sysio_scan_chunk_v2_impl", "proven_fmt_to_v2_internal",
         };
         int found = 0;
         for (size_t h = 0; h < sizeof build_header_manifest / sizeof build_header_manifest[0]; ++h) {
             const char *hp = build_header_manifest[h];
             /* public headers only; the alias layer repeats every name by design */
-            if (strncmp(hp, "include/", 8) != 0 || strstr(hp, "alias_xcv.h")) continue;
+            if (!strstr(hp, "include/") || strstr(hp, "alias_xcv.h")) continue;
             char *text = read_text_file(hp);
             if (!text) continue;
             /* every declaration "<type> proven_..._internal(" or "..._impl(" at line start */
@@ -238,7 +238,7 @@ int main(void) {
             }
             free(text);
         }
-        require(found == (int)(sizeof allowed / sizeof allowed[0]), "all seven listed macro-support functions are still declared");
+        require(found == (int)(sizeof allowed / sizeof allowed[0]), "all listed macro-support functions are still declared");
     }
 
     char *job = read_text_file("src/proven/job.c");
@@ -343,14 +343,14 @@ int main(void) {
             "test registry changes invalidate cached test executables");
     require(contains(nob, "#include \"build_sources.inc\"") && build_manifest_contains("build_sources.inc"),
             "the library source list is the shared manifest build_sources.inc, and a change to it invalidates outputs");
-    require(!contains(nob, "strcmp(srcs[i], \"src/proven/fs.c\")") && !contains(nob, "strcmp(src, \"src/proven/fs.c\")"),
+    require(!contains(nob, "strcmp(srcs[i], \"io/src/fs.c\")") && !contains(nob, "strcmp(src, \"io/src/fs.c\")"),
             "no hand-kept list of hosted-only sources is left in nob.c (RFC-0009 X-005: two copies used to disagree silently)");
     require(require_manifest_paths_exist() == 0,
             "every path in the dependency manifest exists");
     int missing_headers = 0;
     static const char *header_dirs[] = {
         "include/proven", "src/proven", "platform", "crypto/include/proven", "crypto/src", "crypto/platform",
-        "codec/include/proven", "codec/src", "codec/platform", "net/include/proven", "net/src", "net/platform", "math/include/proven", "math/include", "math/src", "locale/include/proven", "locale/include", "locale/src", "tests"
+        "codec/include/proven", "codec/src", "codec/platform", "net/include/proven", "net/src", "net/platform", "math/include/proven", "math/include", "math/src", "locale/include/proven", "locale/include", "locale/src", "regex/include/proven", "regex/include", "regex/src", "tests"
     };
     for (size_t i = 0; i < sizeof header_dirs / sizeof header_dirs[0]; ++i) {
         missing_headers += require_header_dir_in_manifest(header_dirs[i]);

@@ -128,7 +128,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_bench_float_parse",
         "Measure the shared float parser and wrapper against host strtod on a fixed representative decimal corpus.",
-        "Inspect src/proven/float_parse.c, src/proven/float_decimal.c, and the benchmark corpus if the sanity checks fail or the benchmark output looks implausible."
+        "Inspect float/src/float_parse.c, float/src/decimal_input.c, and the benchmark corpus if the sanity checks fail or the benchmark output looks implausible."
     );
 
     PROVEN_TEST_SECTION(

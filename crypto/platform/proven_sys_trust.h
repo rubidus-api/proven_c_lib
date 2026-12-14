@@ -7,6 +7,7 @@
  * Two shapes, because the systems differ: on Windows the roots are in a store that is
  * enumerated through an API; everywhere else they are a PEM file at one of a few usual paths. */
 
+#include "proven/allocator.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -21,5 +22,8 @@ int proven_sys_trust_enumerate(proven_sys_trust_visit_fn visit, void *ctx);
 
 /* The index-th usual location of a PEM bundle, or NULL past the last. */
 const char *proven_sys_trust_bundle_path(size_t index);
+
+/* Read a whole bundle with a hard limit. The caller frees the result with alloc. */
+proven_result_mem_mut_t proven_sys_trust_read(proven_allocator_t alloc, const char *path, size_t limit);
 
 #endif

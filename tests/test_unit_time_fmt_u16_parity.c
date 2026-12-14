@@ -41,10 +41,10 @@ static void check(proven_allocator_t heap, proven_datetime_t dt, const char *fmt
         "the two formatters must agree on success or failure for the same input", "");
 
     if (proven_is_ok(e8)) {
-        const char *g8 = proven_u8str_as_cstr(&s8);
+        proven_u8str_view_t g8 = proven_u8str_as_view(&s8);
         char g16[128];
         decode_u16(&s16, g16, sizeof g16);
-        PROVEN_TEST_ASSERT(strcmp(g8, g16) == 0,
+        PROVEN_TEST_ASSERT(proven_u8str_view_eq(g8, proven_u8str_view_from_cstr(g16)),
             "u16 output must equal u8 output widened to code units",
             "The u16 formatter dropped a fill/align/width spec the u8 formatter honoured.");
     }

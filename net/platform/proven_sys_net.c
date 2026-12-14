@@ -1861,7 +1861,13 @@ typedef struct {
 } port_evt_t;
 _Static_assert(sizeof(port_evt_t) <= sizeof(proven_sys_net_evt_t), "proven_sys_net_evt_t holds an event, a wait and a marker");
 
-static VOID CALLBACK evt_fired(PTP_CALLBACK_INSTANCE inst, PVOID ctx, PTP_WAIT wait, TP_WAIT_RESULT result) {
+#if defined(__i386__) && (defined(__GNUC__) || defined(__clang__))
+#define NET_ALIGN_STACK __attribute__((force_align_arg_pointer))
+#else
+#define NET_ALIGN_STACK
+#endif
+
+NET_ALIGN_STACK static VOID CALLBACK evt_fired(PTP_CALLBACK_INSTANCE inst, PVOID ctx, PTP_WAIT wait, TP_WAIT_RESULT result) {
     (void)inst; (void)wait; (void)result;
     port_evt_t *e = ctx;
     InterlockedExchange(&e->posted, 1);

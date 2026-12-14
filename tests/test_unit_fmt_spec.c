@@ -26,9 +26,11 @@ static const char *fmt1(proven_byte_t *buf, proven_size_t cap, proven_fmt_result
                         const char *f, proven_arg_t a) {
     proven_u8str_t s = proven_u8str_borrow(buf, cap);
     proven_arg_t args[2] = { proven_arg_none(), a };
-    *out = proven_u8str_fmt_internal((proven_allocator_t){0}, &s, false, f,
+    *out = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s, false, f,
                                      (proven_allocator_t){0}, args, 2);
-    return proven_u8str_as_cstr(&s);
+    if (s.internal.len >= cap) return "<no C string space>";
+    buf[s.internal.len] = 0;  /* Test adapter for strcmp. */
+    return (const char *)buf;
 }
 
 #define EXPECT(spec, arg, want)                                                    \
@@ -50,7 +52,7 @@ static const char *fmt1(proven_byte_t *buf, proven_size_t cap, proven_fmt_result
 int main(void) {
     PROVEN_TEST_SUITE("format spec grammar",
         "Precision, bases, case, alternate form, sign, char and bool - and a refusal for anything an argument cannot honour.",
-        "Inspect the spec parser and render_integer / the float case in src/proven/fmt.c.");
+        "Inspect the spec parser and render_integer / the float case in fmt/src/fmt.c.");
 
     proven_byte_t buf[128];
     proven_fmt_result_t r;
@@ -155,7 +157,7 @@ int main(void) {
         static proven_byte_t wide[16384];
         proven_u8str_t s = proven_u8str_borrow(wide, sizeof wide);
         proven_arg_t args[2] = { proven_arg_none(), PROVEN_ARG(255) };
-        proven_fmt_result_t w = proven_u8str_fmt_internal((proven_allocator_t){0}, &s, false, "{:#0200x}",
+        proven_fmt_result_t w = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s, false, "{:#0200x}",
                                                           (proven_allocator_t){0}, args, 2);
         PROVEN_TEST_ASSERT(proven_is_ok(w.err), "a 200-wide zero-filled hex value must format", "");
         PROVEN_TEST_ASSERT(proven_u8str_as_view(&s).size == 200,
@@ -164,7 +166,7 @@ int main(void) {
 
         proven_u8str_t s2 = proven_u8str_borrow(wide, sizeof wide);
         proven_arg_t args2[2] = { proven_arg_none(), PROVEN_ARG(~0ull) };
-        w = proven_u8str_fmt_internal((proven_allocator_t){0}, &s2, false, "{:#0300b}",
+        w = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s2, false, "{:#0300b}",
                                       (proven_allocator_t){0}, args2, 2);
         PROVEN_TEST_ASSERT(proven_is_ok(w.err) && proven_u8str_as_view(&s2).size == 300,
             "UINT64_MAX in binary, zero-filled to 300, must be exactly 300 characters",

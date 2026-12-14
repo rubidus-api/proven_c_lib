@@ -13,10 +13,10 @@ static uint64_t double_bits(double value) {
     return bits;
 }
 
-static bool float_roundtrips_f64(double value, const char *text) {
-    proven_scan_t scan = proven_scan_init(proven_u8str_view_from_cstr(text));
+static bool float_roundtrips_f64(double value, const char *text, proven_size_t len) {
+    proven_scan_t scan = proven_scan_init(proven_u8str_view_from_bytes(text, len));
     proven_result_f64_t parsed = proven_scan_f64(&scan);
-    return parsed.err == PROVEN_OK && double_bits(parsed.val) == double_bits(value) && scan.cursor == strlen(text);
+    return parsed.err == PROVEN_OK && double_bits(parsed.val) == double_bits(value) && scan.cursor == len;
 }
 
 static bool format_fixed_precision(double value, int precision, char *buf, proven_size_t cap) {
@@ -29,7 +29,9 @@ static bool format_fixed_precision(double value, int precision, char *buf, prove
         (proven_float_format_options_t){ .mode = PROVEN_FLOAT_FORMAT_MODE_FIXED, .precision = precision },
         &written
     );
-    return err == PROVEN_OK && written == strlen(buf);
+    if (err != PROVEN_OK || written >= cap) return false;
+    buf[written] = 0;
+    return true;
 }
 
 static bool best_fixed_shortest(double value, char *best, proven_size_t cap) {
@@ -40,7 +42,7 @@ static bool best_fixed_shortest(double value, char *best, proven_size_t cap) {
         if (!format_fixed_precision(value, precision, candidate, sizeof candidate)) {
             continue;
         }
-        if (!float_roundtrips_f64(value, candidate)) {
+        if (!float_roundtrips_f64(value, candidate, strlen(candidate))) {
             continue;
         }
         proven_size_t len = strlen(candidate);
@@ -60,7 +62,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_float_shortest_scientific_guard",
         "Verify that the shortest float formatter handles very small finite values by producing a valid shortest candidate instead of dropping into an invalid scientific normalization result.",
-        "Inspect src/proven/float_decimal.c and src/proven/float_format.c if the shortest formatter stops handling very small finite inputs or if the shortest candidate stops round-tripping."
+        "Inspect float/src/decimal_input.c and float/src/float_format.c if the shortest formatter stops handling very small finite inputs or if the shortest candidate stops round-tripping."
     );
 
     const double values[] = {
@@ -83,9 +85,9 @@ int main(void) {
             &written
         );
         PROVEN_TEST_ASSERT(err == PROVEN_OK, "tiny finite value", "Inspect the scientific normalization path if the shortest formatter rejects a tiny finite value.");
-        PROVEN_TEST_ASSERT(strcmp(actual, expected) == 0, "tiny finite value", "Inspect shortest candidate selection if the tiny finite value changes spelling.");
+        PROVEN_TEST_ASSERT(written == strlen(expected) && memcmp(actual, expected, written) == 0, "tiny finite value", "Inspect shortest candidate selection if the tiny finite value changes spelling.");
         PROVEN_TEST_ASSERT(written == strlen(expected), "tiny finite value", "Inspect the written-length bookkeeping if the tiny finite value changes spelling.");
-        PROVEN_TEST_ASSERT(float_roundtrips_f64(value, actual), "tiny finite value", "Inspect the final shortest formatter output if the tiny finite value does not round-trip.");
+        PROVEN_TEST_ASSERT(float_roundtrips_f64(value, actual, written), "tiny finite value", "Inspect the final shortest formatter output if the tiny finite value does not round-trip.");
     }
 
     PROVEN_TEST_PASS("Scientific guard checks passed.");

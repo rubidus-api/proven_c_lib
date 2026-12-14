@@ -9,7 +9,7 @@ static void expect_fmt_exact(proven_allocator_t alloc, const char *label, double
     proven_u8str_t str = res.value;
 
     PROVEN_TEST_ASSERT(PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, "{}", PROVEN_ARG(value))), label, "Inspect PROVEN_ARG_F64 formatting and carry handling.");
-    PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&str), expected) == 0, label, "Inspect float digit extraction, rounding, and scientific normalization.");
+    PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), proven_u8str_view_from_cstr(expected)), label, "Inspect float digit extraction, rounding, and scientific normalization.");
 
     proven_u8str_destroy(alloc, &str);
 }
@@ -19,7 +19,7 @@ static void expect_fmt_special(proven_allocator_t alloc, const char *label, doub
     proven_u8str_t str = res.value;
 
     PROVEN_TEST_ASSERT(PROVEN_FMT_IS_OK(proven_u8str_append_fmt_grow(alloc, &str, "{}", PROVEN_ARG(value))), label, "Inspect NaN and infinity formatting paths.");
-    PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&str), expected) == 0, label, "Inspect special floating-point output and sign handling.");
+    PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), proven_u8str_view_from_cstr(expected)), label, "Inspect special floating-point output and sign handling.");
 
     proven_u8str_destroy(alloc, &str);
 }

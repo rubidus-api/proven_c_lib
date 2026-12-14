@@ -34,7 +34,48 @@
 #define proven_hash_bytes small_hash_bytes
 #define proven_hash_keyed small_hash_keyed
 
-#include "../src/proven/float_decimal.c"
+#define proven_float_clz_u64 small_float_clz_u64
+#define proven_float_bigint_from_u64 small_float_bigint_from_u64
+#define proven_float_bigint_set_u64 small_float_bigint_set_u64
+#define proven_float_bigint_set_u128_parts small_float_bigint_set_u128_parts
+#define proven_float_bigint_copy small_float_bigint_copy
+#define proven_float_bigint_mul_small small_float_bigint_mul_small
+#define proven_float_bigint_mul_u64 small_float_bigint_mul_u64
+#define proven_float_bigint_add_small small_float_bigint_add_small
+#define proven_float_bigint_add small_float_bigint_add
+#define proven_float_bigint_mul_factor small_float_bigint_mul_factor
+#define proven_float_bigint_copy_mul_factor small_float_bigint_copy_mul_factor
+#define proven_float_bigint_mul_u64_factor small_float_bigint_mul_u64_factor
+#define proven_float_bigint_shl_bits small_float_bigint_shl_bits
+#define proven_float_bigint_cmp small_float_bigint_cmp
+#define proven_float_bigint_divmod small_float_bigint_divmod
+#define proven_float_bigint_mul_pow5 small_float_bigint_mul_pow5
+#define proven_float_bigint_build_pow5_cached small_float_bigint_build_pow5_cached
+#define proven_float_f64_to_scaled small_float_f64_to_scaled
+#define proven_float_compare_bigints_with_exp2 small_float_compare_bigints_with_exp2
+#include "../float/src/decimal_common.c"
+#include "../float/src/decimal_input.c"
+#include "../float/src/decimal_output.c"
+#undef proven_float_clz_u64
+#undef proven_float_bigint_from_u64
+#undef proven_float_bigint_set_u64
+#undef proven_float_bigint_set_u128_parts
+#undef proven_float_bigint_copy
+#undef proven_float_bigint_mul_small
+#undef proven_float_bigint_mul_u64
+#undef proven_float_bigint_add_small
+#undef proven_float_bigint_add
+#undef proven_float_bigint_mul_factor
+#undef proven_float_bigint_copy_mul_factor
+#undef proven_float_bigint_mul_u64_factor
+#undef proven_float_bigint_shl_bits
+#undef proven_float_bigint_cmp
+#undef proven_float_bigint_divmod
+#undef proven_float_bigint_mul_pow5
+#undef proven_float_bigint_build_pow5_cached
+#undef proven_float_f64_to_scaled
+#undef proven_float_compare_bigints_with_exp2
+
 #include "../src/proven/hash.c"
 
 #undef proven_float_bits_f32

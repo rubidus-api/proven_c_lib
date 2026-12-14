@@ -236,7 +236,10 @@ typedef struct {
 } proven_sys_dir_handle_t;
 
 typedef struct {
+    /* Borrowed until the next step or close. On platforms supporting
+     * dir_open_at the OS name is also a C string suitable for that call. */
     const char *name;
+    size_t name_len;
     bool is_dir;
     /* A symlink, a FIFO, a socket or a device is none of the two. Reporting it as a
      * regular file - which is what "not a directory" used to mean here - tells a caller
@@ -488,8 +491,8 @@ proven_sys_fs_open_result_t proven_sys_fs_set_times_at(proven_sys_dirh_t dir, co
 proven_sys_dir_handle_t proven_sys_fs_dir_open_dirh(proven_sys_dirh_t dir);
 
 /**
- * @brief The name on disk of an open file, as an absolute path in UTF-8, into `out` (NUL-terminated).
- * @return the length it needs without the NUL - more than `cap - 1` means call again with more room -
+ * @brief The name on disk of an open file, as an absolute path in UTF-8, into `out` without a terminator.
+ * @return the byte count - more than `cap` means call again with more room -
  *         or 0 when the system cannot say (*unsupported set when it never can).
  */
 [[nodiscard]]

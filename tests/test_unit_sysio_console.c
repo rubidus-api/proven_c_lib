@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven.h"
 #include "proven_test.h"
-#include "../src/proven/proven_internal_console.h"
+#include "../io/src/proven_internal_console.h"
 #include <string.h>
 
 /*
  * The Windows console edge (B-039), run against a FAKE console so that it runs
  * on every host. A console takes and gives UTF-16 code units; the program writes and reads
  * UTF-8 in pieces that ignore character boundaries. This test drives the conversion in
- * src/proven/proven_internal_console.h through every way those pieces can fall:
+ * io/src/proven_internal_console.h through every way those pieces can fall:
  *
  *   - a text written as two writes split at EVERY byte offset, one byte at a time, and through
  *     a buffered writer whose 5-byte buffer flushes mid-character;
@@ -80,7 +80,7 @@ static const proven_byte_t *B(const char *s) { return (const proven_byte_t *)s; 
 int main(void) {
     PROVEN_TEST_SUITE("UTF-8 text through a UTF-16 console",
         "Text written in pieces reaches the console as exactly the right UTF-16 wherever the pieces are cut; console input comes back as exactly the right UTF-8 whatever the read sizes; malformed text is refused after the valid text before it.",
-        "Inspect src/proven/proven_internal_console.h. A failure at one split offset is the write carry; at one destination size, the read carry.");
+        "Inspect io/src/proven_internal_console.h. A failure at one split offset is the write carry; at one destination size, the read carry.");
 
     // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("a write split at every byte offset",

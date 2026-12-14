@@ -175,7 +175,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_bench_float_parse_paths",
         "Measure the float parse paths as separate corpora so the fast path, staged path, fallback, and boundary work can be compared independently.",
-        "Inspect src/proven/float_parse.c and src/proven/float_decimal.c if a path-specific corpus starts producing implausible timing or checksum output."
+        "Inspect float/src/float_parse.c and float/src/decimal_input.c if a path-specific corpus starts producing implausible timing or checksum output."
     );
 
     PROVEN_TEST_SECTION(

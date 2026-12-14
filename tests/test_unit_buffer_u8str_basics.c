@@ -68,8 +68,7 @@ int main() {
     err = proven_u8str_append(&str, lit2); 
     PROVEN_TEST_ASSERT(PROVEN_IS_OK(err), "Testing condition: PROVEN_IS_OK(err)", "Review logic surrounding PROVEN_IS_OK(err)");
     
-    const char *cstr = proven_u8str_as_cstr(&str);
-    PROVEN_TEST_ASSERT(strcmp(cstr, "Hello World!") == 0, "Testing condition: strcmp(cstr, 'Hello World!') == 0", "Review logic surrounding strcmp(cstr, 'Hello World!') == 0");
+    PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&str), PROVEN_LIT("Hello World!")), "Testing condition: strcmp(cstr, 'Hello World!') == 0", "Review logic surrounding strcmp(cstr, 'Hello World!') == 0");
 
     // 5. Slice View -> Heap allocated C-String Test
     PROVEN_TEST_INFO("Testing slice view to heap-allocated C-string...");
@@ -117,7 +116,7 @@ int main() {
     
     proven_err_t over_replace = proven_u8str_replace_at(&replace_res.value, 5, (proven_size_t)-10, PROVEN_LIT("abc"));
     PROVEN_TEST_ASSERT(PROVEN_IS_OK(over_replace), "Testing condition: PROVEN_IS_OK(over_replace)", "Replace should handle overflowing chunk bounds safely and cap them at the end of the string");
-    PROVEN_TEST_ASSERT(strcmp(proven_u8str_as_cstr(&replace_res.value), "safe_abc") == 0, "Testing condition: strcmp(replaced, 'safe_abc') == 0", "Overflowing old_len is clamped, meaning everything from index 5 to end is replaced");
+    PROVEN_TEST_ASSERT(proven_u8str_view_eq(proven_u8str_as_view(&replace_res.value), proven_u8str_view_from_cstr("safe_abc")), "Testing condition: strcmp(replaced, 'safe_abc') == 0", "Overflowing old_len is clamped, meaning everything from index 5 to end is replaced");
     
     proven_u8str_destroy(alloc, &replace_res.value);
 

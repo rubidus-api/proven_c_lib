@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven.h"
 #include "proven/fs.h"
-#include "proven/sysio.h"
+#include "proven/io_fmt.h"
 #include "proven_test.h"
 
 #include <stdio.h>
@@ -32,7 +32,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_contract_sysio_scan_truncation",
         "Verify one-chunk scanning rejects inputs that exceed the fixed chunk, refuses borrowed view outputs, and leaves the stream positioned for a retry.",
-        "Inspect proven_sysio_scan_chunk_impl if long inputs are accepted, a stack-backed view escapes, or a failed scan consumes the stream."
+        "Inspect proven_sysio_scan_chunk_v2_impl if long inputs are accepted, a stack-backed view escapes, or a failed scan consumes the stream."
     );
 
     proven_result_file_t opened = proven_fs_open(alloc, (proven_u8str_view_t){ .ptr = (const proven_byte_t*)path, .size = (proven_size_t)strlen(path) }, PROVEN_FS_WRITE | PROVEN_FS_CREATE | PROVEN_FS_TRUNC);
@@ -44,12 +44,12 @@ int main(void) {
     PROVEN_TEST_ASSERT(PROVEN_IS_OK(opened.err), "reopen temp file", "Check read access for the regression file.");
 
     proven_scan_arg_t no_args[] = { proven_scan_arg_none() };
-    proven_err_t first = proven_sysio_scan_chunk_impl(opened.value, long_fmt, no_args, 1u);
+    proven_err_t first = proven_sysio_scan_chunk_v2_impl(opened.value, long_fmt, no_args, 1u);
     PROVEN_TEST_ASSERT(first == PROVEN_ERR_OUT_OF_BOUNDS, "chunk overflow reports an explicit bounds error", "Inspect the one-chunk scan path and its truncation policy.");
 
     proven_u64 number = 0;
     proven_scan_arg_t number_args[] = { proven_scan_arg_none(), PROVEN_SCAN_ARG(&number) };
-    proven_err_t second = proven_sysio_scan_chunk_impl(opened.value, "{}", number_args, 2u);
+    proven_err_t second = proven_sysio_scan_chunk_v2_impl(opened.value, "{}", number_args, 2u);
     PROVEN_TEST_ASSERT(second != PROVEN_OK, "failed chunk scan keeps the stream at the original position", "Inspect cursor rewind after a truncated scan.");
     PROVEN_TEST_ASSERT(number == 0u, "failed chunk scan does not leak the trailing integer", "Inspect stream cursor restoration after truncation.");
 
@@ -64,8 +64,8 @@ int main(void) {
     opened = proven_fs_open(alloc, (proven_u8str_view_t){ .ptr = (const proven_byte_t*)exact_path, .size = (proven_size_t)strlen(exact_path) }, PROVEN_FS_READ);
     PROVEN_TEST_ASSERT(PROVEN_IS_OK(opened.err), "reopen exact-fit temp file", "Check read access for the exact-fit regression file.");
 
-    proven_err_t exact_err = proven_sysio_scan_chunk_impl(opened.value, exact_fmt, no_args, 1u);
-    PROVEN_TEST_ASSERT(exact_err == PROVEN_OK, "exact chunk fit should succeed", "Inspect proven_sysio_scan_chunk_impl if a fully consumed 4096-byte token is treated as truncation.");
+    proven_err_t exact_err = proven_sysio_scan_chunk_v2_impl(opened.value, exact_fmt, no_args, 1u);
+    PROVEN_TEST_ASSERT(exact_err == PROVEN_OK, "exact chunk fit should succeed", "Inspect proven_sysio_scan_chunk_v2_impl if a fully consumed 4096-byte token is treated as truncation.");
 
     proven_result_u64_t exact_pos = proven_fs_tell(opened.value);
     PROVEN_TEST_ASSERT(proven_is_ok(exact_pos.err) && exact_pos.val == sizeof exact_payload,
@@ -77,8 +77,8 @@ int main(void) {
     PROVEN_TEST_ASSERT(PROVEN_IS_OK(opened.err), "reopen exact-fit temp file for delimiter regression", "Check read access for the delimiter regression file.");
     exact_fmt[sizeof(exact_payload)] = '!';
     exact_fmt[sizeof(exact_payload) + 1u] = '\0';
-    exact_err = proven_sysio_scan_chunk_impl(opened.value, exact_fmt, no_args, 1u);
-    PROVEN_TEST_ASSERT(exact_err == PROVEN_ERR_OUT_OF_BOUNDS, "missing delimiter at exact chunk fit should fail with out of bounds", "Inspect the full-buffer parse failure path in proven_sysio_scan_chunk_impl if truncation becomes a generic parse error.");
+    exact_err = proven_sysio_scan_chunk_v2_impl(opened.value, exact_fmt, no_args, 1u);
+    PROVEN_TEST_ASSERT(exact_err == PROVEN_ERR_OUT_OF_BOUNDS, "missing delimiter at exact chunk fit should fail with out of bounds", "Inspect the full-buffer parse failure path in proven_sysio_scan_chunk_v2_impl if truncation becomes a generic parse error.");
 
     (void)proven_fs_close(opened.value);
     (void)remove(exact_path);
@@ -94,16 +94,16 @@ int main(void) {
 
     proven_u8str_view_t token = PROVEN_LIT("unchanged");
     proven_scan_arg_t token_args[] = { proven_scan_arg_none(), PROVEN_SCAN_ARG(&token) };
-    proven_err_t view_err = proven_sysio_scan_chunk_impl(opened.value, "{}", token_args, 2u);
+    proven_err_t view_err = proven_sysio_scan_chunk_v2_impl(opened.value, "{}", token_args, 2u);
     PROVEN_TEST_ASSERT(view_err == PROVEN_ERR_UNSUPPORTED,
         "chunk scanning must refuse a borrowed string view that would point into its stack",
-        "Reject STR_VIEW arguments before the seek/read in proven_sysio_scan_chunk_impl.");
+        "Reject STR_VIEW arguments before the seek/read in proven_sysio_scan_chunk_v2_impl.");
     PROVEN_TEST_ASSERT(proven_u8str_view_eq(token, PROVEN_LIT("unchanged")),
         "rejected view destination must stay unchanged", "Validate arguments before scanning.");
 
     proven_u64 after_reject = 0;
     proven_scan_arg_t number_after_reject[] = { proven_scan_arg_none(), PROVEN_SCAN_ARG(&after_reject) };
-    PROVEN_TEST_ASSERT(PROVEN_IS_OK(proven_sysio_scan_chunk_impl(opened.value, "{}", number_after_reject, 2u)) &&
+    PROVEN_TEST_ASSERT(PROVEN_IS_OK(proven_sysio_scan_chunk_v2_impl(opened.value, "{}", number_after_reject, 2u)) &&
                        after_reject == 42u,
         "rejecting the unsafe view must not consume the file", "Move the view check before the first read.");
     (void)proven_fs_close(opened.value);

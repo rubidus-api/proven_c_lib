@@ -21,7 +21,8 @@
 
 #define MAX_NAMES 256
 typedef struct { char name[MAX_NAMES][300]; int n; } names_t;
-static names_t g_base_public, g_crypto_public, g_crypto_own, g_crypto_pal, g_codec_public, g_codec_own, g_codec_pal, g_math_public, g_math_own, g_math_pal, g_locale_public, g_locale_own, g_locale_pal;
+static names_t g_io, g_fmt, g_float, g_io_own, g_fmt_own, g_float_own;
+static names_t g_base_public, g_crypto_public, g_crypto_own, g_crypto_pal, g_codec_public, g_codec_own, g_codec_pal, g_math_public, g_math_own, g_math_pal, g_locale_public, g_locale_own, g_locale_pal, g_regex_public, g_regex_own, g_regex_pal;
 
 static char *slurp(const char *path) {
     FILE *f = fopen(path, "rb");
@@ -94,10 +95,42 @@ static bool math_may_include(const char *name, size_t len, const char *file) {
 
 static bool locale_may_include(const char *name, size_t len, const char *file) {
     (void)file;
-    return module_may_include(name, len, &g_locale_public, &g_locale_own, &g_locale_pal, "proven_locale.h");
+    return is(name, len, "proven/numfmt.h") || is(name, len, "proven/fmt.h") || module_may_include(name, len, &g_locale_public, &g_locale_own, &g_locale_pal, "proven_locale.h");
+}
+
+static bool regex_may_include(const char *name, size_t len, const char *file) {
+    (void)file;
+    return module_may_include(name, len, &g_regex_public, &g_regex_own, &g_regex_pal, "proven_regex.h");
+}
+
+/* RFC-0076. Only the adapters cross the three module boundaries. */
+static bool text_may_include(const char *name, size_t len, const char *file) {
+    if (listed(name, len, &g_base_public) || is(name, len, "../../platform/proven_sys_mem.h")) return true;
+    if (!strncmp(file, "io/", 3)) {
+        if (listed(name, len, &g_io) || listed(name, len, &g_io_own)) return true;
+        if (is(name, len, "../../platform/proven_sys_fs.h") || is(name, len, "../../platform/proven_sys_io.h") ||
+            is(name, len, "../../platform/proven_sys_time.h")) return true;
+        if (!strcmp(file, "io/src/console_in.c")) return is(name, len, "../../fmt/src/record_internal.h");
+        return (!strcmp(file, "io/include/proven/console.h") || !strcmp(file, "io/include/proven/io_fmt.h")) &&
+               listed(name, len, &g_fmt);
+    }
+    if (!strncmp(file, "fmt/", 4)) {
+        if (listed(name, len, &g_fmt) || listed(name, len, &g_fmt_own)) return true;
+        if (is(name, len, "../../src/proven/proven_internal_memrange.h")) return true;
+        if (!strcmp(file,"fmt/src/scan_float.c")) return is(name, len, "../../float/src/float_decimal.h");
+        return (!strcmp(file,"fmt/src/fmt_float.c") || !strncmp(file,"fmt/src/number_fp_",18)) &&
+               listed(name, len, &g_float);
+    }
+    return listed(name, len, &g_float) || listed(name, len, &g_float_own);
 }
 
 static bool base_may_include(const char *name, size_t len, const char *file) {
+    if (listed(name, len, &g_io) || listed(name, len, &g_fmt) || listed(name, len, &g_float) ||
+        is(name, len, "proven_io.h") || is(name, len, "proven_fmt.h") || is(name, len, "proven_float.h"))
+        return !strcmp(file, "include/proven.h");
+    if (listed(name, len, &g_regex_public) || listed(name, len, &g_regex_own)) return false;
+    if (strstr(name, "regex/") && (size_t)(strstr(name, "regex/") - name) < len) return false;
+    if (is(name, len, "proven_regex.h")) return strcmp(file, "include/proven.h") == 0;
     if (listed(name, len, &g_math_public) || listed(name, len, &g_math_own)) return false;
     if (strstr(name, "math/") && (size_t)(strstr(name, "math/") - name) < len) return false;
     if (listed(name, len, &g_locale_public) || listed(name, len, &g_locale_own)) return false;
@@ -171,6 +204,20 @@ int main(void) {
         "A failure names the file and the header. Crypto or codec code: use the base library's public API; if it lacks something, the base publishes it first. Base code: the dependency runs the other way - move the code, or the base must not need it.");
 
     names_of("include/proven", "proven/", &g_base_public);
+    names_of("io/include/proven", "proven/", &g_io);
+    names_of("fmt/include/proven", "proven/", &g_fmt);
+    names_of("float/include/proven", "proven/", &g_float);
+    names_of("io/src", "", &g_io_own);
+    names_of("fmt/src", "", &g_fmt_own);
+    names_of("float/src", "", &g_float_own);
+    {
+        const char *dirs[] = {"io/src","io/include","io/include/proven","fmt/src","fmt/include","fmt/include/proven",
+                              "float/src","float/include","float/include/proven"};
+        int files = 0, stray = 0;
+        for (size_t i=0; i<sizeof dirs/sizeof *dirs; ++i)
+            stray += stray_in(dirs[i], text_may_include, "Unexpected I/O or format dependency", &files);
+        PROVEN_TEST_ASSERT(files >= 30 && !stray, "I/O, formatting and decimal dependencies", "Check the adapter boundaries.");
+    }
     names_of("crypto/include/proven", "proven/", &g_crypto_public);
     names_of("crypto/src", "", &g_crypto_own);
     names_of("crypto/platform", "", &g_crypto_pal);
@@ -179,6 +226,8 @@ int main(void) {
     names_of("codec/platform", "", &g_codec_pal);
     names_of("locale/include/proven", "proven/", &g_locale_public);
     names_of("locale/src", "", &g_locale_own);
+    names_of("regex/include/proven", "proven/", &g_regex_public);
+    names_of("regex/src", "", &g_regex_own);
     names_of("math/include/proven", "proven/", &g_math_public);
     names_of("math/src", "", &g_math_own);
     names_of("math/src/cm", "cm/", &g_math_own);           /* float_math.c's includes of the FPU path */
@@ -234,6 +283,16 @@ int main(void) {
                     stray_in("locale/include", locale_may_include, what, &files);
         PROVEN_TEST_ASSERT(files >= 8, "the locale files are read", "");
         PROVEN_TEST_ASSERT(stray == 0, "no locale file includes a header of another library or one private to the base", "");
+    }
+
+    PROVEN_TEST_SECTION("the regex library's includes", "regex/src, regex/include/proven and regex/include (RFC-0075).", "Named above.");
+    {
+        int files = 0;
+        const char *what = "regex code includes what is not its own or the base's public";
+        int stray = stray_in("regex/src", regex_may_include, what, &files) + stray_in("regex/include/proven", regex_may_include, what, &files) +
+                    stray_in("regex/include", regex_may_include, what, &files);
+        PROVEN_TEST_ASSERT(files >= 4, "the regex files are read", "");
+        PROVEN_TEST_ASSERT(stray == 0, "no regex file includes a header of another library or one private to the base", "");
     }
 
     PROVEN_TEST_SECTION("no crypto or codec source left in the base", "A file in src/proven named like one of their units means a move was missed.",

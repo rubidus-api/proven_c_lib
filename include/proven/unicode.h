@@ -61,7 +61,7 @@ typedef enum {
  * @brief Append `text` in lower case (upper case) to `str`, growing it, by the full mappings: one code
  *        point may become up to three, and a sigma at a word's end becomes the final one.
  *
- * All or nothing: on failure `str` keeps its old length and terminator. `text` must not point into
+ * All or nothing: on failure `str` keeps its old length and content. `text` must not point into
  * `str`'s own storage.
  * @return PROVEN_ERR_INVALID_ENCODING for malformed UTF-8; PROVEN_ERR_INVALID_ARG; PROVEN_ERR_OVERFLOW;
  *         PROVEN_ERR_NOMEM; PROVEN_ERR_OUT_OF_BOUNDS for a borrowed `str` without the room.
@@ -91,7 +91,7 @@ typedef enum {
  * jamo - come out byte for byte the same. Either form is taken from any text, the other form included.
  * The compatibility forms (NFKC, NFKD) are not here. A text already in the form is copied as it is.
  *
- * All or nothing, as proven_u8str_append_lower: on failure `str` keeps its old length and terminator.
+ * All or nothing, as proven_u8str_append_lower: on failure `str` keeps its old length and content.
  * `text` must not point into `str`'s own storage. Besides `str`'s growth, a character with more than
  * 63 marks after it, and a run of more than 32 marks to put in order, take working memory from
  * `alloc`, given back before the call returns; a borrowed `str` with the room and a text that needs

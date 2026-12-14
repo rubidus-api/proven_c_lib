@@ -6,7 +6,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "proven/float_config.h"
-#include "../src/proven/float_decimal.h"
+#include "../float/src/float_decimal.h"
 
 /* Largest operand limb count to exercise, kept within the configured capacity so
  * the test stays valid under reduced PROVEN_FLOAT_BIGINT_LIMBS embedded builds. */
@@ -18,7 +18,7 @@ static void require_impl(bool cond, const char *cond_text, const char *msg, cons
         fprintf(stderr, "\n[PROVEN][CHECK][FAIL] file=%s line=%d\n", file, line);
         fprintf(stderr, "[PROVEN][CHECK][COND] %s\n", cond_text);
         fprintf(stderr, "[PROVEN][CHECK][INTENT] %s\n", msg);
-        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect proven_float_bigint_divmod in src/proven/float_decimal.c (Knuth Algorithm D).\n");
+        fprintf(stderr, "[PROVEN][CHECK][FAIL_HINT] Inspect proven_float_bigint_divmod in float/src/decimal_input.c (Knuth Algorithm D).\n");
         exit(1);
     }
 }
@@ -110,7 +110,7 @@ int main(void) {
     PROVEN_TEST_SUITE(
         "test_unit_float_bigint_divmod",
         "Verify the shared big-integer division helper returns an exact quotient and remainder.",
-        "Inspect proven_float_bigint_divmod (Knuth Algorithm D) in src/proven/float_decimal.c if reconstruction fails."
+        "Inspect proven_float_bigint_divmod (Knuth Algorithm D) in float/src/decimal_input.c if reconstruction fails."
     );
 
     PROVEN_TEST_SECTION(
