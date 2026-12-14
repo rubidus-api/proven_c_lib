@@ -18,6 +18,15 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.137.1] - 2026-12-15
+
+### Changed
+
+- Manual table of contents (web edition, Markdown indexes, and PDF book order): switched
+  the section list from CSS 2-column vertical fill to a single-column vertical list, removed
+  each chapter's redundant in-page table-of-contents heading from the manual index, and
+  ordered chapters numerically (`T`, `0`, `1`..`6`, `8`..`19`, Freestanding, Appendix A).
+
 ## [0.137.0] - 2026-12-14
 
 ### Added

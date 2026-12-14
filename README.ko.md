@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) — **Proven C library v0.137.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.0/proven_c_lib-v0.137.0.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.0/proven_c_lib-manual-v0.137.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.0/proven_c_lib-manual-v0.137.0-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.0/proven_c_lib-manual-v0.137.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.0/proven_c_lib-manual-v0.137.0-ko.pdf)
+**한국어** | [English](README.md) — **Proven C library v0.137.1** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-v0.137.1.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-ko.pdf)
 
 # Proven C library
 
@@ -18,7 +18,7 @@ Proven C는 명시적으로 넘기는 할당기, 길이를 가진 문자열과 �
 
 > C 라이브러리 전체를 C23 기반으로 밑바닥부터 다시 쌓은 7-모듈 시스템 스택입니다. 중심 규칙은 하나입니다: **메모리는 자기가 어디서 왔는지 알아야 합니다.**
 
-- 버전: proven_c_lib-v0.137.0 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
+- 버전: proven_c_lib-v0.137.1 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
 - 버전은 v0.0.1(2026-09-04)부터 시맨틱 버전(`MAJOR.MINOR.PATCH`)을 따르며, 그 이전의 `v26.MM.DDx` 릴리스는 발표된 그대로 유지합니다.
 
 ---
