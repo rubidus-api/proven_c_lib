@@ -135,6 +135,7 @@ void proven_sha1_final(proven_sha1_t *ctx, proven_byte_t out[PROVEN_SHA1_SIZE]) 
         out[i * 4 + 2] = (proven_byte_t)(ctx->state[i] >> 8);
         out[i * 4 + 3] = (proven_byte_t)(ctx->state[i]);
     }
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)ctx, .size = sizeof *ctx });
 }
 
 void proven_sha1(proven_mem_view_t data, proven_byte_t out[PROVEN_SHA1_SIZE]) {
@@ -218,6 +219,7 @@ void proven_md5_final(proven_md5_t *ctx, proven_byte_t out[PROVEN_MD5_SIZE]) {
         out[i * 4 + 2] = (proven_byte_t)(ctx->state[i] >> 16);
         out[i * 4 + 3] = (proven_byte_t)(ctx->state[i] >> 24);
     }
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)ctx, .size = sizeof *ctx });
 }
 
 void proven_md5(proven_mem_view_t data, proven_byte_t out[PROVEN_MD5_SIZE]) {

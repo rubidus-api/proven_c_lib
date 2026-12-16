@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/mmap.h"
-#include "../../platform/proven_sys_fs.h"
+#include "../../fs/platform/proven_sys_fs.h"
 
 proven_result_mmap_t proven_mmap_create(proven_fs_handle_t file, proven_size_t offset, proven_size_t size, proven_mmap_prot_t prot, proven_mmap_flags_t flags) {
     if (flags != PROVEN_MMAP_PRIVATE && flags != PROVEN_MMAP_SHARED) {

@@ -320,6 +320,34 @@ int main(void) {
         PROVEN_TEST_ASSERT(memcmp(a, b, sizeof a) == 0, "SHA-256 of \"abc\" with an empty update between", "");
     }
 
+    PROVEN_TEST_SECTION("final wipes the hashing context (D-98)",
+        "After *_final returns, no buffered plaintext tail or internal state remains in the context.",
+        "Inspect proven_mem_wipe calls in crypto/src/sha2.c.");
+    {
+        proven_byte_t zero256[sizeof(proven_sha256_t)] = {0};
+        proven_sha256_t c256;
+        proven_byte_t d256[PROVEN_SHA256_SIZE];
+        proven_sha256_init(&c256);
+        proven_sha256_update(&c256, sv("secret tail left in block"));
+        proven_sha256_final(&c256, d256);
+        PROVEN_TEST_ASSERT(memcmp(&c256, zero256, sizeof zero256) == 0, "proven_sha256_final wipes ctx", "");
+
+        proven_byte_t zero512[sizeof(proven_sha512_t)] = {0};
+        proven_sha384_t c384;
+        proven_byte_t d384[PROVEN_SHA384_SIZE];
+        proven_sha384_init(&c384);
+        proven_sha384_update(&c384, sv("secret tail left in block"));
+        proven_sha384_final(&c384, d384);
+        PROVEN_TEST_ASSERT(memcmp(&c384, zero512, sizeof zero512) == 0, "proven_sha384_final wipes ctx", "");
+
+        proven_sha512_t c512;
+        proven_byte_t d512[PROVEN_SHA512_SIZE];
+        proven_sha512_init(&c512);
+        proven_sha512_update(&c512, sv("secret tail left in block"));
+        proven_sha512_final(&c512, d512);
+        PROVEN_TEST_ASSERT(memcmp(&c512, zero512, sizeof zero512) == 0, "proven_sha512_final wipes ctx", "");
+    }
+
     PROVEN_TEST_PASS("every hash agrees with its own standard's vectors.");
     return 0;
 }

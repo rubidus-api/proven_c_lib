@@ -159,7 +159,7 @@ static void append_mode_cflags(Nob_Cmd *cmd, const char *mode, const char *stand
     else nob_cmd_append(cmd, "-g", "-O0");
     if (standard_flag) nob_cmd_append(cmd, standard_flag);
     if (sysroot && *sysroot) nob_cmd_append(cmd, "--sysroot", sysroot);
-    nob_cmd_append(cmd, "-I./include", "-I./platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include", "-I./regex/include", "-I./io/include", "-I./fmt/include", "-I./float/include");
+    nob_cmd_append(cmd, "-I./include", "-I./platform", "-I./fs/include", "-I./fs/platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include", "-I./regex/include", "-I./io/include", "-I./fmt/include", "-I./float/include");
     /* The manual's examples and documentation checks, in a tree that has them (build_tests.inc). */
     if (nob_file_exists("ops/doc-src/doc_tests.inc")) nob_cmd_append(cmd, "-I./ops/doc-src/manual/examples", "-I./tests");
 }
@@ -951,11 +951,11 @@ static void append_cross_cflags(Nob_Cmd *cmd, const Proven_Cross_Target *target,
         nob_cmd_append(cmd,
                        standard_flag, "-ffreestanding", "-nostdlib",
                        "-DPROVEN_FREESTANDING", "-DPROVEN_FMT_NO_FLOAT", "-DPROVEN_NO_U16STR",
-                       "-Wall", "-Wextra", "-Werror", "-I./include", "-I./platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include", "-I./regex/include", "-I./io/include", "-I./fmt/include", "-I./float/include");
+                       "-Wall", "-Wextra", "-Werror", "-I./include", "-I./platform", "-I./fs/include", "-I./fs/platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include", "-I./regex/include", "-I./io/include", "-I./fmt/include", "-I./float/include");
     } else {
         nob_cmd_append(cmd,
                        standard_flag, "-D_DEFAULT_SOURCE", "-D_POSIX_C_SOURCE=200809L",
-                       "-Wall", "-Wextra", "-Werror", "-I./include", "-I./platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include", "-I./regex/include", "-I./io/include", "-I./fmt/include", "-I./float/include");
+                       "-Wall", "-Wextra", "-Werror", "-I./include", "-I./platform", "-I./fs/include", "-I./fs/platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include", "-I./regex/include", "-I./io/include", "-I./fmt/include", "-I./float/include");
     }
     if (sysroot && *sysroot) nob_cmd_append(cmd, "--sysroot", sysroot);
     if (target->arch_flag_1) nob_cmd_append(cmd, target->arch_flag_1);
@@ -1141,7 +1141,7 @@ static bool check_manual_code_blocks(const char *compiler, const char *standard_
         nob_cmd_append(&cmd, compiler);
         if (standard_flag) nob_cmd_append(&cmd, standard_flag);
         nob_cmd_append(&cmd, "-Wall", "-Wextra", "-D_DEFAULT_SOURCE", "-D_POSIX_C_SOURCE=200809L",
-                       "-I./include", "-I./platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include", "-I./regex/include", "-I./io/include", "-I./fmt/include", "-I./float/include", "-fsyntax-only", out_path);
+                       "-I./include", "-I./platform", "-I./fs/include", "-I./fs/platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include", "-I./regex/include", "-I./io/include", "-I./fmt/include", "-I./float/include", "-fsyntax-only", out_path);
         bool ok = nob_cmd_run_sync(cmd);
         nob_cmd_free(cmd);
 
@@ -1635,7 +1635,7 @@ int main(int argc, char **argv)
     if (archiver_exe) nob_sb_append_cstr(&hash_src, archiver_exe);
     nob_sb_append_cstr(&hash_src, build_mode);
     nob_sb_append_cstr(&hash_src, standard_flag);
-    nob_sb_append_cstr(&hash_src, "-I./include-I./crypto/include-I./codec/include-I./net/include-I./math/include-I./locale/include-I./regex/include-I./io/include-I./fmt/include-I./float/include-D_DEFAULT_SOURCE-D_POSIX_C_SOURCE=200809L");
+    nob_sb_append_cstr(&hash_src, "-I./include-I./fs/include-I./crypto/include-I./codec/include-I./net/include-I./math/include-I./locale/include-I./regex/include-I./io/include-I./fmt/include-I./float/include-D_DEFAULT_SOURCE-D_POSIX_C_SOURCE=200809L");
     if (sysroot) nob_sb_append_cstr(&hash_src, sysroot);
     if (user_cflags) nob_sb_append_cstr(&hash_src, user_cflags);
     if (user_ldflags) nob_sb_append_cstr(&hash_src, user_ldflags);
@@ -1664,7 +1664,7 @@ int main(int argc, char **argv)
     if (!mkdir_p_safe(build_dir)) return 1;
 
     // Subdirs
-    static const char *subdirs[] = {"src", "src/proven", "platform", "crypto", "crypto/src", "crypto/platform", "codec", "codec/src", "codec/platform", "net", "net/src", "net/platform", "math", "math/src", "math/src/cm", "locale", "locale/src", "locale/src/data", "locale/src/names", "locale/src/coll", "regex", "regex/src", "io", "io/src", "float", "float/src", "fmt", "fmt/src", "tests", "manual",
+    static const char *subdirs[] = {"src", "src/proven", "platform", "fs", "fs/src", "fs/platform", "crypto", "crypto/src", "crypto/platform", "codec", "codec/src", "codec/platform", "net", "net/src", "net/platform", "math", "math/src", "math/src/cm", "locale", "locale/src", "locale/src/data", "locale/src/names", "locale/src/coll", "regex", "regex/src", "io", "io/src", "float", "float/src", "fmt", "fmt/src", "tests", "manual",
                                     "ops/doc-src/tests", "ops/doc-src/manual/examples/en", "ops/doc-src/manual/examples/ko"};
     for (size_t i = 0; i < NOB_ARRAY_LEN(subdirs); ++i) {
         char buf[256];

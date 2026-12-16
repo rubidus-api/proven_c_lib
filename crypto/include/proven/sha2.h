@@ -44,13 +44,14 @@ void proven_sha256_init(proven_sha256_t *ctx);
 void proven_sha256_update(proven_sha256_t *ctx, proven_mem_view_t data);
 
 /**
- * @brief Finish the digest, writing 32 bytes to `out`. The context is spent afterwards;
- *        re-init it to hash something else.
+ * @brief Finish the digest, writing 32 bytes to `out`. The context is wiped with
+ *        proven_mem_wipe and spent afterwards; re-init it to hash something else.
  */
 void proven_sha256_final(proven_sha256_t *ctx, proven_byte_t out[PROVEN_SHA256_SIZE]);
 
 /**
- * @brief One-shot SHA-256 of a single buffer. Equivalent to init + one update + final.
+ * @brief One-shot SHA-256 of a single buffer. Equivalent to init + one update + final
+ *        (wiping its temporary context on return).
  *
  * The cryptographic fingerprint the whole module exists to provide: content-addressing, dedup,
  * "are these two files identical" answered safely against a party trying to make two
@@ -100,19 +101,20 @@ typedef proven_sha512_t proven_sha384_t;
 void proven_sha512_init(proven_sha512_t *ctx);
 /** @brief Feed more bytes. The result depends only on the bytes, not on how they were split. */
 void proven_sha512_update(proven_sha512_t *ctx, proven_mem_view_t data);
-/** @brief Finish, writing 64 bytes. The context is spent; re-init it to hash something else. */
+/** @brief Finish, writing 64 bytes. The context is wiped with proven_mem_wipe and spent; re-init it to hash something else. */
 void proven_sha512_final(proven_sha512_t *ctx, proven_byte_t out[PROVEN_SHA512_SIZE]);
-/** @brief One-shot SHA-512 of a single buffer. */
+/** @brief One-shot SHA-512 of a single buffer (wipes its temporary context on return). */
 void proven_sha512(proven_mem_view_t data, proven_byte_t out[PROVEN_SHA512_SIZE]);
 
 /** @brief Begin a SHA-384 digest. */
 void proven_sha384_init(proven_sha384_t *ctx);
 /** @brief Feed more bytes into a SHA-384 digest. */
 void proven_sha384_update(proven_sha384_t *ctx, proven_mem_view_t data);
-/** @brief Finish, writing 48 bytes. A context begun with proven_sha384_init must be finished
- *         with this function, and one begun with proven_sha512_init with proven_sha512_final. */
+/** @brief Finish, writing 48 bytes. The context is wiped with proven_mem_wipe and spent; a
+ *         context begun with proven_sha384_init must be finished with this function, and one
+ *         begun with proven_sha512_init with proven_sha512_final. */
 void proven_sha384_final(proven_sha384_t *ctx, proven_byte_t out[PROVEN_SHA384_SIZE]);
-/** @brief One-shot SHA-384 of a single buffer. */
+/** @brief One-shot SHA-384 of a single buffer (wipes its temporary context on return). */
 void proven_sha384(proven_mem_view_t data, proven_byte_t out[PROVEN_SHA384_SIZE]);
 
 /**

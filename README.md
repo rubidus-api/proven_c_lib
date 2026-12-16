@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** — **Proven C library v0.137.1** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-v0.137.1.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-ko-html.zip)
+[한국어](README.ko.md) | **English** — **Proven C library v0.138.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.138.0/proven_c_lib-v0.138.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.138.0/proven_c_lib-manual-v0.138.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.138.0/proven_c_lib-manual-v0.138.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.138.0/proven_c_lib-manual-v0.138.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.138.0/proven_c_lib-manual-v0.138.0-ko-html.zip)
 
 # Proven C library
 
@@ -18,7 +18,7 @@ Proven C began in order to bring three ideas in from the bottom up - allocators 
 
 > A seven-library C23 stack rebuilding the C library from the bottom up - built on one rule: **memory should know where it came from.**
 
-- Version: proven_c_lib-v0.137.1 | Standard: C23 | License: MIT | No dependencies beyond the C library
+- Version: proven_c_lib-v0.138.0 | Standard: C23 | License: MIT | No dependencies beyond the C library
 - Versions are semantic (`MAJOR.MINOR.PATCH` from v0.0.1, 2026-09-04); earlier `v26.MM.DDx` releases stay as published.
 
 ---
@@ -57,7 +57,7 @@ What the signatures tell you before you read a single implementation file:
 
 - **Explicit ownership:** `alloc` is passed in (swap `proven_heap_allocator()` for an arena or pool over a static buffer without rewriting callers).
 - **Length-carried text & typed formatting:** `PROVEN_LIT` builds a pointer+length view at compile time; `PROVEN_ARG` picks each argument's type with `_Generic` instead of trusting a `%s` or `%d`.
-- **Errors as values with `[[nodiscard]]`:** fallible calls return `proven_result_*_t` or `proven_err_t`, never `errno` or silent truncation; public headers carry 1,086 `[[nodiscard]]` annotations.
+- **Errors as values with `[[nodiscard]]`:** fallible calls return `proven_result_*_t` or `proven_err_t`, never `errno` or silent truncation; public headers carry 1,158 `[[nodiscard]]` annotations.
 - **Refuse rather than truncate, fail atomically:** inputs that do not fit fail cleanly, and documented grow operations leave the old value intact on error.
 
 Why the project is named after **pointer provenance** (with runnable `-O1` vs `-O2` miscompilation examples and a comparison with Pascal, C++, Rust, and Zig): **[Why provenance matters](docs/why-provenance.md)**.
@@ -67,7 +67,7 @@ Why the project is named after **pointer provenance** (with runnable `-O1` vs `-
 ## Why it pays off in practice
 
 - **Security by default:** bounded views and copies (`PROVEN_ERR_OUT_OF_BOUNDS`), `_Generic` formatting (`-DPROVEN_FMT_CHECK_ARGS`), checked size arithmetic (`PROVEN_CKD_*`), SipHash maps under a per-process random key against HashDoS, introsort against quadratic sort DoS, caller-bounded decoders, `proven_mem_equal_ct`, and `proven_mem_wipe`.
-- **Bugs caught at compile or test time:** 1,086 `[[nodiscard]]` checks block ignored errors; `PROVEN_ALLOC_CHECK` traps wrong-allocator frees, double-frees, and leaks at the call site with zero release cost; `PROVEN_HARDENED` traps pool and map misuse, and `PROVEN_HTTP_STREAM_CHECKS` a stream used after its `on_done`; an injected allocator can fail the N-th allocation, so tests walk every out-of-memory point.
+- **Bugs caught at compile or test time:** 1,158 `[[nodiscard]]` checks block ignored errors; `PROVEN_ALLOC_CHECK` traps wrong-allocator frees, double-frees, and leaks at the call site with zero release cost; `PROVEN_HARDENED` traps pool and map misuse, and `PROVEN_HTTP_STREAM_CHECKS` a stream used after its `on_done`; an injected allocator can fail the N-th allocation, so tests walk every out-of-memory point.
 - **Explicit error flow without `errno`:** every fallible function returns `proven_err_t` or `proven_result_*_t`, `proven_err_name()`/`_message()` return static strings without allocation, reallocations stay failure-atomic, and `PROVEN_ERR_RESERVED_END` (`0x1000`) lets your app add domain error codes without remapping.
 - **Predictable resource lifetimes:** swap `heap` for an `arena` (`proven_arena_reset()` drops an entire request or parse pass at once, eliminating per-object leak classes), use `proven_u8str_borrow()` to format into a stack buffer without allocating, and shut down with no hidden globals or background threads left behind.
 
@@ -98,8 +98,8 @@ Within `proven_base`, engine and protocol code leans on the lower vocabulary-and
 
 | Area | What was actually checked |
 |---|---|
-| **Build & sanitizer gates** | C23 (`-std=c23`, falling back to `-std=c2x`), `-Werror` (`strict-error`), ASan, UBSan, TSan, `PROVEN_FREESTANDING`; a 12-entry cross-build matrix (compile and link only); Windows MinGW-w64 x86-64 and i686 run on Windows 11 before releases that reach Windows code (last full run, v0.137.0: 0 FAIL on either) |
-| **Tests and documentation** | 227 test executables in every full run (240 test files with the freestanding-only, benchmark and cross-only ones), each described in `TEST.md`; the manual's 230 example programs compiled and run by the maintainers' build before each release |
+| **Build & sanitizer gates** | C23 (`-std=c23`, falling back to `-std=c2x`), `-Werror` (`strict-error`), ASan, UBSan, TSan, `PROVEN_FREESTANDING`; a 12-entry cross-build matrix (compile and link only); Windows MinGW-w64 x86-64 and i686 run on Windows 11 before releases that reach Windows code (last full run, v0.138.0: three `fs_scope` failures on both, fixed and the 57 affected tests run again with 0 FAIL) |
+| **Tests and documentation** | 232 test executables in every full run (245 test files with the freestanding-only, benchmark and cross-only ones), each described in `TEST.md`; the manual's 240 example programs compiled and run by the maintainers' build before each release |
 | **Decimal-float conversion** | All 4,278,190,080 finite `binary32` values (0 mismatches against the host `strtod`/`snprintf`) and 2,560,000,000 random `binary64` values (0 mismatches); on one x86-64 machine parsing ~1.15-1.7x and shortest formatting ~3.7x faster than glibc ([details](docs/float-correctness-and-performance.md)) |
 | **Math functions** | `float_math.h`'s 35 functions, binary64 and binary32, on both the FPU path and the integer-only path, against expected results computed with GNU MPFR |
 | **Out of memory & decoder bounds** | Tests fail the N-th allocation for N = 1, 2, ... until a whole exchange runs (the HTTP client, the event loop and others); decoders take the caller's bounds on output, window and header sizes |
@@ -132,20 +132,9 @@ It mixes with the C library rather than hiding it. It does not want your `main`,
 
 ## Using it in a real project
 
-These notes come from building a small terminal text editor (`prov`) on top of `proven`. They are one data point, recorded plainly rather than as a sales pitch.
+About twenty projects now take in the library, some thirteen of them built on it: language runtimes, archive and installer tools, Windows desktop programs, network servers and a typesetting engine. What it gave them, what it cost them and what they sent back upstream is recorded, as a measurement, on a page of its own, together with the original notes from the `prov` editor: **[proven in practice](docs/in-practice.md)**.
 
-What it bought:
-
-- **Testability.** Threading `proven_allocator_t` through every module let the whole editor core run under ASan/UBSan and leak detection, including randomized edit-vs-model cross-checks. This was the largest practical gain.
-- **Fewer unchecked-error and string bugs.** `proven_err_t` with `[[nodiscard]]` makes an ignored error a compile-time signal; bounded/owning `u8str` and the typed formatter removed the `snprintf` format/overflow bug class. The editor core stayed libc-free apart from its `main` entry point.
-- **Portability.** The `fs` / `time` / `mmap` / terminal PAL let one codebase build for Linux x86_64/arm64/armhf and Windows x64; a file browser worked on both through `proven_fs_list` / `proven_fs_stat` / `proven_time_breakdown` with no platform `#ifdef`s in the editor.
-
-What you accept, and should not expect:
-
-- **It is not a performance win.** Replacing libc `memmove` with `proven_mem_move` was benchmark-neutral; the editor's 5-50x edit speedups came entirely from its own data structures (incremental line index, piece coalescing), not from the library.
-- **Vendoring discipline.** A copy-only, do-not-patch integration means library gaps are filed upstream rather than fixed in place. Early editor work hit three such gaps (a Windows panic-symbol link failure, a missing fixed-capacity string constructor, and absent owner/group in `fs` stat); they were resolved or deferred upstream, not patched downstream.
-- **Pervasive coupling.** Passing the allocator and Result types everywhere is a deliberate commitment. It pays off on a long-lived, multi-platform codebase and is heavier than warranted for throwaway code.
-- **A young library has gaps.** Expect to occasionally find a missing primitive and to fill or report it. The value is concentrated in safety, testability, and portability - not in convenience or raw speed.
+In short, the gains sat in testability through allocator passing, error and string bug classes closed by types, one base for several operating systems, and a network and crypto stack that stays inside the project. It is not a speed-up by itself, every resync of a vendored copy is work, and every project surveyed is by the library's own author: none is an independent adopter.
 
 ---
 
@@ -191,6 +180,7 @@ conversion and `<proven/console.h>` for the console. [Migration guide](docs/coun
 - **Learn by typing:** [9-program tutorial](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-t-tutorial.html)
 - **Full architecture & libc map (Appendix D):** [Chapter 0 - Start here](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-00-start-here.html)
 - **Why provenance & modern C:** [Why provenance matters](docs/why-provenance.md)
+- **What it did for real projects, and what it cost:** [proven in practice](docs/in-practice.md)
 - **Online manual & function search:** [English](https://rubidus-api.github.io/proven_c_lib/en/manual/index.html) | [Korean](https://rubidus-api.github.io/proven_c_lib/ko/manual/index.html) | [Freestanding guide](https://rubidus-api.github.io/proven_c_lib/en/manual/manual-freestanding.html)
 - **Deep dives & references:** [Float correctness and performance](docs/float-correctness-and-performance.md) | [Test matrix (`TEST.md`)](TEST.md) | [Changelog (`CHANGELOG.md`)](CHANGELOG.md)
 - **Migration guides (for v0.111.0 / v0.113.0 module splits):** [migrating-to-proven-net.md](docs/migrating-to-proven-net.md) | [migrating-to-proven-crypto-and-codec.md](docs/migrating-to-proven-crypto-and-codec.md)

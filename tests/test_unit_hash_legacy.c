@@ -245,6 +245,27 @@ int main(void) {
         PROVEN_TEST_ASSERT(memcmp(a, b, sizeof a) == 0 && memcmp(m, n, sizeof m) == 0, "SHA-1 and MD5 of \"abc\" with an empty update between", "");
     }
 
+    PROVEN_TEST_SECTION("final wipes the hashing context (D-98)",
+        "After *_final returns, no buffered input tail or internal state remains in the context.",
+        "Inspect proven_mem_wipe calls in crypto/src/hash_legacy.c.");
+    {
+        proven_byte_t zero1[sizeof(proven_sha1_t)] = {0};
+        proven_sha1_t s1;
+        proven_byte_t d1[PROVEN_SHA1_SIZE];
+        proven_sha1_init(&s1);
+        proven_sha1_update(&s1, sv("secret tail left in block"));
+        proven_sha1_final(&s1, d1);
+        PROVEN_TEST_ASSERT(memcmp(&s1, zero1, sizeof zero1) == 0, "proven_sha1_final wipes ctx", "");
+
+        proven_byte_t zero5[sizeof(proven_md5_t)] = {0};
+        proven_md5_t m5;
+        proven_byte_t d5[PROVEN_MD5_SIZE];
+        proven_md5_init(&m5);
+        proven_md5_update(&m5, sv("secret tail left in block"));
+        proven_md5_final(&m5, d5);
+        PROVEN_TEST_ASSERT(memcmp(&m5, zero5, sizeof zero5) == 0, "proven_md5_final wipes ctx", "");
+    }
+
     PROVEN_TEST_PASS("SHA-1 and MD5 agree with their standards' vectors.");
     return 0;
 }

@@ -9,6 +9,7 @@
 #include "proven/time_fmt.h"
 #include "proven/scan.h"
 #include "proven/numfmt.h"
+#include "proven/luapat.h"
 
 
 #endif /* PROVEN_FMT_UMBRELLA_H */

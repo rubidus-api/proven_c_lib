@@ -18,6 +18,94 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.138.0] - 2026-12-16
+
+Windows 11 (x86-64 and i686): the full suite found `fs_scope`'s cross-volume check refusing every
+entry on Windows (a 32-bit and a 64-bit volume serial compared); fixed before this release, and the
+57 tests it touches run again with 0 FAIL ([TEST.md](TEST.md)).
+
+### Added
+
+- Bulk directory enumeration, OS filesystem discovery, and usage measurement
+  (`proven/fs_walk.h`, RFC-0078 phase 3):
+  - Single-pass directory entry expansion (`proven_sys_fs_dir_step_ex`,
+    `PROVEN_FS_DIR_OPT_*`) exposing `mtime`, `ctime`, `atime`, attributes, cluster
+    on-disk bytes, and reliable object IDs without N extra `stat` calls.
+  - Non-blocking OS root/drive enumeration (`proven_fs_roots`, probing `GetVolumeInformationW`
+    strictly on `DRIVE_FIXED`), standard user/system directories (`proven_fs_known_dir`,
+    runtime-loaded `SHGetKnownFolderPath` on Windows), non-blocking remote classification
+    (`proven_fs_is_remote`), and lexical absolute path normalization (`proven_fs_absolute`).
+  - Zero-per-entry-malloc collections (`proven_fs_listing_read*`, `_read_arena` for O(1)
+    arena reset), index permutation sorting and filtering (`proven_fs_listing_sort_indices`,
+    `_filter_indices`), scoped O(depth) tree walking (`proven_fs_tree_walk_*`), and
+    hardlink-deduplicated subtree usage measurement (`proven_fs_measure_usage*`).
+
+- Path-aliasing defense, canonical object identity, and scoped access confinement
+  (`proven/fs_scope.h`, RFC-0078 phase 2):
+  - Canonical object IDs (`proven_fs_obj_id_t`, 128-bit NTFS/ReFS `FileIdInfo` on Windows,
+    `(dev, ino)` on POSIX, `reliable` flag excluding FAT/exFAT), `proven_fs_obj_id_*`,
+    `proven_fs_same_object`, `proven_fs_same_path_object`, `proven_fs_dirh_final_name`, and
+    `proven_fs_canonical`.
+  - Root-handle capability scopes (`proven_fs_scope_t`, `proven_fs_policy_t`,
+    `proven_fs_cap_t`, `proven_fs_rule_flags_t`, `proven_fs_deny_reason_t`): component-wise
+    kernel descent refusing symlinks, name-surrogate reparse points (or all reparse points
+    by default with opt-in `PROVEN_FS_RULE_ALLOW_NON_LINK_REPARSE`), cross-mount escape,
+    `..` escape, multi-hardlink files, ADS `:`, trailing dots/spaces, reserved DOS device
+    names, and 8.3/case aliases across `scope_open_file`, `scope_open_dir`, `scope_stat`,
+    `scope_mkdir`, `scope_remove`, `scope_rename`, and `scope_chmod`.
+  - Multi-root allow/deny sandbox (`proven_fs_sandbox_t`) resolving candidate paths against
+    allowed scopes while enforcing object-ID-pinned deny targets.
+
+- Standalone **`proven_fs`** library (`fs/include/proven_fs.h`, `fs/include/proven/fs.h`,
+  `fs/include/proven/path.h`, `fs/src/`, `fs/platform/proven_sys_fs.[ch]`) extracted from
+  `proven_io` and `platform/`, preserving `#include "proven/fs.h"` and `proven.h`
+  umbrella discovery (RFC-0078 phase 1).
+- Freestanding cross-platform path and namespace algebra (`proven/path.h`): unifies `/`
+  and `\` under Windows rules while keeping `\` literal under POSIX; classifies DOS
+  drives (`C:\`, `C:rel`), rooted `\dir`, UNC (`\\server\share`), Win32 device (`\\.\`),
+  normalization-skipping extended (`\\?\`, `\\?\UNC\`) paths, and NTFS Alternate Data
+  Streams; provides `proven_path_normalize`, `proven_path_join`, `proven_path_relative`,
+  `proven_path_dirname`/`basename`/`stem`/`ext`, `proven_path_same_lexical`,
+  `proven_path_name_ok`, `proven_path_safe_name`, `proven_path_win_wants_extended`, and
+  `proven_path_win_to_extended`.
+- `PROVEN_ERR_NO_SPACE` (`XCV_ERR_NO_SPACE`) mapping POSIX `ENOSPC`/`EDQUOT` and Windows
+  `ERROR_DISK_FULL`/`ERROR_HANDLE_DISK_FULL` across file writes, `truncate`, `sync`,
+  `mkdir`, `rename`, and checked `close`.
+- Handle permissions, attributes, symlink target inspection, and volume space queries:
+  `proven_fs_fchmod`, `proven_fs_chmod_at`, `proven_fs_readlink_at`, `proven_fs_readlink`,
+  `proven_fs_attrs_t` (`attrs` and `attrs_supported` on `proven_fs_stat_t`),
+  `proven_fs_set_attrs`, `proven_fs_set_attrs_at`, `proven_fs_statfs_dirh`,
+  `proven_fs_statfs_file`, `proven_fs_statfs`, `proven_fs_make_owner_only_at`, and
+  `proven_fs_is_owner_only_at`, with matching `xcv_*` / `XCV_*` aliases.
+
+- Lua 5.4 byte-oriented string pattern matching (`proven/luapat.h`, included via
+  `proven_fmt.h`, RFC-0075 phases 3 and 4): `proven_luapat_validate`,
+  `proven_luapat_find`, `proven_luapat_iter_init`/`proven_luapat_iter_next` (`gmatch`-style
+  iterator with Lua 5.4 literal leading `^` and `lastmatch` semantics), and atomic
+  `proven_luapat_gsub`/`proven_luapat_gsub_fn`, plus `xcv_luapat_*` / `XCV_LUAPAT_*`
+  aliases. Pure freestanding computation with eager syntax validation, 0-based byte
+  offsets, recursion depth cap (`PROVEN_LUAPAT_DEPTH_MAX`, 200), and bounded backtracking
+  (`max_steps` returning `PROVEN_ERR_LIMIT`).
+
+- `proven_http_exchange_close` (`xcv_http_exchange_close`) and
+  `proven_http_server_config_t.drain_timeout_ms` (0: 1,000 ms, capped by `body_timeout_ms`)
+  to stop unread request-body draining from holding HTTP/1.1 server handlers on slow or
+  refused uploads.
+
+### Documentation
+
+- The README's "Using it in a real project" section, written from one terminal editor, is now a
+  page of its own, `docs/in-practice.md` (Korean: `docs/in-practice.ko.md`), widened to the
+  projects built on the library since: who uses it and how much (counts as of 2026-12-15), what it
+  gave them, the requests they sent upstream and when each was released, and what it cost them.
+  The editor's notes are kept on that page unchanged; the README keeps a short summary and a link.
+
+### Security
+
+- All cryptographic hash finalizers (`proven_sha256_final`, `proven_sha384_final`,
+  `proven_sha512_final`, `proven_sha1_final`, `proven_md5_final`) and their one-shot helpers
+  now wipe the hashing context with `proven_mem_wipe` before returning.
+
 ## [0.137.1] - 2026-12-15
 
 ### Changed

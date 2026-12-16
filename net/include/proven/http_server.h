@@ -97,6 +97,7 @@ typedef struct {
     bool compress_zstd;                 /**< offer Zstandard too: a response asked to be compressed goes as `zstd` when the request's `Accept-Encoding` weighs zstd at least as high as gzip (curl and browsers send both at one weight), and as gzip otherwise, as before. Faster than gzip by several times, at about gzip 1's size or less. false: gzip only */
     int compress_zstd_level;            /**< zstd.h's level, 1 (fastest) to 9; 6 is about gzip 6's size at three times its speed, and its tables are 1 MiB for a response streamed. 0: 1 */
     int compress_zstd_window_log;       /**< zstd.h's window, 10 to 23. A response written whole is compressed in place with tables sized to it; one streamed holds the window and 128 KiB as input buffer, 64 KiB of hash table at level 1 (768 KiB at 3), and about 500 KiB for a block, until it ends - about 0.8 MiB at the defaults. 0: 17 (128 KiB) */
+    proven_u32 drain_timeout_ms;        /**< whole-drain deadline for an unread request body after a handler returns on a keep-alive connection. After this time (or 64 KiB) draining stops and the connection closes. 0: 1 s (capped by body_timeout_ms) */
 } proven_http_server_config_t;
 
 /**
@@ -220,6 +221,16 @@ bool proven_http_exchange_early(const proven_http_exchange_t *exchange);
  */
 [[nodiscard]]
 proven_result_size_t proven_http_exchange_read(proven_http_exchange_t *exchange, proven_mem_mut_t dest);
+
+/**
+ * @brief Ask that the connection close after this exchange finishes.
+ *
+ * When called before the response begins, the response head carries `Connection: close`.
+ * Calling it before or after the response begins skips draining any unread request body
+ * when the handler returns and closes the connection (lingering for `linger_ms` as for any
+ * close). Safe for NULL.
+ */
+void proven_http_exchange_close(proven_http_exchange_t *exchange);
 
 /**
  * @brief Ask that the response to this request be compressed. Call it before the response

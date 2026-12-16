@@ -119,6 +119,7 @@ void proven_sha256_final(proven_sha256_t *ctx, proven_byte_t out[PROVEN_SHA256_S
         out[i * 4 + 2] = (proven_byte_t)(ctx->state[i] >> 8);
         out[i * 4 + 3] = (proven_byte_t)(ctx->state[i]);
     }
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)ctx, .size = sizeof *ctx });
 }
 
 void proven_sha256(proven_mem_view_t data, proven_byte_t out[PROVEN_SHA256_SIZE]) {
@@ -257,7 +258,7 @@ static void sha512_finish(proven_sha512_t *ctx, proven_byte_t *out, proven_size_
     for (int i = 0; i < 8; ++i) ctx->block[120 + i] = (proven_byte_t)(bits_lo >> (56 - 8 * i));
     sha512_compress(ctx->state, ctx->block);
     for (proven_size_t i = 0; i < out_len; ++i) out[i] = (proven_byte_t)(ctx->state[i / 8] >> (56 - 8 * (i % 8)));
-    ctx->block_len = 0;
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)ctx, .size = sizeof *ctx });
 }
 
 void proven_sha512_final(proven_sha512_t *ctx, proven_byte_t out[PROVEN_SHA512_SIZE]) {

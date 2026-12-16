@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.137.1)
+# proven Test Matrix (v0.138.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 163 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 168 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -350,14 +350,14 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
-v0.137.1, 2026-12-15: documentation only (manual TOC layout and numerical chapter order), no Windows run. v0.134.0, 2026-12-09, partial (NFC and NFD; portable code, no platform change): the 15 tests and manual examples whose path names unicode or ex_03, x86-64 15 PASS and i686 15 PASS, 0 FAIL (run again on the final commit, the same). v0.133.1, 2026-12-09: documentation only (the README's opening), no Windows run. v0.133.0, 2026-12-09, partial again (the TLS exporter): the same 49, x86-64 48 PASS and 1 FAIL - `test_unit_http_event`, an idle TLS connection quiet for a second held 1,184 bytes against a bound of 1,152, the exporter's 48 bytes; the bound raised to 1,216 - then the 20 whose path names the event server, x86-64 20 PASS and i686 20 PASS; i686 49 PASS on the first run. v0.132.1, 2026-12-09, again partial (the TLS 1.3 client only), x86-64 49 PASS and i686 49 PASS, 0 FAIL. v0.132.0, 2026-12-08, a partial run (as D-64 for v0.131.0: the release changed TLS and certificate code only, not the platform layer): the 49 tests and manual examples whose path names TLS, QUIC, HTTP/3, certificates, random or the event server, `test_unit_tls_adversary` among them, x86-64 49 PASS and i686 49 PASS, 0 FAIL. The last full run follows.
+v0.138.0, 2026-12-16: the full run below found three failures, fixed before the release; then, partial (the fix in `fs_scope.c`), the 57 tests and manual examples whose path names fs, ex_05 or memory_views, x86-64 52 PASS and i686 52 PASS, 0 FAIL, 5 SKIP each. v0.137.1, 2026-12-15: documentation only (manual TOC layout and numerical chapter order), no Windows run. v0.134.0, 2026-12-09, partial (NFC and NFD; portable code, no platform change): the 15 tests and manual examples whose path names unicode or ex_03, x86-64 15 PASS and i686 15 PASS, 0 FAIL (run again on the final commit, the same). v0.133.1, 2026-12-09: documentation only (the README's opening), no Windows run. v0.133.0, 2026-12-09, partial again (the TLS exporter): the same 49, x86-64 48 PASS and 1 FAIL - `test_unit_http_event`, an idle TLS connection quiet for a second held 1,184 bytes against a bound of 1,152, the exporter's 48 bytes; the bound raised to 1,216 - then the 20 whose path names the event server, x86-64 20 PASS and i686 20 PASS; i686 49 PASS on the first run. v0.132.1, 2026-12-09, again partial (the TLS 1.3 client only), x86-64 49 PASS and i686 49 PASS, 0 FAIL. v0.132.0, 2026-12-08, a partial run (as D-64 for v0.131.0: the release changed TLS and certificate code only, not the platform layer): the 49 tests and manual examples whose path names TLS, QUIC, HTTP/3, certificates, random or the event server, `test_unit_tls_adversary` among them, x86-64 49 PASS and i686 49 PASS, 0 FAIL. The last full run follows.
 
-Last full run, 2026-12-14, Windows 11 test VM (v0.137.0's code, before the version commit): x86-64 456 PASS, 0 FAIL, 11 SKIP; i686 456 PASS, 0 FAIL, 11 SKIP. `test_unit_fs_owner_only` had its output fetched on both (every section passed, the widening by `icacls` included), and `ex_05_owner_only` (en/ko) passed on both. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
+Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before the `fs_scope` fix): x86-64 467 PASS, 3 FAIL, 11 SKIP and one without an exit code (`test_unit_memory_views`, which passed when run again); i686 468 PASS, 3 FAIL, 11 SKIP. The three failures, the same on both, were `test_unit_fs_scope` and `ex_05_fs_scope` (en/ko): `NO_CROSS_MOUNT` compared a leaf's stat volume (the 32-bit serial on Windows) with the root's object identity (the 64-bit one), so `proven_fs_scope_stat` and `proven_fs_scope_remove` refused every leaf; fixed and run again (above). The run before, 2026-12-14 (v0.137.0's code): x86-64 456 PASS, 0 FAIL, 11 SKIP; i686 the same. The eleven skips are fixtures whose subject is POSIX: `test_portability_nob_std_probe` and `test_portability_nob_clean` (they drive `./nob` through a POSIX shell), `test_portability_compile_nonet`, `test_portability_compile_nobrotli` and `test_portability_compile_nohttp3` (they drive the host compiler through one), `test_regression_fs_walk_errors` (libc interposition with `dlsym`), `test_unit_fs_walk` (chmod 000 and `ln -s` cycles), `test_regression_fs_backslash_parent` (a backslash as an ordinary byte), `test_regression_fs_private_staging` and `test_regression_fs_perms_and_types` (POSIX modes), and `test_regression_http3_port` (it supplies `bind`, on Linux). `test_unit_sysio_streams`, `test_regression_scanner_float_split` and `test_regression_scanner_short_read` run on Windows too.
 
 ## Test catalog
 
 
-The hosted full run builds and executes 227 registered tests - 227 executables in all. The manual's 230 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 240 test files: the 227 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 232 registered tests - 232 executables in all. The manual's 240 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 245 test files: the 232 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -1267,6 +1267,21 @@ Sub-checks:
 - Each allocation in turn fails (both Pike VM and backtracking stack growth): `NOMEM`, nothing left allocated; four threads share one compiled pattern (both executors).
 
 Failure tip: inspect `regex/src/regex_compile.c` (meaning), `regex/src/regex_pike.c` (Pike VM) and `regex/src/regex_back.c` (backtracker).
+
+### `tests/test_unit_luapat` - Lua 5.4 string patterns
+
+Intent: verify `proven/luapat.h` (RFC-0075 phases 3 and 4): full Lua 5.4 byte-oriented pattern syntax, eager pattern and `gsub` template validation, 0-based byte offsets, `gmatch`-style iteration (`^` as literal, `lastmatch` empty-match skip), atomic `gsub` and callback rollback, OOM rollback via `proven_alloc_check`, and safety bounds (`max_steps`, `PROVEN_LUAPAT_DEPTH_MAX = 200`, `PROVEN_LUAPAT_CAPTURES_MAX = 32`). Differential parity against `liblua5.4.so.0` (15,037 cases) is checked by `ops/checks/luapat-lua-diff/run.sh`.
+
+Sub-checks:
+
+- Pattern validation: accepts balanced captures, classes, `%bxy`, `%f[set]`, `%1`..`%9`, and rejects malformed escapes, unclosed `[...]`/`(...)`, invalid back references (`PROVEN_ERR_INVALID_FORMAT`), and >32 captures (`PROVEN_ERR_LIMIT`).
+- Character classes, sets (`[]a]`, `[^]a]`, inverted ranges), `%bxy`, `%f[set]` (NUL boundaries), `%1`..`%9` back references, and `()` 0-based position captures.
+- `proven_luapat_find` leading `^` anchor and trailing `$` anchor (`($)` literal), `init > s.size`.
+- `proven_luapat_iter_init`/`proven_luapat_iter_next` (`gmatch`): leading `^` treated literally, empty `lastmatch` skip rule.
+- `proven_luapat_gsub` / `proven_luapat_gsub_fn`: `%0`/`%1` with 0 captures, `()` 0-based decimal offset formatting, `max_repl`, `keep_original`, atomic callback error and OOM rollback.
+- Bounds and argument validation: backtracking step limit and nesting >200 (`PROVEN_ERR_LIMIT`), invalid pointer/length arguments (`PROVEN_ERR_INVALID_ARG`).
+
+Failure tip: inspect `fmt/src/luapat.c` and run `sh ops/checks/luapat-lua-diff/run.sh`.
 
 ### `tests/test_unit_loop` - the event loop
 
@@ -3095,7 +3110,31 @@ Intent: verify `proven_fs_walk` reports every entry once in pre-order with the r
 
 Note: this test was written **from the contract, before the implementation existed** - the first feature under the rule in `TESTING.md` section 5.1 - and it landed red, in its own commit. It earned its keep immediately: it found the first draft of the contract ("follow symlinked directories, but stop at a cycle") quietly walking all of `/tmp`, and it found the implementation writing a NUL into the middle of a path view the caller was still holding. Neither would have been asked about by a test written afterwards to confirm code that already looked right.
 
-Failure tip: inspect `proven_fs_walk_open/_next/_close` in `io/src/fs.c`.
+Failure tip: inspect `proven_fs_walk_open/_next/_close` in `fs/src/fs.c`.
+
+### `tests/test_unit_path` - cross-platform path and namespace algebra
+
+Intent: verify freestanding path classification (POSIX, Windows drive/rooted/UNC/device/`\\?\` extended/ADS), lexical `dirname`/`basename`/`stem`/`ext`/`same_lexical`, `normalize` (collapse, reject escape, verbatim `\\?\`), `join` (refusing non-relative rhs), `relative`, `name_ok` (DOS devices, trailing dots/spaces), `safe_name`, and `win_to_extended`.
+
+Failure tip: inspect `fs/src/path.c` and `fs/include/proven/path.h`.
+
+### `tests/test_unit_fs_attrs` - file handle permissions, attributes, readlink, statfs, owner_only_at, NO_SPACE
+
+Intent: verify `PROVEN_ERR_NO_SPACE`, `proven_fs_fchmod`, `proven_fs_chmod_at` (refusing symlinks with `PROVEN_ERR_IS_LINK`), `proven_fs_readlink_at`/`readlink`, `proven_fs_stat.attrs`/`attrs_supported`, `proven_fs_set_attrs`/`set_attrs_at`, `proven_fs_statfs_dirh`/`statfs_file`/`statfs`, and `proven_fs_make_owner_only_at`/`is_owner_only_at`.
+
+Failure tip: inspect `fs/src/fs.c` and `fs/platform/proven_sys_fs.c`.
+
+### `tests/test_unit_fs_scope` - path aliasing, canonical identity, scoped access, and multi-root sandbox
+
+Intent: verify `obj_id` (128-bit Windows / POSIX `dev+ino`), `same_object`, `canonical`, capability denial, dotdot escape, ADS/DOS/trailing-dot rules, hardlink isolation (without truncating target), symlink confinement, owner-only guards, and multi-root sandbox allow/deny alias blocking.
+
+Failure tip: inspect `fs/src/fs_scope.c` and `fs/include/proven/fs_scope.h`.
+
+### `tests/test_unit_fs_listing` - bulk enumeration, OS discovery, scoped tree walking, and usage measurement
+
+Intent: verify `proven_fs_roots`, `proven_fs_known_dir`, `proven_fs_is_remote`, `proven_fs_absolute`, single-pass slab/arena listings, index sort/filter, scoped tree walk (`skip_subtree`, symlink skip, cancel), and hardlink-dedup usage measurement.
+
+Failure tip: inspect `fs/src/fs_walk.c` and `fs/include/proven/fs_walk.h`.
 
 ### `tests/test_regression_fs_walk_errors` - the walk's error branches and TOCTOU safety
 

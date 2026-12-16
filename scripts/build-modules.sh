@@ -1,17 +1,17 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # Build a fresh static installation. Usage: sh scripts/build-modules.sh DEST [modules...]
-# Example: CC=clang CFLAGS=-Os sh scripts/build-modules.sh build/sdk base io fmt float
+# Example: CC=clang CFLAGS=-Os sh scripts/build-modules.sh build/sdk base fs io fmt float
 set -eu
 dest=${1:?pass a new installation directory}
 shift
 if [ -e "$dest" ]; then echo "choose an unused directory" >&2; exit 2; fi
-if [ "$#" -eq 0 ]; then set -- base io fmt float; fi
+if [ "$#" -eq 0 ]; then set -- base fs io fmt float; fi
 modules=" $* "
 has() { case "$modules" in *" $1 "*) return 0;; *) return 1;; esac; }
 has base || { echo 'base is required' >&2; exit 2; }
 for module do
-    case "$module" in base|io|fmt|float|crypto) ;; *) echo "unknown module $module" >&2; exit 2;; esac
+    case "$module" in base|fs|io|fmt|float|crypto) ;; *) echo "unknown module $module" >&2; exit 2;; esac
 done
 cc=${CC:-cc}
 ar=${AR:-ar}
@@ -41,6 +41,7 @@ for module do
     while read -r file mode; do
         case "$file" in
             src/proven/*|platform/*) owner=base ;;
+            fs/*) owner=fs ;;
             *) owner=${file%%/*} ;;
         esac
         [ "$owner" = "$module" ] || continue
@@ -54,7 +55,7 @@ for module do
         if ! has float; then opts="-DPROVEN_FMT_NO_FLOAT -DPROVEN_SCAN_NO_FLOAT"; fi
         if [ "${FREESTANDING:-0}" = 1 ]; then opts="$opts -ffreestanding -DPROVEN_FREESTANDING"; fi
         "$cc" -std=c23 -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -I"$dest/include" \
-            -Iplatform -Icrypto/platform ${CFLAGS:--O2} $opts -c "$file" -o "$tmp/$module/$name.o"
+            -Iplatform -Ifs/platform -Icrypto/platform ${CFLAGS:--O2} $opts -c "$file" -o "$tmp/$module/$name.o"
     done <"$tmp/files"
     "$ar" rcs "$dest/lib/libproven_$module.a" "$tmp/$module"/*.o
 done

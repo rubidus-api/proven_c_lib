@@ -1,4 +1,4 @@
-**한국어** | [English](README.md) — **Proven C library v0.137.1** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-v0.137.1.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.137.1/proven_c_lib-manual-v0.137.1-ko.pdf)
+**한국어** | [English](README.md) — **Proven C library v0.138.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.138.0/proven_c_lib-v0.138.0.zip) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.138.0/proven_c_lib-manual-v0.138.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.138.0/proven_c_lib-manual-v0.138.0-ko-html.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.138.0/proven_c_lib-manual-v0.138.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.138.0/proven_c_lib-manual-v0.138.0-ko.pdf)
 
 # Proven C library
 
@@ -18,7 +18,7 @@ Proven C는 명시적으로 넘기는 할당기, 길이를 가진 문자열과 �
 
 > C 라이브러리 전체를 C23 기반으로 밑바닥부터 다시 쌓은 7-모듈 시스템 스택입니다. 중심 규칙은 하나입니다: **메모리는 자기가 어디서 왔는지 알아야 합니다.**
 
-- 버전: proven_c_lib-v0.137.1 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
+- 버전: proven_c_lib-v0.138.0 · 표준: C23 · 라이선스: MIT · C 라이브러리 밖의 의존성 없음
 - 버전은 v0.0.1(2026-09-04)부터 시맨틱 버전(`MAJOR.MINOR.PATCH`)을 따르며, 그 이전의 `v26.MM.DDx` 릴리스는 발표된 그대로 유지합니다.
 
 ---
@@ -57,7 +57,7 @@ int main(void) {
 
 - **명시적 소유권:** `alloc`을 호출자가 넘깁니다. 호출부 코드를 고치지 않고도 `proven_heap_allocator()`를 정적 버퍼 위의 arena나 pool로 갈아끼울 수 있습니다.
 - **길이를 아는 문자열과 타입 안전 포매팅:** `PROVEN_LIT`은 컴파일 타임에 포인터+길이 뷰를 만들고, `PROVEN_ARG`는 `%s`나 `%d`를 믿는 대신 `_Generic`으로 인자마다 타입을 고릅니다.
-- **`[[nodiscard]]`가 강제하는 값 오류:** 실패 가능한 함수는 `errno`나 조용한 잘림 대신 `proven_result_*_t` 또는 `proven_err_t`를 돌려주며, 공개 헤더 전체에 **1,086곳**의 `[[nodiscard]]`가 붙어 있습니다.
+- **`[[nodiscard]]`가 강제하는 값 오류:** 실패 가능한 함수는 `errno`나 조용한 잘림 대신 `proven_result_*_t` 또는 `proven_err_t`를 돌려주며, 공개 헤더 전체에 **1,158곳**의 `[[nodiscard]]`가 붙어 있습니다.
 - **절단 대신 거절, 실패 원자성:** 버퍼에 들어가지 않는 입력은 깔끔하게 오류로 거절하고, 문서화된 확장 연산은 실패 시 기존 데이터를 그대로 보존합니다.
 
 라이브러리 이름의 유래인 **포인터 출처(provenance)**와 `-O1` vs `-O2` 오컴파일 실증, 그리고 Pascal·C++·Rust·Zig와의 비교는 별도 문서에 담았습니다: **[왜 provenance인가](docs/why-provenance.ko.md)**.
@@ -67,7 +67,7 @@ int main(void) {
 ## 실제 개발에서 체감되는 네 가지 이점
 
 - **안전한 기본값(Security by default):** 길이 기반 뷰·복사(`PROVEN_ERR_OUT_OF_BOUNDS`), `_Generic` 포매팅(`-DPROVEN_FMT_CHECK_ARGS`), 체크 산술(`PROVEN_CKD_*`), 프로세스마다 무작위 키를 쓰는 SipHash 맵(HashDoS 방어), 최악 $O(n^2)$ 방어 인트로소트, 호출자 상한 강제 디코더, 상수시간 비교 `proven_mem_equal_ct`와 DCE 방지 `proven_mem_wipe`를 기본 경로로 제공합니다.
-- **컴파일·테스트 단계의 버그 조기 포착:** `[[nodiscard]]` 1,086곳이 오류 묵살을 컴파일 단계에서 막고, `PROVEN_ALLOC_CHECK`는 타 할당기 해제·이중 해제·누수를 호출 지점에서 0 릴리스 비용으로 잡아내며, `PROVEN_HARDENED`는 풀과 맵의 오용을, `PROVEN_HTTP_STREAM_CHECKS`는 `on_done` 뒤에 쓰인 스트림을 잡아냅니다. 할당기를 주입하면 N번째 할당을 실패시킬 수 있어, 메모리 부족이 나는 모든 지점을 시험할 수 있습니다.
+- **컴파일·테스트 단계의 버그 조기 포착:** `[[nodiscard]]` 1,158곳이 오류 묵살을 컴파일 단계에서 막고, `PROVEN_ALLOC_CHECK`는 타 할당기 해제·이중 해제·누수를 호출 지점에서 0 릴리스 비용으로 잡아내며, `PROVEN_HARDENED`는 풀과 맵의 오용을, `PROVEN_HTTP_STREAM_CHECKS`는 `on_done` 뒤에 쓰인 스트림을 잡아냅니다. 할당기를 주입하면 N번째 할당을 실패시킬 수 있어, 메모리 부족이 나는 모든 지점을 시험할 수 있습니다.
 - **`errno` 없는 명시적 오류 흐름:** 실패 가능한 모든 함수가 `proven_err_t` 또는 `proven_result_*_t`를 반환하고, `proven_err_name()`/`_message()`가 할당 없는 정적 진단 문자열을 제공하며, 재할당은 실패 원자성을 지키고, `PROVEN_ERR_RESERVED_END`(`0x1000`) 약속으로 애플리케이션 오류 코드를 재매핑 없이 통합할 수 있습니다.
 - **예측 가능한 자원 수명과 해제:** 호출부 수정 없이 `heap`을 `arena`로 바꿔 `proven_arena_reset()` 한 번으로 요청·파싱 단위 전체를 일괄 해제해 누수 클래스를 없애고, `proven_u8str_borrow()`로 힙 할당 없이 스택 버퍼 위에서 타입 안전 포매팅을 쓰며, 숨겨진 전역 상태·스레드 없이 결정적으로 종료합니다.
 
@@ -98,8 +98,8 @@ int main(void) {
 
 | 영역 | 실제로 확인한 내용 |
 |---|---|
-| **빌드 및 새니타이저 게이트** | C23 (`-std=c23`, 안 되면 `-std=c2x`), `-Werror` (`strict-error`), ASan, UBSan, TSan, `PROVEN_FREESTANDING`; 12항목 교차 빌드 행렬(컴파일·링크만); Windows MinGW-w64 x86-64와 i686은 Windows 코드에 닿는 릴리스 전에 Windows 11에서 실행(마지막 전체 실행 v0.137.0: 둘 다 FAIL 0) |
-| **테스트와 문서** | 전체 실행마다 테스트 실행 파일 227개(프리스탠딩 전용·벤치마크·교차 전용까지 테스트 파일 240개), 하나하나를 `TEST.md`가 설명; 매뉴얼의 예제 프로그램 230개는 릴리스 전마다 관리자 빌드가 컴파일하고 실행 |
+| **빌드 및 새니타이저 게이트** | C23 (`-std=c23`, 안 되면 `-std=c2x`), `-Werror` (`strict-error`), ASan, UBSan, TSan, `PROVEN_FREESTANDING`; 12항목 교차 빌드 행렬(컴파일·링크만); Windows MinGW-w64 x86-64와 i686은 Windows 코드에 닿는 릴리스 전에 Windows 11에서 실행(마지막 전체 실행 v0.138.0: 양쪽에서 `fs_scope` 실패 3건, 고친 뒤 관련 테스트 57개를 다시 돌려 FAIL 0) |
+| **테스트와 문서** | 전체 실행마다 테스트 실행 파일 232개(프리스탠딩 전용·벤치마크·교차 전용까지 테스트 파일 245개), 하나하나를 `TEST.md`가 설명; 매뉴얼의 예제 프로그램 240개는 릴리스 전마다 관리자 빌드가 컴파일하고 실행 |
 | **10진 수 변환** | 유한 `binary32` 전수 **4,278,190,080개** 불일치 0건(호스트 `strtod`/`snprintf` 기준), 무작위 `binary64` **2,560,000,000개** 불일치 0건; x86-64 한 대에서 파싱은 glibc보다 약 1.15~1.7배, 최단 포맷은 약 3.7배 빠름([자세히, 영문](docs/float-correctness-and-performance.md)) |
 | **수학 함수** | `float_math.h`의 함수 35개를 binary64와 binary32, FPU 경로와 정수 전용 경로 모두에서 GNU MPFR로 계산한 기대값과 대조 |
 | **메모리 부족과 디코더 상한** | N = 1, 2, ...번째 할당을 실패시키며 교환 하나가 끝까지 돌 때까지 반복하는 테스트(HTTP 클라이언트, 이벤트 루프 등); 디코더는 출력·윈도·헤더 크기의 상한을 호출자에게서 받음 |
@@ -132,20 +132,9 @@ C 라이브러리를 가리지 않고 그 옆에 섞여 씁니다. `main`을 요
 
 ## 실제로 프로젝트에 적용했을 때의 효용성
 
-아래는 `proven` 위에서 작은 터미널 텍스트 에디터(`prov`)를 만들며 관찰한 기록입니다. 하나의 사례일 뿐이며, 과장 없이 사실대로 적습니다.
+이 라이브러리를 들여온 프로젝트 스무 곳가량(그중 열셋쯤은 이 위에 지어졌습니다. 언어 런타임, 압축 파일·설치 패키지 도구, Windows 데스크톱 프로그램, 네트워크 서버, 조판 엔진)에서 얻은 것과 치른 값, 상류로 돌려보낸 요청을 별도 문서에 측정으로 정리했습니다. 처음의 `prov` 에디터 기록도 그대로 옮겨 두었습니다: **[실전의 proven](docs/in-practice.ko.md)**.
 
-이런 효능이 있었습니다:
-
-- **테스트 용이성.** `proven_allocator_t`를 모든 모듈에 꿰니 에디터 코어 전체를 ASan/UBSan + leak 검출 아래에서 돌릴 수 있었고, 무작위 편집과 모델을 대조하는 검증까지 가능했습니다. 실무적으로 가장 큰 이득이었습니다.
-- **에러 누락·문자열 버그 감소.** `[[nodiscard]]`가 붙은 `proven_err_t`는 무시된 에러를 컴파일 단계 신호로 만들고, bounded/owning `u8str`와 타입 기반 포매터는 `snprintf` 포맷/오버플로 버그 클래스를 없앴습니다. 에디터 코어는 `main` 진입점을 빼면 libc-free로 유지됐습니다.
-- **이식성.** `fs` / `time` / `mmap` / 터미널 PAL 덕에 한 코드베이스로 Linux x86_64/arm64/armhf와 Windows x64를 빌드했습니다. 파일 브라우저가 에디터 쪽에는 플랫폼 `#ifdef` 하나 없이 `proven_fs_list` / `proven_fs_stat` / `proven_time_breakdown`만으로 양쪽에서 동작했습니다.
-
-이런 점은 감수해야 하고, 기대해서는 안 됩니다:
-
-- **성능 향상은 아닙니다.** libc `memmove`를 `proven_mem_move`로 바꾼 것은 벤치마크상 중립이었습니다. 에디터의 5~50× 편집 속도 향상은 전적으로 자체 자료구조(증분 라인 인덱스, piece 코얼레싱)에서 나왔지 라이브러리에서 나온 것이 아닙니다.
-- **벤더링 규율.** 복사만 하고 직접 패치하지 않는 통합 방식이라, 라이브러리 공백은 그 자리에서 고치지 않고 업스트림에 상신해야 합니다. 초기 개발에서 그런 공백 3건(Windows panic 심볼 링크 실패, 고정용량 문자열 생성자 부재, `fs` stat의 owner/group 부재)을 만났고, 다운스트림에서 패치하는 대신 업스트림에서 해결하거나 보류했습니다.
-- **전면적 결합.** 할당자와 Result 타입을 도처에 넘기는 것은 의도된 약속입니다. 오래 유지되는 멀티플랫폼 코드베이스에서 값을 하지만, 일회성 코드에는 과합니다.
-- **젊은 라이브러리에는 공백이 있습니다.** 필요한 primitive가 없어서 직접 메우거나 상신해야 하는 경우를 종종 만나게 됩니다. 가치는 안전성·테스트 용이성·이식성에 집중돼 있고, 편의성이나 순수 속도에 있지 않습니다.
+요약하면, 이득은 할당기 전달을 통한 테스트 용이성, 타입으로 막은 오류·문자열 버그 부류, 여러 OS를 위한 하나의 바닥, 프로젝트 안에 머무는 네트워크·암호 스택에 모였습니다. 그 자체로 빨라지지는 않고, 들여온 사본을 맞출 때마다 품이 들며, 조사한 프로젝트는 모두 같은 작성자의 것이라 독립적인 채택 사례가 아닙니다.
 
 ---
 
@@ -191,6 +180,7 @@ cc -std=c23 -Ibuild/sdk/include app.c -Lbuild/sdk/lib \
 - **직접 쳐 보며 익히기:** [9개 프로그램 튜토리얼](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-t-tutorial.html)
 - **전체 아키텍처와 libc 대응표(부록 D):** [0장 - 처음 읽기](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-00-start-here.html)
 - **왜 provenance와 모던 C인가:** [왜 provenance인가](docs/why-provenance.ko.md)
+- **실제 프로젝트에서의 효용과 비용:** [실전의 proven](docs/in-practice.ko.md)
 - **온라인 매뉴얼 및 함수 검색:** [한국어](https://rubidus-api.github.io/proven_c_lib/ko/manual/index.html) · [English](https://rubidus-api.github.io/proven_c_lib/en/manual/index.html) · [프리스탠딩 가이드](https://rubidus-api.github.io/proven_c_lib/ko/manual/manual-freestanding.html)
 - **심화 문서와 기준표:** [부동소수점 정확성과 성능 (영문)](docs/float-correctness-and-performance.md) · [테스트 매트릭스 (`TEST.md`)](TEST.md) · [변경 이력 (`CHANGELOG.md`)](CHANGELOG.md)
 - **모듈 분리 마이그레이션 안내 (v0.111.0 / v0.113.0, 영문):** [migrating-to-proven-net.md](docs/migrating-to-proven-net.md) · [migrating-to-proven-crypto-and-codec.md](docs/migrating-to-proven-crypto-and-codec.md)

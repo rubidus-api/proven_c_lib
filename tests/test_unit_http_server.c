@@ -80,6 +80,14 @@ static void handler(void *ctx, proven_http_exchange_t *x) {
         (void)proven_http_exchange_respond(x, 204, NULL, 0, (proven_mem_view_t){0});
     } else if (target_is(r, "/refuse")) {
         (void)proven_http_exchange_respond(x, 403, NULL, 0, mv("no"));
+    } else if (target_is(r, "/close-before")) {
+        proven_http_exchange_close(x);
+        (void)proven_http_exchange_respond(x, 403, NULL, 0, mv("denied"));
+    } else if (target_is(r, "/close-after")) {
+        (void)proven_http_exchange_respond(x, 403, NULL, 0, mv("denied"));
+        proven_http_exchange_close(x);
+    } else if (target_is(r, "/drain-200")) {
+        (void)proven_http_exchange_respond(x, 200, NULL, 0, mv("ok"));
     } else if (target_is(r, "/badheader")) {
         proven_http_header_t own = { sv("content-length"), sv("3") };
         proven_http_header_t inj = { sv("X-A"), sv("b\r\nSet-Cookie: x=1") };
@@ -878,6 +886,73 @@ static void run_overload(void) {
     proven_job_system_destroy(small);
 }
 
+static void run_drain_limits(proven_job_sys_t *jobs) {
+    PROVEN_TEST_SECTION("proven_http_exchange_close and drain_timeout_ms (D-97)",
+        "proven_http_exchange_close skips draining an unread body (before or after respond); drain_timeout_ms bounds total drain time even against a trickling body.",
+        "Inspect proven_http_exchange_close, drain_timeout_ms, and sv_run in net/src/http_server.c.");
+
+    proven_http_server_config_t cfg = {0};
+    cfg.alloc = proven_heap_allocator();
+    cfg.handler = handler;
+    cfg.handler_ctx = &g_server;
+    cfg.jobs = jobs;
+    cfg.body_timeout_ms = 5000;
+    cfg.drain_timeout_ms = 5000;
+    cfg.linger_ms = 50;
+    PROVEN_TEST_ASSERT(proven_http_server_create(&cfg, &g_server) == PROVEN_OK, "a server with 5 s drain_timeout_ms is created", "");
+    proven_net_addr_t at;
+    PROVEN_TEST_ASSERT(proven_http_server_listen(g_server, proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), &at) == PROVEN_OK, "it listens", "");
+
+    client_open(&ca, at);
+    proven_time_t start = proven_time_monotonic_now();
+    client_send(&ca, "POST /close-before HTTP/1.1\r\nHost: t\r\nContent-Length: 4096\r\n\r\n");
+    PROVEN_TEST_ASSERT(client_reply(&ca, PROVEN_HTTP_POST, &rp) && rp.status == 403 && rp.close && body_is(&rp, "denied"),
+        "proven_http_exchange_close before respond sends 403 with Connection: close", "");
+    PROVEN_TEST_ASSERT(client_sees_close(&ca, 3000) && wait_count(0), "and closes without waiting 5 s to drain the unread body", "");
+    proven_i64 took = (proven_time_monotonic_now() - start) / 1000000;
+    PROVEN_TEST_ASSERT(took < 1500, "completed without hitting the 5 s drain/body timeout", "");
+    (void)proven_net_close(&ca.conn);
+
+    client_open(&ca, at);
+    start = proven_time_monotonic_now();
+    client_send(&ca, "POST /close-after HTTP/1.1\r\nHost: t\r\nContent-Length: 4096\r\n\r\n");
+    PROVEN_TEST_ASSERT(client_reply(&ca, PROVEN_HTTP_POST, &rp) && rp.status == 403 && body_is(&rp, "denied"),
+        "proven_http_exchange_close after respond still answers 403", "");
+    PROVEN_TEST_ASSERT(client_sees_close(&ca, 3000) && wait_count(0), "and still skips draining the unread body", "");
+    took = (proven_time_monotonic_now() - start) / 1000000;
+    PROVEN_TEST_ASSERT(took < 1500, "completed without hitting the 5 s drain/body timeout", "");
+    (void)proven_net_close(&ca.conn);
+
+    proven_http_server_destroy(g_server);
+    g_server = NULL;
+
+    /* Whole-drain deadline against an unread or trickling body while body_timeout_ms stays 5 s. */
+    cfg.drain_timeout_ms = 250;
+    PROVEN_TEST_ASSERT(proven_http_server_create(&cfg, &g_server) == PROVEN_OK, "a server with 250 ms drain_timeout_ms is created", "");
+    PROVEN_TEST_ASSERT(proven_http_server_listen(g_server, proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), &at) == PROVEN_OK, "it listens", "");
+
+    client_open(&ca, at);
+    start = proven_time_monotonic_now();
+    client_send(&ca, "POST /drain-200 HTTP/1.1\r\nHost: t\r\nContent-Length: 4096\r\n\r\n");
+    PROVEN_TEST_ASSERT(client_reply(&ca, PROVEN_HTTP_POST, &rp) && rp.status == 200 && body_is(&rp, "ok"),
+        "response 200 arrives without calling proven_http_exchange_close", "");
+    if (jobs) {
+        /* Trickle 1 byte every 60 ms (< body_timeout_ms = 5 s): drain_timeout_ms must still end it. */
+        for (int i = 0; i < 5; ++i) {
+            proven_time_sleep(60);
+            proven_result_size_t w = proven_net_write_all(&ca.conn, mv("x"), proven_net_deadline_in(200));
+            if (w.err != PROVEN_OK) break;
+        }
+    }
+    PROVEN_TEST_ASSERT(client_sees_close(&ca, 3000) && wait_count(0), "whole-drain deadline stops draining and closes the connection", "");
+    took = (proven_time_monotonic_now() - start) / 1000000;
+    PROVEN_TEST_ASSERT(took < 1500, "bounded by drain_timeout_ms (250 ms), not reset to body_timeout_ms (5 s)", "");
+    (void)proven_net_close(&ca.conn);
+
+    proven_http_server_destroy(g_server);
+    g_server = NULL;
+}
+
 int main(void) {
     PROVEN_TEST_SUITE("http: the server",
         "Requests in, responses out, over loopback sockets, with handlers on the loop thread and on workers.",
@@ -902,6 +977,7 @@ int main(void) {
             "a configuration without an allocator or a handler is PROVEN_ERR_INVALID_ARG", "");
         proven_http_server_destroy(NULL);
         proven_http_server_stop(NULL);
+        proven_http_exchange_close(NULL);
     }
 
     PROVEN_TEST_INFO("model: handlers on the loop thread");
@@ -909,6 +985,7 @@ int main(void) {
     run_drain(NULL);
     run_cases(NULL);
     run_timeouts(NULL);
+    run_drain_limits(NULL);
     run_many(NULL);
 
     proven_job_sys_t *jobs = NULL;
@@ -919,6 +996,7 @@ int main(void) {
     run_drain(jobs);
     run_cases(jobs);
     run_timeouts(jobs);
+    run_drain_limits(jobs);
     run_overload();
     {
         /* Three hundred requests arrive together; a queue of 64 would answer most of them 503,

@@ -55,13 +55,14 @@ void proven_sha1_init(proven_sha1_t *ctx);
 void proven_sha1_update(proven_sha1_t *ctx, proven_mem_view_t data);
 
 /**
- * @brief Finish the digest, writing 20 bytes to `out`. The context is spent afterwards;
- *        re-init it to hash something else.
+ * @brief Finish the digest, writing 20 bytes to `out`. The context is wiped with
+ *        proven_mem_wipe and spent afterwards; re-init it to hash something else.
  */
 void proven_sha1_final(proven_sha1_t *ctx, proven_byte_t out[PROVEN_SHA1_SIZE]);
 
 /**
- * @brief One-shot SHA-1 of a single buffer. Equivalent to init + one update + final.
+ * @brief One-shot SHA-1 of a single buffer. Equivalent to init + one update + final
+ *        (wipes its temporary context on return).
  *
  * @warning Not collision resistant. Use it only where a format fixes SHA-1; fingerprint
  *          content with `proven_sha256`.
@@ -102,13 +103,14 @@ void proven_md5_init(proven_md5_t *ctx);
 void proven_md5_update(proven_md5_t *ctx, proven_mem_view_t data);
 
 /**
- * @brief Finish the digest, writing 16 bytes to `out`. The context is spent afterwards;
- *        re-init it to hash something else.
+ * @brief Finish the digest, writing 16 bytes to `out`. The context is wiped with
+ *        proven_mem_wipe and spent afterwards; re-init it to hash something else.
  */
 void proven_md5_final(proven_md5_t *ctx, proven_byte_t out[PROVEN_MD5_SIZE]);
 
 /**
- * @brief One-shot MD5 of a single buffer. Equivalent to init + one update + final.
+ * @brief One-shot MD5 of a single buffer. Equivalent to init + one update + final
+ *        (wipes its temporary context on return).
  *
  * @warning Not collision resistant, and has not been for two decades. Use it only where a
  *          format fixes MD5; fingerprint content with `proven_sha256`.

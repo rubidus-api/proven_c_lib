@@ -143,7 +143,10 @@ typedef enum {
     /** A limit on the work or the size was reached: one the caller set (a regular expression's
      *  steps, a scratch area's bytes) or one the library documents (a pattern's length). Not a
      *  "no" to the question asked: the answer is not known (regex.h, RFC-0075). */
-    PROVEN_ERR_LIMIT
+    PROVEN_ERR_LIMIT,
+    /** No space left on device or disk quota exceeded (ENOSPC, EDQUOT, ERROR_DISK_FULL,
+     *  ERROR_HANDLE_DISK_FULL) (fs.h, RFC-0078). */
+    PROVEN_ERR_NO_SPACE
 } proven_err_t;
 
 /**
@@ -152,7 +155,7 @@ typedef enum {
  * Compare against this, not against a code you happened to know was last: a range check
  * written against `PROVEN_ERR_INVALID_FORMAT` silently stops covering the next code added.
  */
-#define PROVEN_ERR_LAST PROVEN_ERR_LIMIT
+#define PROVEN_ERR_LAST PROVEN_ERR_NO_SPACE
 
 /**
  * @brief Every proven_err_t value is below this, in this version and every later one.

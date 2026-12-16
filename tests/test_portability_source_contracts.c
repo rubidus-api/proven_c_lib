@@ -105,7 +105,7 @@ static int require_header_dir_in_manifest(const char *dir_path) {
 }
 
 int main(void) {
-    char *fs = read_text_file("platform/proven_sys_fs.c");
+    char *fs = read_text_file("fs/platform/proven_sys_fs.c");
     require(contains(fs, "if (!w) return (proven_sys_dir_handle_t){ .internal = NULL };"), "Windows directory open checks the wide path before CreateFileW");
     require(contains(fs, "if (!wd)"), "Windows directory open checks win_dir allocation before dereference");
     require(contains(fs, "q - 116444736000000000LL"), "Windows FILETIME conversion uses the Unix epoch delta");
@@ -131,7 +131,7 @@ int main(void) {
     require(!contains(fs, "SetFilePointer(h, 0, NULL, FILE_END)"), "Windows append does not emulate O_APPEND with a one-time seek");
     free(fs);
 
-    char *fs_c = read_text_file("io/src/fs.c");
+    char *fs_c = read_text_file("fs/src/fs.c");
     require(contains(fs_c, "proven_sys_fs_dir_step"), "the public directory walk uses the failure-reporting PAL entry point");
     require(!contains(fs_c, "if (!proven_sys_fs_dir_next(dh, &se)) return PROVEN_ERR_EOF;"),
             "a failed directory read is not reported to the caller as end-of-directory");
@@ -349,7 +349,7 @@ int main(void) {
             "every path in the dependency manifest exists");
     int missing_headers = 0;
     static const char *header_dirs[] = {
-        "include/proven", "src/proven", "platform", "crypto/include/proven", "crypto/src", "crypto/platform",
+        "include/proven", "src/proven", "platform", "fs/include/proven", "fs/include", "fs/src", "fs/platform", "crypto/include/proven", "crypto/src", "crypto/platform",
         "codec/include/proven", "codec/src", "codec/platform", "net/include/proven", "net/src", "net/platform", "math/include/proven", "math/include", "math/src", "locale/include/proven", "locale/include", "locale/src", "regex/include/proven", "regex/include", "regex/src", "tests"
     };
     for (size_t i = 0; i < sizeof header_dirs / sizeof header_dirs[0]; ++i) {
@@ -389,8 +389,8 @@ int main(void) {
      * compile for both Windows targets (./nob cross), and they say what they must say.
      * Neither is a runtime result and neither is offered as one.
      */
-    char *pal_fs = read_text_file("platform/proven_sys_fs.c");
-    require(pal_fs != NULL, "platform/proven_sys_fs.c must be readable");
+    char *pal_fs = read_text_file("fs/platform/proven_sys_fs.c");
+    require(pal_fs != NULL, "fs/platform/proven_sys_fs.c must be readable");
     require(!contains(pal_fs, "MoveFileW("),
             "H-005: the Windows rename must not use MoveFileW, which fails when the destination exists - so the second atomic write to any name failed");
     require(contains(pal_fs, "MoveFileExW(wsrc, wdest, MOVEFILE_REPLACE_EXISTING)"),
@@ -453,7 +453,7 @@ int main(void) {
      * therefore asks for them before its first include, as proven_sys_fs.c always did. */
     {
         static const char *const pal_sources[] = {
-            "platform/proven_sys_env.c", "platform/proven_sys_fs.c",
+            "platform/proven_sys_env.c", "fs/platform/proven_sys_fs.c",
             "platform/proven_sys_io.c", "platform/proven_sys_math.c",
             "platform/proven_sys_mem.c", "platform/proven_sys_random.c",
             "platform/proven_sys_thread.c", "platform/proven_sys_time.c",

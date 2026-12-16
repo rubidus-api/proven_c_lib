@@ -94,7 +94,10 @@ PROVEN_BUILD_SOURCE("net/src/sse.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("net/src/ws.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("net/src/ws_deflate.c", PROVEN_SOURCE_FREESTANDING)   /* permessage-deflate for the WebSocket drivers */
 PROVEN_BUILD_SOURCE("src/proven/random.c", PROVEN_SOURCE_FREESTANDING)
-PROVEN_BUILD_SOURCE("io/src/fs.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the filesystem */
+PROVEN_BUILD_SOURCE("fs/src/path.c", PROVEN_SOURCE_FREESTANDING)   /* cross-platform path algebra */
+PROVEN_BUILD_SOURCE("fs/src/fs.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the filesystem */
+PROVEN_BUILD_SOURCE("fs/src/fs_scope.c", PROVEN_SOURCE_HOSTED_ONLY)   /* path aliasing & scoped access confinement */
+PROVEN_BUILD_SOURCE("fs/src/fs_walk.c", PROVEN_SOURCE_HOSTED_ONLY)   /* bulk listing, discovery, and usage */
 PROVEN_BUILD_SOURCE("io/src/io_format.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("io/src/io_print.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("io/src/io_scan.c", PROVEN_SOURCE_HOSTED_ONLY)
@@ -132,6 +135,7 @@ PROVEN_BUILD_SOURCE("net/src/http_client.c", PROVEN_SOURCE_HOSTED_ONLY)   /* soc
 PROVEN_BUILD_SOURCE("net/src/http_server.c", PROVEN_SOURCE_HOSTED_ONLY)   /* sockets and threads */
 PROVEN_BUILD_SOURCE("net/src/ws_conn.c", PROVEN_SOURCE_HOSTED_ONLY)   /* sockets */
 PROVEN_BUILD_SOURCE("fmt/src/scan.c", PROVEN_SOURCE_FREESTANDING)
+PROVEN_BUILD_SOURCE("fmt/src/luapat.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("float/src/decimal_common.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("float/src/float_parse.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("float/src/float_format.c", PROVEN_SOURCE_FREESTANDING)
@@ -600,7 +604,7 @@ PROVEN_BUILD_SOURCE("regex/src/regex_pike.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("regex/src/regex_back.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("src/proven/panic.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("platform/proven_sys_mem.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the freestanding build uses the inline fallbacks */
-PROVEN_BUILD_SOURCE("platform/proven_sys_fs.c", PROVEN_SOURCE_HOSTED_ONLY)
+PROVEN_BUILD_SOURCE("fs/platform/proven_sys_fs.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("platform/proven_sys_time.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("net/platform/proven_sys_net.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("net/platform/proven_sys_stop.c", PROVEN_SOURCE_HOSTED_ONLY)

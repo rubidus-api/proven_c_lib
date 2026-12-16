@@ -27,6 +27,7 @@
 #define SV_MAX_LISTENERS 4
 #define SV_BODY_WINDOW 4096u          /* room after the head for reading a request body */
 #define SV_DRAIN_LIMIT 65536u         /* an unread request body larger than this closes the connection */
+#define SV_DRAIN_TIMEOUT_MS 1000u     /* default whole-drain deadline for an unread request body */
 #define SV_LINGER_MS 1000u            /* how long a connection being closed is still read from, unless the configuration says */
 #define SV_WHEEL_SLOTS 1024u          /* timer wheel: this many slots ... */
 #define SV_TICK_NS 16000000           /* ... of 16 ms each, so one turn is about 16 s */
@@ -230,6 +231,10 @@ static void sv_compress_plan(const proven_sv_conn_t *c, proven_u16 status, const
     *vary = proven_http_compress_needs_vary_(headers, header_count);
     const proven_http_coding_t chosen = proven_http_compress_choose_(c->req.headers, c->req.header_count, c->server->cfg.compress_zstd);
     if (proven_http_compress_applies_(chosen != PROVEN_HTTP_CODING_IDENTITY, status, headers, header_count)) *coding = chosen;
+}
+
+void proven_http_exchange_close(proven_http_exchange_t *exchange) {
+    if (exchange) exchange->conn.close_after = true;
 }
 
 void proven_http_exchange_compress(proven_http_exchange_t *exchange) {
@@ -543,7 +548,7 @@ proven_net_addr_t proven_http_exchange_peer(const proven_http_exchange_t *exchan
     return exchange ? exchange->conn.peer : none;
 }
 
-static proven_result_size_t sv_read_body(proven_sv_conn_t *c, proven_mem_mut_t dest) {
+static proven_result_size_t sv_read_body_until(proven_sv_conn_t *c, proven_mem_mut_t dest, proven_net_deadline_t deadline) {
     proven_result_size_t res = { .err = PROVEN_OK, .value = 0 };
     if (c->body_error != PROVEN_OK) { res.err = c->body_error; return res; }
     if (c->body_done) { res.err = PROVEN_ERR_EOF; return res; }
@@ -581,7 +586,7 @@ static proven_result_size_t sv_read_body(proven_sv_conn_t *c, proven_mem_mut_t d
         c->body_pos = c->head_size;
         c->len = c->head_size;
         proven_result_size_t r = proven_transport_read(c->t, (proven_mem_mut_t){ .ptr = c->buf + c->len, .size = c->cap - c->len },
-                                                       proven_net_deadline_in(c->server->cfg.body_timeout_ms));
+                                                       deadline);
         if (r.err != PROVEN_OK) {
             proven_err_t e = r.err == PROVEN_ERR_EOF ? PROVEN_ERR_RESET : r.err;
             c->body_error = e;
@@ -591,6 +596,10 @@ static proven_result_size_t sv_read_body(proven_sv_conn_t *c, proven_mem_mut_t d
         }
         c->len += r.value;
     }
+}
+
+static proven_result_size_t sv_read_body(proven_sv_conn_t *c, proven_mem_mut_t dest) {
+    return sv_read_body_until(c, dest, proven_net_deadline_in(c->server->cfg.body_timeout_ms));
 }
 
 proven_result_size_t proven_http_exchange_read(proven_http_exchange_t *exchange, proven_mem_mut_t dest) {
@@ -639,10 +648,11 @@ static void sv_run(proven_sv_conn_t *c) {
         c->close_after = true;
     }
     if (!c->close_after && !c->body_done) {
+        const proven_net_deadline_t drain_until = proven_net_deadline_in(s->cfg.drain_timeout_ms);
         proven_byte_t sink[1024];
         proven_size_t total = 0;
         while (!c->body_done && total <= SV_DRAIN_LIMIT) {
-            proven_result_size_t r = sv_read_body(c, (proven_mem_mut_t){ .ptr = sink, .size = sizeof sink });
+            proven_result_size_t r = sv_read_body_until(c, (proven_mem_mut_t){ .ptr = sink, .size = sizeof sink }, drain_until);
             if (r.err != PROVEN_OK) break;
             total += r.value;
         }
@@ -1066,6 +1076,9 @@ proven_err_t proven_http_server_create(const proven_http_server_config_t *config
     if (s->cfg.max_body_bytes == 0) s->cfg.max_body_bytes = 1024 * 1024;
     if (s->cfg.head_timeout_ms == 0) s->cfg.head_timeout_ms = 10000;
     if (s->cfg.body_timeout_ms == 0) s->cfg.body_timeout_ms = 30000;
+    if (s->cfg.drain_timeout_ms == 0) {
+        s->cfg.drain_timeout_ms = s->cfg.body_timeout_ms < SV_DRAIN_TIMEOUT_MS ? s->cfg.body_timeout_ms : SV_DRAIN_TIMEOUT_MS;
+    }
     if (s->cfg.write_timeout_ms == 0) s->cfg.write_timeout_ms = 30000;
     if (s->cfg.idle_timeout_ms == 0) s->cfg.idle_timeout_ms = 60000;
     if (s->cfg.linger_ms == 0) s->cfg.linger_ms = SV_LINGER_MS;
