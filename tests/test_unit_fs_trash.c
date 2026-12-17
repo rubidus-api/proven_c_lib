@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32) || defined(_WIN64)
+#include <windows.h>   /* ole32, to put the caller in a multithreaded apartment */
+#endif
 
 static proven_allocator_t g_heap;
 static char g_root[512];
@@ -57,6 +60,24 @@ int main(void) {
         PROVEN_TEST_ASSERT(proven_fs_trash(g_heap, at("f.txt"), &o) == PROVEN_OK && !there("f.txt"), "recycled", NULL);
         PROVEN_TEST_ASSERT(rec.op == PROVEN_FS_OP_TRASH && rec.err == PROVEN_OK && !rec.reversible, "receipt: where it went is not known", NULL);
         proven_fs_op_record_release(g_heap, &rec);
+        /* IFileOperation (D-103): a folder with its files; a missing name; and a caller whose
+         * thread is already in a multithreaded apartment (the shell call runs on its own thread). */
+        PROVEN_TEST_ASSERT(proven_fs_mkdir(g_heap, at("d")) == PROVEN_OK &&
+                           proven_fs_write_file(g_heap, at("d\\in.txt"), proven_mem_view_from_u8(sv("IN"))) == PROVEN_OK,
+                           "a folder with a file", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_trash(g_heap, at("d"), NULL) == PROVEN_OK && !there("d"), "the folder recycled", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_trash(g_heap, at("gone.txt"), NULL) == PROVEN_ERR_NOT_FOUND, "a missing name: NOT_FOUND", NULL);
+        HMODULE ole = LoadLibraryW(L"ole32.dll");
+        typedef HRESULT (WINAPI *co_init_t)(LPVOID, DWORD);
+        typedef void (WINAPI *co_uninit_t)(void);
+        co_init_t co_init = ole ? (co_init_t)(void *)GetProcAddress(ole, "CoInitializeEx") : NULL;
+        co_uninit_t co_uninit = ole ? (co_uninit_t)(void *)GetProcAddress(ole, "CoUninitialize") : NULL;
+        if (co_init && co_uninit && SUCCEEDED(co_init(NULL, COINIT_MULTITHREADED))) {
+            PROVEN_TEST_ASSERT(proven_fs_write_file(g_heap, at("mta.txt"), proven_mem_view_from_u8(sv("MTA"))) == PROVEN_OK &&
+                               proven_fs_trash(g_heap, at("mta.txt"), NULL) == PROVEN_OK && !there("mta.txt"),
+                               "recycled from a thread in a multithreaded apartment", NULL);
+            co_uninit();
+        }
     } else {
         PROVEN_TEST_ASSERT(proven_fs_trash(g_heap, at("f.txt"), NULL) == PROVEN_ERR_UNSUPPORTED && there("f.txt"), "no bin: UNSUPPORTED, kept", NULL);
         PROVEN_TEST_INFO("the temporary directory is not on a fixed drive: the recycle check ran as a refusal");

@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** — **Proven C library v0.139.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.139.0/proven_c_lib-v0.139.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.139.0/proven_c_lib-manual-v0.139.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.139.0/proven_c_lib-manual-v0.139.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.139.0/proven_c_lib-manual-v0.139.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.139.0/proven_c_lib-manual-v0.139.0-ko-html.zip)
+[한국어](README.ko.md) | **English** — **Proven C library v0.140.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.140.0/proven_c_lib-v0.140.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.140.0/proven_c_lib-manual-v0.140.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.140.0/proven_c_lib-manual-v0.140.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.140.0/proven_c_lib-manual-v0.140.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.140.0/proven_c_lib-manual-v0.140.0-ko-html.zip)
 
 # Proven C library
 
@@ -18,7 +18,7 @@ Proven C began in order to bring three ideas in from the bottom up - allocators 
 
 > A seven-library C23 stack rebuilding the C library from the bottom up - built on one rule: **memory should know where it came from.**
 
-- Version: proven_c_lib-v0.139.0 | Standard: C23 | License: MIT | No dependencies beyond the C library
+- Version: proven_c_lib-v0.140.0 | Standard: C23 | License: MIT | No dependencies beyond the C library
 - Versions are semantic (`MAJOR.MINOR.PATCH` from v0.0.1, 2026-09-04); earlier `v26.MM.DDx` releases stay as published.
 
 ---

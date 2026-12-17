@@ -154,7 +154,11 @@ proven_result_u8str_t proven_fs_free_name(proven_allocator_t alloc, proven_u8str
  * handles before anything is created: the same file (one path, hard links, a link to it) is
  * PROVEN_ERR_INVALID_ARG, except under CLASH_RENAME_FREE, which copies it beside itself. The copy takes the source's permission bits and modification time,
  * is written under owner-only permissions until complete, and replaces an existing `dst` only by
- * rename (CLASH_OVERWRITE). Linux uses copy_file_range where the kernel allows it.
+ * rename (CLASH_OVERWRITE). Linux uses copy_file_range where the kernel allows it. Windows copies
+ * with CopyFileExW into the staging name, so alternate data streams (a download's Mark of the Web)
+ * and attributes come along and a network share can copy on the server; progress and cancel go
+ * through its callback, and where it cannot copy the bytes are read and written as elsewhere.
+ * The scoped form never uses CopyFileExW (it reopens by name) and copies the file's data only.
  * @return PROVEN_ERR_EXISTS (CLASH_FAIL), PROVEN_ERR_PERMISSION for a read-only `dst`,
  *         PROVEN_ERR_INVALID_STATE when `src` is not a regular file, PROVEN_ERR_NO_SPACE,
  *         PROVEN_ERR_CANCELLED, or the error of the step that failed.
@@ -246,12 +250,14 @@ proven_err_t proven_fs_has_trash(proven_allocator_t scratch, proven_u8str_view_t
 /**
  * @brief Move `path` to the OS trash, never showing UI and never deleting for good in its place.
  *
- * Windows: SHFileOperationW (shell32 loaded at run time) on a fixed drive, for paths shorter
- * than MAX_PATH. A file too large for the Recycle Bin makes Windows ask before deleting it; that
- * question is the one window this can show. Elsewhere: the freedesktop.org Trash Specification
+ * Windows: IFileOperation (ole32 and shell32 loaded at run time, on a thread of its own) on a
+ * fixed drive, for paths shorter than MAX_PATH, with no window. Where the shell would delete the
+ * item for good instead - a file too large for the Recycle Bin, a drive whose bin is turned off -
+ * the call is PROVEN_ERR_UNSUPPORTED and the item stays where it was. Elsewhere: the freedesktop.org Trash Specification
  * 1.0 home trash - the `.trashinfo` is created first with CREATE_NEW to reserve the name, then
  * the file is renamed into `files/`; the receipt's `backup_or_trash_path` is that path.
- * @return PROVEN_ERR_UNSUPPORTED, with `path` untouched, when proven_fs_has_trash says no.
+ * @return PROVEN_ERR_UNSUPPORTED, with `path` untouched, when proven_fs_has_trash says no, and on
+ *         Windows when the shell would delete it for good.
  */
 [[nodiscard]]
 proven_err_t proven_fs_trash(proven_allocator_t alloc, proven_u8str_view_t path, const proven_fs_op_opts_t *opts);

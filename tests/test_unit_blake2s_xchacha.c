@@ -201,6 +201,27 @@ int main(void) {
                            proven_verify_rsa(mv(n_, 256), mv(e_, 3), PROVEN_SIGN_RSA_PSS, PROVEN_HMAC_BLAKE2S, 32, mv(digest, 32), mv(sig, 256)) == PROVEN_ERR_INVALID_ARG &&
                            proven_verify_rsa(mv(n_, 256), mv(e_, 3), PROVEN_SIGN_RSA_PKCS1, PROVEN_HMAC_BLAKE2S, 32, mv(digest, 32), mv(sig, 256)) == PROVEN_ERR_INVALID_ARG,
                            "ECDSA's nonce and RSA PSS and PKCS #1 verification refuse BLAKE2s with INVALID_ARG", "");
+        {
+            /* A key object, and its SubjectPublicKeyInfo: the same digest signs and verifies with SHA-256, not BLAKE2s. */
+            proven_allocator_t heap = proven_heap_allocator();
+            proven_pkey_t *key = NULL;
+            proven_byte_t spki[160], dsig[PROVEN_SIGN_MAX_SIZE];
+            proven_size_t spki_len = 0, dlen = 0, blen = 7;
+            bool made = proven_pkey_from_ec(heap, PROVEN_PKEY_P256, mv(scalar, 32), &key) == PROVEN_OK &&
+                        proven_pkey_spki(key, mm(spki, sizeof spki), &spki_len) == PROVEN_OK;
+            PROVEN_TEST_ASSERT(made, "a P-256 key from a scalar, and its SubjectPublicKeyInfo", "");
+            PROVEN_TEST_ASSERT(made &&
+                               proven_pkey_sign(key, PROVEN_SIGN_ECDSA_RAW, PROVEN_HMAC_BLAKE2S, mv(digest, 32), (proven_rng_t){0},
+                                                mm(dsig, sizeof dsig), &blen) == PROVEN_ERR_INVALID_ARG && blen == 0 &&
+                               proven_pkey_sign(key, PROVEN_SIGN_ECDSA_RAW, PROVEN_HMAC_SHA256, mv(digest, 32), (proven_rng_t){0},
+                                                mm(dsig, sizeof dsig), &dlen) == PROVEN_OK && dlen == 64,
+                               "proven_pkey_sign refuses BLAKE2s and signs the same digest with SHA-256", "");
+            PROVEN_TEST_ASSERT(made &&
+                               proven_verify_spki(mv(spki, spki_len), PROVEN_SIGN_ECDSA_RAW, PROVEN_HMAC_SHA256, mv(digest, 32), mv(dsig, dlen)) == PROVEN_OK &&
+                               proven_verify_spki(mv(spki, spki_len), PROVEN_SIGN_ECDSA_RAW, PROVEN_HMAC_BLAKE2S, mv(digest, 32), mv(dsig, dlen)) == PROVEN_ERR_INVALID_ARG,
+                               "proven_verify_spki: SHA-256 verifies, BLAKE2s is INVALID_ARG", "");
+            proven_pkey_destroy(key);
+        }
         proven_byte_t dk[32];
         PROVEN_TEST_ASSERT(proven_pbkdf2(PROVEN_HMAC_BLAKE2S, mv("pw", 2), mv("salt", 4), 2, mm(dk, 32)) == PROVEN_OK,
                            "PBKDF2 takes it, as HKDF does", "");

@@ -18,6 +18,20 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.140.0] - 2026-12-17
+
+### Changed
+
+- `proven_fs_copy_file` on Windows copies with `CopyFileExW` into its staging name (D-103):
+  alternate data streams, such as a download's Mark of the Web, and file attributes now come with
+  the copy, and a network share can copy on the server. Staging, clash policies, progress, cancel
+  and the receipt are unchanged; where `CopyFileExW` cannot copy, the read/write loop still does.
+  `proven_fs_scope_copy_file`, `proven_fs_copy_tree` and `proven_fs_move` keep the loop.
+- `proven_fs_trash` on Windows goes through `IFileOperation` instead of `SHFileOperationW`
+  (D-103): it never shows a window, and where the shell would delete the item for good instead
+  of putting it in the Recycle Bin (a file too large for the bin) the call is
+  `PROVEN_ERR_UNSUPPORTED` with the item left in place. Before, Windows asked with a dialog.
+
 ## [0.139.0] - 2026-12-17
 
 ### Added

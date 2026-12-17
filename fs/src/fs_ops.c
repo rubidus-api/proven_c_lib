@@ -534,6 +534,7 @@ typedef struct {
     bool                        move_mode; /* a cross-volume move: copy everything, links as links */
     bool                        no_links;  /* a scoped destination: no link is made (one would count as skipped) */
     proven_u32                  rules;     /* the source scope's rules, 0 for a path */
+    bool                        native;    /* copy_file given two paths: the system's copy (Windows CopyFileExW) */
     void                       *buf;       /* OPS_BUF, allocated on first use */
 } ops_t;
 
@@ -638,6 +639,47 @@ typedef struct {
     proven_fs_obj_id_t  dst_id;
 } ops_copy_out_t;
 
+typedef struct { ops_t *c; proven_u64 before; proven_u64 size; } ops_native_t;
+
+/* The system counts every stream; the call counts the file's own bytes, so done stops at its size. */
+static bool ops_native_progress(void *ctx, uint64_t copied) {
+    ops_native_t *n = ctx;
+    n->c->done = n->before + (copied < n->size ? copied : n->size);
+    return ops_progress(n->c, false);
+}
+
+/*
+ * The system's copy of `in` into a fresh staging name for `res->name` in `dst` (Windows CopyFileExW,
+ * failing if the name exists, so no other file is written). `*used` false with PROVEN_OK: the system
+ * would not, nothing was made, and the caller copies through its loop.
+ */
+static proven_err_t ops_copy_native(ops_t *c, proven_file_t in, const proven_fs_stat_t *ist, proven_fs_dirh_t dst,
+                                    const ops_copy_out_t *res, proven_byte_t *stage, proven_size_t *stage_len,
+                                    bool *used) {
+    *used = false;
+    ops_native_t n = { .c = c, .before = c->done, .size = (proven_u64)ist->size };
+    for (int t = 0; t < OPS_STAGE_TRIES; ++t) {
+        *stage_len = ops_staging_name((proven_u8str_view_t){ .ptr = res->name, .size = res->name_len }, stage);
+        stage[*stage_len] = 0;
+        bool cancelled = false;
+        proven_sys_fs_open_result_t why = proven_sys_fs_copy_native(OPS_FILE_SYS(in), OPS_DIRH_SYS(dst),
+                                                                    (const char *)stage, ops_native_progress, &n,
+                                                                    &cancelled);
+        if (why == PROVEN_SYS_FS_OPEN_OK) { c->done = n.before + n.size; *used = true; return PROVEN_OK; }
+        if (why == PROVEN_SYS_FS_OPEN_EXISTS && !cancelled) continue;   /* someone's name: another */
+        /* Not ours to keep: whatever a failed or cancelled copy left under our fresh name goes. */
+        proven_u8str_view_t sv = { .ptr = stage, .size = *stage_len };
+        (void)proven_fs_set_attrs_at(dst, sv, PROVEN_FS_ATTR_READONLY, 0u);
+        (void)proven_fs_remove_at(dst, sv, PROVEN_FS_TYPE_FILE);
+        if (cancelled) return PROVEN_ERR_CANCELLED;
+        /* It reopens the source with its own sharing: a file another process holds open for
+         * writing is BUSY there, while the loop reads it through `in`, which shares everything. */
+        if (why == PROVEN_SYS_FS_OPEN_UNSUPPORTED || why == PROVEN_SYS_FS_OPEN_BUSY) { c->done = n.before; return PROVEN_OK; }
+        return proven_internal_ops_err(why);
+    }
+    return PROVEN_ERR_EXISTS;
+}
+
 /*
  * Copy the open file `in` (stat `ist`) to `dst_name` in `dst`: staging sibling, bytes, mode and
  * times, then a rename into place - no-replace unless CLASH_OVERWRITE found a file to replace.
@@ -679,9 +721,26 @@ static proven_err_t ops_copy_into(ops_t *c, proven_file_t in, const proven_fs_st
     /* The staging file: created new, owner-only on POSIX until it is complete. */
     proven_byte_t stage[PROVEN_PATH_NAME_MAX + 1];
     proven_size_t stage_len = 0;
+    proven_u64 before = c->done;
     proven_sys_file_handle_t sh = {0};
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_ERROR;
     bool opened = false;
+    bool native = false;
+    if (c->native) {
+        err = ops_copy_native(c, in, ist, dst, res, stage, &stage_len, &native);
+        if (!proven_is_ok(err)) return err;
+    }
+    if (native) {
+        /* The bytes are there; times, sync and identity through a handle of our own. */
+        if (ops_readonly(ist)) (void)proven_fs_set_attrs_at(dst, (proven_u8str_view_t){ .ptr = stage, .size = stage_len },
+                                                            PROVEN_FS_ATTR_READONLY, 0u);   /* copied with the file */
+        sh = proven_sys_fs_open_at(OPS_DIRH_SYS(dst), (const char *)stage, PROVEN_SYS_FS_WRITE, &why);
+        opened = why == PROVEN_SYS_FS_OPEN_OK;
+        if (!opened) {
+            (void)proven_fs_remove_at(dst, (proven_u8str_view_t){ .ptr = stage, .size = stage_len }, PROVEN_FS_TYPE_FILE);
+            return proven_internal_ops_err(why);
+        }
+    }
     for (int t = 0; t < OPS_STAGE_TRIES && !opened; ++t) {
         stage_len = ops_staging_name((proven_u8str_view_t){ .ptr = res->name, .size = res->name_len }, stage);
         stage[stage_len] = 0;
@@ -694,8 +753,7 @@ static proven_err_t ops_copy_into(ops_t *c, proven_file_t in, const proven_fs_st
     proven_file_t out = ops_file_wrap(sh);
     proven_u8str_view_t stage_v = { .ptr = stage, .size = stage_len };
 
-    proven_u64 before = c->done;
-    err = ops_pump(c, in, out, (proven_u64)ist->size);
+    if (!native) err = ops_pump(c, in, out, (proven_u64)ist->size);
     if (proven_is_ok(err) && !ops_progress(c, true)) err = PROVEN_ERR_CANCELLED;
     if (proven_is_ok(err)) {
         proven_err_t terr = proven_fs_set_times(out, ist->accessed_at, ist->accessed_ns, ist->modified_at, ist->modified_ns);
@@ -766,9 +824,10 @@ static proven_err_t ops_path_with_name(proven_allocator_t a, proven_u8str_view_t
 
 /* With the source open (or its error) and the destination's parent open: the copy and the receipt. */
 static proven_err_t ops_copy_file_run(proven_allocator_t alloc, const proven_fs_op_opts_t *o, proven_err_t err,
-                                      proven_file_t in, bool have_in, ops_ep_t *d, proven_u8str_view_t src_shown) {
+                                      proven_file_t in, bool have_in, ops_ep_t *d, proven_u8str_view_t src_shown,
+                                      bool native) {
     proven_fs_op_record_t rec = { .op = PROVEN_FS_OP_COPY_FILE, .src_path = src_shown, .dst_path = d->shown };
-    ops_t c = { .alloc = alloc, .o = o, .sync = (o->flags & PROVEN_FS_OP_SYNC) != 0 };
+    ops_t c = { .alloc = alloc, .o = o, .sync = (o->flags & PROVEN_FS_OP_SYNC) != 0, .native = native };
     ops_copy_out_t res = {0};
     proven_u8str_t final_path = {0};
     bool have_final = false;
@@ -823,7 +882,8 @@ proven_err_t proven_fs_copy_file(proven_allocator_t alloc, proven_u8str_view_t s
         err = r.err;
         if (proven_is_ok(err)) { in = r.value; have_in = true; }
     }
-    err = ops_copy_file_run(alloc, o, err, in, have_in, &d, src);
+    /* Two paths: the system may copy (it reopens them by name - nothing a path did not already allow). */
+    err = ops_copy_file_run(alloc, o, err, in, have_in, &d, src, true);
     ops_ep_close(&d);
     return err;
 }
@@ -848,7 +908,8 @@ proven_err_t proven_fs_scope_copy_file(proven_allocator_t alloc, const proven_fs
         err = r.err;
         if (proven_is_ok(err)) { in = r.value; have_in = true; }
     }
-    err = ops_copy_file_run(alloc, o, err, in, have_in, &d, src_rel);
+    /* Scopes: the copy stays under the handles (a name reopened could lead out of the scope). */
+    err = ops_copy_file_run(alloc, o, err, in, have_in, &d, src_rel, false);
     ops_ep_close(&d);
     return ops_deny_err(deny, err);
 }

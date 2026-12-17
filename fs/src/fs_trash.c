@@ -2,7 +2,8 @@
 /*
  * The OS trash for proven/fs_ops.h (RFC-0078 phase 4; its own translation unit, D-101 Q5-a).
  *
- * Windows: the shell's Recycle Bin through SHFileOperationW, loaded at run time (fs/platform).
+ * Windows: the shell's Recycle Bin through IFileOperation, loaded at run time (fs/platform); an item
+ * the shell would delete for good instead is refused and left in place (D-103).
  * Elsewhere: the freedesktop.org Trash Specification 1.0 home trash, $XDG_DATA_HOME/Trash:
  *   - the `info/<name>.trashinfo` is created first with CREATE_NEW, which reserves the name;
  *   - then the item is renamed into `files/<name>` (never copied: another file system is refused);

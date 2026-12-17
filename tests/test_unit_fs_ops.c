@@ -7,6 +7,7 @@
 
 #if defined(_WIN32) || defined(_WIN64)
 #define T_WIN 1
+#include <windows.h>   /* an alternate data stream, which proven's paths do not name */
 #else
 #define T_WIN 0
 #include <sys/stat.h>   /* mkfifo: a file no copy can carry */
@@ -73,6 +74,34 @@ static bool cancel_after_first(void *ctx, proven_u64 done, proven_u64 total) {
     ++*calls;
     return done < 1024u * 1024u;
 }
+
+typedef struct { int calls; proven_u64 done, total; } last_t;
+
+static bool remember_last(void *ctx, proven_u64 done, proven_u64 total) {
+    last_t *l = (last_t *)ctx;
+    ++l->calls;
+    l->done = done;
+    l->total = total;
+    return true;
+}
+
+#if T_WIN
+/* Write or read the stream `stream` of the file `rel` (Windows only). */
+static bool stream_io(const char *rel, const char *stream, char *text, DWORD cap, bool write) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/%s:%s", g_root, rel, stream);
+    wchar_t w[1200];
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1200) <= 0) return false;
+    HANDLE h = CreateFileW(w, write ? GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ, NULL,
+                           write ? CREATE_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    BOOL ok = write ? WriteFile(h, text, (DWORD)strlen(text), &n, NULL) : ReadFile(h, text, cap - 1, &n, NULL);
+    CloseHandle(h);
+    if (ok && !write) text[n] = 0;
+    return ok != 0;
+}
+#endif
 
 int main(void) {
     g_heap = proven_heap_allocator();
@@ -240,7 +269,36 @@ int main(void) {
         PROVEN_TEST_ASSERT(proven_fs_copy_file(g_heap, at("c/big.bin"), at("c/big2.bin"), NULL) == PROVEN_OK, "uncancelled copy of 3 MiB", NULL);
         proven_fs_stat_t st;
         PROVEN_TEST_ASSERT(proven_fs_stat(g_heap, at("c/big2.bin"), &st) == PROVEN_OK && st.size == big, "full size", NULL);
+        last_t last = {0};
+        o = (proven_fs_op_opts_t){ .progress = remember_last, .progress_ctx = &last };
+        PROVEN_TEST_ASSERT(proven_fs_copy_file(g_heap, at("c/big.bin"), at("c/big3.bin"), &o) == PROVEN_OK &&
+                           last.calls >= 1 && last.done == big && last.total == big, "the last progress call: done equals total", NULL);
     }
+#if T_WIN
+    {
+        /* CopyFileExW (D-103): another stream of the file - a download's Mark of the Web - comes along. */
+        char text[64] = "ZONE3";
+        PROVEN_TEST_ASSERT(put("c/ads.txt", "MAIN") && stream_io("c/ads.txt", "pv.mark", text, sizeof text, true),
+                           "a file with a second stream", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_copy_file(g_heap, at("c/ads.txt"), at("c/ads2.txt"), NULL) == PROVEN_OK && has("c/ads2.txt", "MAIN"),
+                           "copied", NULL);
+        text[0] = 0;
+        PROVEN_TEST_ASSERT(stream_io("c/ads2.txt", "pv.mark", text, sizeof text, false) && strcmp(text, "ZONE3") == 0,
+                           "the second stream came with it", NULL);
+        /* A read-only source: the copy is read-only too, and nothing is left under a staging name. */
+        PROVEN_TEST_ASSERT(put("c/rosrc.txt", "FIXED") && proven_fs_chmod(g_heap, at("c/rosrc.txt"), (proven_fs_perms_t)0444) == PROVEN_OK,
+                           "a read-only source", NULL);
+        o = (proven_fs_op_opts_t){ .flags = PROVEN_FS_OP_SYNC };
+        PROVEN_TEST_ASSERT(proven_fs_copy_file(g_heap, at("c/rosrc.txt"), at("c/rodst.txt"), &o) == PROVEN_OK && has("c/rodst.txt", "FIXED"),
+                           "copied, synced", NULL);
+        proven_fs_stat_t a, b;
+        PROVEN_TEST_ASSERT(proven_fs_stat(g_heap, at("c/rosrc.txt"), &a) == PROVEN_OK && proven_fs_stat(g_heap, at("c/rodst.txt"), &b) == PROVEN_OK &&
+                           (b.attrs & PROVEN_FS_ATTR_READONLY) && a.modified_at == b.modified_at && !has_staging("c"),
+                           "read-only and its time kept; no staging file", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_chmod(g_heap, at("c/rosrc.txt"), (proven_fs_perms_t)0644) == PROVEN_OK &&
+                           proven_fs_chmod(g_heap, at("c/rodst.txt"), (proven_fs_perms_t)0644) == PROVEN_OK, "writable again", NULL);
+    }
+#endif
     PROVEN_TEST_ASSERT(proven_fs_copy_file(g_heap, at("c"), at("c/x"), NULL) == PROVEN_ERR_INVALID_STATE, "a directory is not a file", NULL);
     o = (proven_fs_op_opts_t){ .out_rec = &rec };   /* no rec_alloc */
     PROVEN_TEST_ASSERT(proven_fs_copy_file(g_heap, at("c/src.txt"), at("c/y"), &o) == PROVEN_ERR_INVALID_ARG && !exists("c/y"),

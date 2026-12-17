@@ -701,6 +701,23 @@ proven_sys_fs_open_result_t proven_sys_fs_on_disk_size(const char *path, uint64_
 proven_sys_fs_open_result_t proven_sys_fs_copy_range(proven_sys_file_handle_t in, proven_sys_file_handle_t out,
                                                      size_t max, size_t *copied);
 
+/** Asked during a native copy with the bytes copied so far (every stream); false cancels it. */
+typedef bool (*proven_sys_fs_copy_progress_fn)(void *ctx, uint64_t copied);
+
+/**
+ * Windows: CopyFileExW from the file `in` is open on to the new file `name` in `dir`, refused when
+ * `name` exists (COPY_FILE_FAIL_IF_EXISTS) - alternate streams, attributes and a server-side copy
+ * kept. Both paths come from the open handles (GetFinalPathNameByHandleW); the call reopens them by
+ * name, so it is meant for callers that were given paths. A cancel from `progress` returns ERROR
+ * with `*cancelled` set and nothing left at `name`. UNSUPPORTED where the handles have no path the
+ * call can use or the file system refuses the copy before writing (the caller copies itself), and
+ * everywhere but Windows.
+ */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_copy_native(proven_sys_file_handle_t in, proven_sys_dirh_t dir,
+                                                      const char *name, proven_sys_fs_copy_progress_fn progress,
+                                                      void *ctx, bool *cancelled);
+
 /**
  * Windows ReplaceFileW(target, replacement, backup): afterwards `target` holds the replacement and
  * `backup` the old target. A failure that left the old target under `backup` is rolled back here.
@@ -714,7 +731,8 @@ proven_sys_fs_open_result_t proven_sys_fs_replace_keeping(const char *target, co
 [[nodiscard]]
 proven_sys_fs_open_result_t proven_sys_fs_trash_supported(const char *path, bool *out);
 
-/** Windows: send `path` to the Recycle Bin with no UI (SHFileOperationW, loaded at run time). UNSUPPORTED elsewhere. */
+/** Windows: send `path` to the Recycle Bin with no UI (IFileOperation, loaded at run time); UNSUPPORTED, the item
+ *  left in place, where it would be deleted for good instead. UNSUPPORTED elsewhere. */
 [[nodiscard]]
 proven_sys_fs_open_result_t proven_sys_fs_trash_path(const char *path);
 

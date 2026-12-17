@@ -3788,12 +3788,80 @@ proven_sys_fs_open_result_t proven_sys_fs_on_disk_size(const char *path, uint64_
 /* ---- File operations (RFC-0078 phase 4, proven/fs_ops.h) ---- */
 #if defined(_WIN32) || defined(_WIN64)
 #include <shellapi.h>
+#include <shobjidl.h>
 
 proven_sys_fs_open_result_t proven_sys_fs_copy_range(proven_sys_file_handle_t in, proven_sys_file_handle_t out,
                                                      size_t max, size_t *copied) {
     (void)in; (void)out; (void)max;
     if (copied) *copied = 0;
     return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+}
+
+/* The handle's path for a call that takes one, \\?\ kept (long paths and literal names): the DOS
+ * form, else the volume GUID form; `tail` (wide, may be NULL) is joined with a backslash. */
+static wchar_t *pv_handle_wpath(HANDLE h, const wchar_t *tail) {
+    static const DWORD kinds[2] = { FILE_NAME_NORMALIZED | VOLUME_NAME_DOS, FILE_NAME_NORMALIZED | VOLUME_NAME_GUID };
+    const size_t tl = tail ? wcslen(tail) : 0;
+    for (int k = 0; k < 2; ++k) {
+        const DWORD need = GetFinalPathNameByHandleW(h, NULL, 0, kinds[k]);
+        if (need == 0) continue;
+        wchar_t *w = HeapAlloc(GetProcessHeap(), 0, ((size_t)need + tl + 2) * sizeof(wchar_t));
+        if (!w) return NULL;
+        const DWORD got = GetFinalPathNameByHandleW(h, w, need + 1, kinds[k]);
+        if (got == 0 || got > need) { HeapFree(GetProcessHeap(), 0, w); continue; }
+        size_t n = got;
+        if (tail) {
+            if (n > 0 && w[n - 1] != L'\\') w[n++] = L'\\';
+            for (size_t i = 0; i < tl; ++i) w[n++] = tail[i];
+        }
+        w[n] = 0;
+        return w;
+    }
+    return NULL;
+}
+
+typedef struct { proven_sys_fs_copy_progress_fn fn; void *ctx; bool *cancelled; } pv_copy_cb_t;
+
+static DWORD CALLBACK pv_copy_progress(LARGE_INTEGER total, LARGE_INTEGER done, LARGE_INTEGER stream_size,
+                                       LARGE_INTEGER stream_done, DWORD stream, DWORD reason, HANDLE src,
+                                       HANDLE dst, LPVOID data) {
+    (void)total; (void)stream_size; (void)stream_done; (void)stream; (void)reason; (void)src; (void)dst;
+    pv_copy_cb_t *cb = data;
+    if (cb->fn && !cb->fn(cb->ctx, (uint64_t)done.QuadPart)) {
+        *cb->cancelled = true;
+        return PROGRESS_CANCEL;   /* the copy stops and CopyFileExW removes what it made */
+    }
+    return PROGRESS_CONTINUE;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_copy_native(proven_sys_file_handle_t in, proven_sys_dirh_t dir,
+                                                      const char *name, proven_sys_fs_copy_progress_fn progress,
+                                                      void *ctx, bool *cancelled) {
+    bool dummy = false;
+    if (!cancelled) cancelled = &dummy;
+    *cancelled = false;
+    if (!in.handle || !dir.handle || !name || !*name) return PROVEN_SYS_FS_OPEN_ERROR;
+    wchar_t *wname = utf8_to_wide_plain(name);
+    if (!wname) return PROVEN_SYS_FS_OPEN_ERROR;
+    wchar_t *wsrc = pv_handle_wpath((HANDLE)in.handle, NULL);
+    wchar_t *wdst = pv_handle_wpath((HANDLE)dir.handle, wname);
+    HeapFree(GetProcessHeap(), 0, wname);
+    proven_sys_fs_open_result_t res = PROVEN_SYS_FS_OPEN_UNSUPPORTED;   /* no usable path: copy by hand */
+    if (wsrc && wdst) {
+        pv_copy_cb_t cb = { .fn = progress, .ctx = ctx, .cancelled = cancelled };
+        BOOL cancel_flag = FALSE;
+        if (CopyFileExW(wsrc, wdst, pv_copy_progress, &cb, &cancel_flag, COPY_FILE_FAIL_IF_EXISTS)) {
+            res = PROVEN_SYS_FS_OPEN_OK;
+        } else {
+            const DWORD e = GetLastError();
+            if (*cancelled || e == ERROR_REQUEST_ABORTED) { *cancelled = true; res = PROVEN_SYS_FS_OPEN_ERROR; }
+            else if (e == ERROR_NOT_SUPPORTED || e == ERROR_INVALID_FUNCTION) res = PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+            else res = path_refusal(e);
+        }
+    }
+    if (wsrc) HeapFree(GetProcessHeap(), 0, wsrc);
+    if (wdst) HeapFree(GetProcessHeap(), 0, wdst);
+    return res;
 }
 
 proven_sys_fs_open_result_t proven_sys_fs_replace_keeping(const char *target, const char *replacement,
@@ -3852,21 +3920,190 @@ proven_sys_fs_open_result_t proven_sys_fs_trash_supported(const char *path, bool
     return PROVEN_SYS_FS_OPEN_OK;
 }
 
-typedef int (WINAPI *pv_SHFileOperationW_t)(LPSHFILEOPSTRUCTW);
-static pv_SHFileOperationW_t pv_SHFileOperationW;
-static INIT_ONCE pv_shfileop_once = INIT_ONCE_STATIC_INIT;
+/*
+ * The Recycle Bin through IFileOperation (D-103 decision 1): no window, and never a delete for
+ * good. The shell tells the progress sink, before each delete, whether the item goes to the bin
+ * (TSF_DELETE_RECYCLE_IF_POSSIBLE); where it would not - a file too large for the bin, a drive
+ * whose bin is off - the sink aborts, and the item stays where it was. COM is reached at run
+ * time (ole32 and shell32 are loaded, not linked), on a thread of its own with a single-threaded
+ * apartment, as IFileOperation asks, so the caller's thread keeps whatever COM state it had.
+ */
+typedef HRESULT (WINAPI *pv_CoInitializeEx_t)(LPVOID, DWORD);
+typedef void    (WINAPI *pv_CoUninitialize_t)(void);
+typedef HRESULT (WINAPI *pv_CoCreateInstance_t)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);
+typedef HRESULT (WINAPI *pv_SHCreateItemFromParsingName_t)(PCWSTR, IBindCtx *, REFIID, void **);
+static struct {
+    pv_CoInitializeEx_t init;
+    pv_CoUninitialize_t uninit;
+    pv_CoCreateInstance_t create;
+    pv_SHCreateItemFromParsingName_t item;
+} pv_com;
+static INIT_ONCE pv_com_once = INIT_ONCE_STATIC_INIT;
 
-static BOOL CALLBACK pv_shfileop_load(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+static BOOL CALLBACK pv_com_load(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
+    HMODULE ole = LoadLibraryW(L"ole32.dll");
     HMODULE sh = LoadLibraryW(L"shell32.dll");
-    if (sh) pv_SHFileOperationW = (pv_SHFileOperationW_t)(void *)GetProcAddress(sh, "SHFileOperationW");
+    if (ole && sh) {
+        pv_com.init = (pv_CoInitializeEx_t)(void *)GetProcAddress(ole, "CoInitializeEx");
+        pv_com.uninit = (pv_CoUninitialize_t)(void *)GetProcAddress(ole, "CoUninitialize");
+        pv_com.create = (pv_CoCreateInstance_t)(void *)GetProcAddress(ole, "CoCreateInstance");
+        pv_com.item = (pv_SHCreateItemFromParsingName_t)(void *)GetProcAddress(sh, "SHCreateItemFromParsingName");
+    }
     return TRUE;
+}
+
+/* Our own copies, so nothing links uuid.lib. */
+static const GUID pv_CLSID_FileOperation = { 0x3ad05575, 0x8857, 0x4850, { 0x92, 0x77, 0x11, 0xb8, 0x5b, 0xdb, 0x8e, 0x09 } };
+static const GUID pv_IID_IFileOperation  = { 0x947aab5f, 0x0a5c, 0x4c13, { 0xb4, 0xd6, 0x4b, 0xf7, 0x83, 0x6f, 0xc9, 0xf8 } };
+static const GUID pv_IID_IShellItem      = { 0x43826d1e, 0xe718, 0x42ee, { 0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe } };
+static const GUID pv_IID_IFileOperationProgressSink = { 0x04b0f1a7, 0x9490, 0x44bc, { 0x96, 0xe1, 0x42, 0x96, 0xa3, 0x12, 0x52, 0xe2 } };
+static const GUID pv_IID_IUnknown        = { 0x00000000, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+
+typedef struct {
+    IFileOperationProgressSink iface;   /* first: the sink pointer is the struct's */
+    bool refused;                       /* a delete that would not go to the bin was aborted */
+    bool posted;                        /* PostDeleteItem came */
+    bool recycled;                      /* with the item now in the bin (NULL when deleted outright) */
+    HRESULT hr_delete;                  /* and what it said */
+} pv_sink_t;
+
+static HRESULT STDMETHODCALLTYPE pv_sink_qi(IFileOperationProgressSink *This, REFIID riid, void **out) {
+    if (IsEqualGUID(riid, &pv_IID_IUnknown) || IsEqualGUID(riid, &pv_IID_IFileOperationProgressSink)) {
+        *out = This;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+/* The sink lives on the calling frame for the whole operation: counting is not needed. */
+static ULONG STDMETHODCALLTYPE pv_sink_ref(IFileOperationProgressSink *This) { (void)This; return 1; }
+static HRESULT STDMETHODCALLTYPE pv_sink_ok(IFileOperationProgressSink *This) { (void)This; return S_OK; }
+static HRESULT STDMETHODCALLTYPE pv_sink_finish(IFileOperationProgressSink *This, HRESULT hr) { (void)This; (void)hr; return S_OK; }
+static HRESULT STDMETHODCALLTYPE pv_sink_pre_rename(IFileOperationProgressSink *This, DWORD f, IShellItem *i, LPCWSTR n) {
+    (void)This; (void)f; (void)i; (void)n; return S_OK;   /* none queued; recycling is reported as a delete */
+}
+static HRESULT STDMETHODCALLTYPE pv_sink_post_rename(IFileOperationProgressSink *This, DWORD f, IShellItem *i, LPCWSTR n,
+                                                     HRESULT hr, IShellItem *c) {
+    (void)This; (void)f; (void)i; (void)n; (void)hr; (void)c; return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE pv_sink_pre_move(IFileOperationProgressSink *This, DWORD f, IShellItem *i, IShellItem *d,
+                                                  LPCWSTR n) {
+    (void)This; (void)f; (void)i; (void)d; (void)n; return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE pv_sink_post_move(IFileOperationProgressSink *This, DWORD f, IShellItem *i, IShellItem *d,
+                                                   LPCWSTR n, HRESULT hr, IShellItem *c) {
+    (void)This; (void)f; (void)i; (void)d; (void)n; (void)hr; (void)c; return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE pv_sink_pre_copy(IFileOperationProgressSink *This, DWORD f, IShellItem *i, IShellItem *d,
+                                                  LPCWSTR n) {
+    (void)This; (void)f; (void)i; (void)d; (void)n; return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE pv_sink_post_copy(IFileOperationProgressSink *This, DWORD f, IShellItem *i, IShellItem *d,
+                                                   LPCWSTR n, HRESULT hr, IShellItem *c) {
+    (void)This; (void)f; (void)i; (void)d; (void)n; (void)hr; (void)c; return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE pv_sink_pre_delete(IFileOperationProgressSink *This, DWORD flags, IShellItem *item) {
+    (void)item;
+    pv_sink_t *s = (pv_sink_t *)This;
+    if (!(flags & TSF_DELETE_RECYCLE_IF_POSSIBLE)) {   /* it would be gone for good */
+        s->refused = true;
+        return E_ABORT;
+    }
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE pv_sink_post_delete(IFileOperationProgressSink *This, DWORD flags, IShellItem *item,
+                                                     HRESULT hr, IShellItem *made) {
+    (void)flags; (void)item;
+    pv_sink_t *s = (pv_sink_t *)This;
+    s->posted = true;
+    s->recycled = made != NULL;
+    s->hr_delete = hr;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE pv_sink_pre_new(IFileOperationProgressSink *This, DWORD f, IShellItem *d, LPCWSTR n) {
+    (void)This; (void)f; (void)d; (void)n; return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE pv_sink_post_new(IFileOperationProgressSink *This, DWORD f, IShellItem *d, LPCWSTR n,
+                                                  LPCWSTR t, DWORD a, HRESULT hr, IShellItem *i) {
+    (void)This; (void)f; (void)d; (void)n; (void)t; (void)a; (void)hr; (void)i; return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE pv_sink_progress(IFileOperationProgressSink *This, UINT total, UINT so_far) {
+    (void)This; (void)total; (void)so_far; return S_OK;
+}
+
+static IFileOperationProgressSinkVtbl pv_sink_vtbl = {
+    pv_sink_qi, pv_sink_ref, pv_sink_ref,
+    pv_sink_ok, pv_sink_finish,
+    pv_sink_pre_rename, pv_sink_post_rename,
+    pv_sink_pre_move, pv_sink_post_move,
+    pv_sink_pre_copy, pv_sink_post_copy,
+    pv_sink_pre_delete, pv_sink_post_delete,
+    pv_sink_pre_new, pv_sink_post_new,
+    pv_sink_progress, pv_sink_ok, pv_sink_ok, pv_sink_ok,
+};
+
+typedef struct { const wchar_t *path; proven_sys_fs_open_result_t res; } pv_trash_job_t;
+
+/* The copy engine's own codes (sherrors.h), by value. */
+#define PV_CE_REQUIRES_ELEVATION     ((HRESULT)0x80270002L)
+#define PV_CE_ACCESS_DENIED_SRC      ((HRESULT)0x80270021L)
+#define PV_CE_SHARING_VIOLATION_SRC  ((HRESULT)0x80270027L)
+#define PV_CE_RECYCLE_BIN_NOT_FOUND  ((HRESULT)0x8027003AL)
+
+static proven_sys_fs_open_result_t pv_hr_reason(HRESULT hr) {
+    if (HRESULT_FACILITY(hr) == FACILITY_WIN32) return path_refusal((DWORD)HRESULT_CODE(hr));
+    if (hr == E_ACCESSDENIED || hr == PV_CE_ACCESS_DENIED_SRC || hr == PV_CE_REQUIRES_ELEVATION) return PROVEN_SYS_FS_OPEN_DENIED;
+    if (hr == PV_CE_SHARING_VIOLATION_SRC) return PROVEN_SYS_FS_OPEN_BUSY;
+    if (hr == PV_CE_RECYCLE_BIN_NOT_FOUND) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+    return PROVEN_SYS_FS_OPEN_ERROR;
+}
+
+static DWORD WINAPI pv_trash_thread(LPVOID arg) {
+    pv_trash_job_t *job = arg;
+    job->res = PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+    const HRESULT hi = pv_com.init(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(hi)) return 0;   /* a new thread has no apartment yet: this is the system refusing COM */
+    IFileOperation *op = NULL;
+    IShellItem *item = NULL;
+    pv_sink_t sink = { .iface = { .lpVtbl = &pv_sink_vtbl } };
+    HRESULT hr = pv_com.create(&pv_CLSID_FileOperation, NULL, CLSCTX_ALL, &pv_IID_IFileOperation, (void **)&op);
+    if (SUCCEEDED(hr)) {
+        /* No FOF_WANTNUKEWARNING: the sink, not a dialog, answers a delete that would not be undone. */
+        hr = op->lpVtbl->SetOperationFlags(op, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI |
+                                               FOF_NOCONFIRMMKDIR | FOFX_EARLYFAILURE);
+        if (SUCCEEDED(hr)) {
+            hr = pv_com.item(job->path, NULL, &pv_IID_IShellItem, (void **)&item);
+            if (FAILED(hr)) job->res = pv_hr_reason(hr);
+        }
+        if (SUCCEEDED(hr)) hr = op->lpVtbl->DeleteItem(op, item, &sink.iface);
+        if (SUCCEEDED(hr)) {
+            hr = op->lpVtbl->PerformOperations(op);
+            BOOL aborted = FALSE;
+            (void)op->lpVtbl->GetAnyOperationsAborted(op, &aborted);
+            const DWORD a = GetFileAttributesW(job->path);
+            if (sink.refused) {
+                /* It would not have gone to the bin: left in place. */
+                job->res = a != INVALID_FILE_ATTRIBUTES ? PROVEN_SYS_FS_OPEN_UNSUPPORTED : PROVEN_SYS_FS_OPEN_ERROR;
+            } else if (SUCCEEDED(hr) && !aborted && (!sink.posted || SUCCEEDED(sink.hr_delete))) {
+                /* Gone, and the shell named the item it put in the bin; gone without one would be
+                 * a delete for good the sink did not see coming - an error, never OK. */
+                job->res = a == INVALID_FILE_ATTRIBUTES && sink.recycled ? PROVEN_SYS_FS_OPEN_OK : PROVEN_SYS_FS_OPEN_ERROR;
+            } else {
+                job->res = pv_hr_reason(sink.posted && FAILED(sink.hr_delete) ? sink.hr_delete : hr);
+            }
+        }
+    }
+    if (item) item->lpVtbl->Release(item);
+    if (op) op->lpVtbl->Release(op);
+    pv_com.uninit();
+    return 0;
 }
 
 proven_sys_fs_open_result_t proven_sys_fs_trash_path(const char *path) {
     if (!path) return PROVEN_SYS_FS_OPEN_ERROR;
-    (void)InitOnceExecuteOnce(&pv_shfileop_once, pv_shfileop_load, NULL, NULL);
-    if (!pv_SHFileOperationW) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+    (void)InitOnceExecuteOnce(&pv_com_once, pv_com_load, NULL, NULL);
+    if (!pv_com.init || !pv_com.uninit || !pv_com.create || !pv_com.item) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
     wchar_t *w = utf8_to_wide_alloc(path);
     if (!w) return PROVEN_SYS_FS_OPEN_ERROR;
     wchar_t root[4];
@@ -3881,35 +4118,14 @@ proven_sys_fs_open_result_t proven_sys_fs_trash_path(const char *path) {
         HeapFree(GetProcessHeap(), 0, w);
         return path_refusal(e);
     }
-    wchar_t list[MAX_PATH + 2];
-    memcpy(list, plain, n * sizeof(wchar_t));
-    list[n] = 0;
-    list[n + 1] = 0;   /* the list ends in two NULs */
-    SHFILEOPSTRUCTW op;
-    memset(&op, 0, sizeof op);
-    op.hwnd = NULL;
-    op.wFunc = FO_DELETE;
-    op.pFrom = list;
-    /* ALLOWUNDO puts it in the Recycle Bin. WANTNUKEWARNING: where the shell would delete it for
-     * good instead (a file too large for the bin) it asks rather than doing that unasked. */
-    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING;
-    int rc = pv_SHFileOperationW(&op);
-    proven_sys_fs_open_result_t res;
-    if (rc == 0 && !op.fAnyOperationsAborted) {
-        res = GetFileAttributesW(plain) == INVALID_FILE_ATTRIBUTES ? PROVEN_SYS_FS_OPEN_OK : PROVEN_SYS_FS_OPEN_ERROR;
-    } else if (rc == 0) {
-        res = PROVEN_SYS_FS_OPEN_DENIED;          /* the user said no to the shell's question */
-    } else if (rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND || rc == 0x7C /* DE_INVALIDFILES */) {
-        res = PROVEN_SYS_FS_OPEN_NOT_FOUND;
-    } else if (rc == ERROR_ACCESS_DENIED || rc == 0x78 /* DE_ACCESSDENIEDSRC */) {
-        res = PROVEN_SYS_FS_OPEN_DENIED;
-    } else if (rc == ERROR_SHARING_VIOLATION || rc == 0x20) {
-        res = PROVEN_SYS_FS_OPEN_BUSY;
-    } else {
-        res = PROVEN_SYS_FS_OPEN_ERROR;
+    pv_trash_job_t job = { .path = plain, .res = PROVEN_SYS_FS_OPEN_ERROR };
+    HANDLE t = CreateThread(NULL, 0, pv_trash_thread, &job, 0, NULL);
+    if (t) {
+        (void)WaitForSingleObject(t, INFINITE);
+        CloseHandle(t);
     }
     HeapFree(GetProcessHeap(), 0, w);
-    return res;
+    return job.res;
 }
 
 bool proven_sys_fs_local_time_text(char out[20]) {
@@ -3937,6 +4153,14 @@ proven_sys_fs_open_result_t proven_sys_fs_link_at(proven_sys_dirh_t from, const 
 }
 
 #else /* POSIX */
+
+proven_sys_fs_open_result_t proven_sys_fs_copy_native(proven_sys_file_handle_t in, proven_sys_dirh_t dir,
+                                                      const char *name, proven_sys_fs_copy_progress_fn progress,
+                                                      void *ctx, bool *cancelled) {
+    (void)in; (void)dir; (void)name; (void)progress; (void)ctx;
+    if (cancelled) *cancelled = false;
+    return PROVEN_SYS_FS_OPEN_UNSUPPORTED;   /* the copy loop: copy_file_range, then read and write */
+}
 
 proven_sys_fs_open_result_t proven_sys_fs_copy_range(proven_sys_file_handle_t in, proven_sys_file_handle_t out,
                                                      size_t max, size_t *copied) {
