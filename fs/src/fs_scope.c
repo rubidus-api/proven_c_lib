@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/fs_scope.h"
+#include "fs_scope_internal.h"
 #include "../platform/proven_sys_fs.h"
 #include "proven/utf.h"
 #include "proven/memory.h"
@@ -1527,5 +1528,59 @@ proven_err_t proven_fs_sandbox_resolve(const proven_fs_sandbox_t *sb, proven_u8s
     }
     *out_scope_index = best_idx;
     *out_rel_path = rel_out.value;
+    return PROVEN_OK;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* for the scoped forms of fs_ops.h (fs_scope_internal.h)                                      */
+/* ------------------------------------------------------------------------------------------ */
+
+proven_err_t proven_internal_scope_caps(const proven_fs_scope_t *scope, proven_u32 caps, proven_fs_deny_reason_t *deny) {
+    if (!scope || !SCOPE_DIRH_OK(scope->root)) {
+        set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
+        return PROVEN_ERR_INVALID_ARG;
+    }
+    if ((scope->policy.allow_caps & caps) != caps) {
+        set_deny(deny, PROVEN_FS_DENY_CAPABILITY, PROVEN_ERR_PERMISSION);
+        return PROVEN_ERR_PERMISSION;
+    }
+    return PROVEN_OK;
+}
+
+proven_err_t proven_internal_scope_parent(const proven_fs_scope_t *scope, proven_u8str_view_t rel, proven_u32 caps,
+                                          proven_fs_dirh_t *parent, proven_byte_t *leaf, proven_size_t *leaf_len,
+                                          proven_fs_deny_reason_t *deny) {
+    set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_OK);
+    proven_err_t e = proven_internal_scope_caps(scope, caps, deny);
+    if (!proven_is_ok(e)) return e;
+    scope_seg_t segs[SCOPE_DEPTH_LIMIT];
+    proven_size_t nseg = 0;
+    e = parse_rel_segments(rel, scope->policy.rules, segs, &nseg, deny);
+    if (!proven_is_ok(e)) return e;
+    if (nseg == 0) {
+        set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
+        return PROVEN_ERR_INVALID_ARG;
+    }
+    proven_sys_dirh_t d = {0};
+    e = descend_to_parent(scope, segs, nseg - 1u, &d, deny);
+    if (!proven_is_ok(e)) return e;
+    if (nseg == 1u) {
+        e = check_dirh_rules(scope, d, NULL, deny);
+        if (!proven_is_ok(e)) { proven_sys_fs_dirh_close(d); return e; }
+    }
+    const scope_seg_t *lf = &segs[nseg - 1u];
+    e = precheck_leaf_stat(scope, d, lf, false, deny);
+    if (proven_is_ok(e) && (scope->policy.rules & PROVEN_FS_RULE_NO_CROSS_MOUNT)) {
+        proven_sys_fs_stat_t st = {0};
+        if (proven_sys_fs_stat_at(d, lf->c, &st) == PROVEN_SYS_FS_STAT_OK && !st.is_link && !leaf_on_parent_volume(d, &st)) {
+            set_deny(deny, PROVEN_FS_DENY_CROSS_MOUNT, PROVEN_ERR_PERMISSION);
+            e = PROVEN_ERR_PERMISSION;
+        }
+    }
+    if (!proven_is_ok(e)) { proven_sys_fs_dirh_close(d); return e; }
+    for (proven_size_t i = 0; i < lf->len; ++i) leaf[i] = (proven_byte_t)lf->c[i];
+    leaf[lf->len] = 0;
+    *leaf_len = lf->len;
+    *parent = dirh_from_sys(d);
     return PROVEN_OK;
 }

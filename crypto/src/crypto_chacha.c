@@ -332,6 +332,27 @@ static void cc_aead_tag(const proven_byte_t key[32], const proven_byte_t nonce[1
     proven_crypto_poly1305_final(&st, tag);
 }
 
+/* HChaCha20 (draft-irtf-cfrg-xchacha section 2.2): the ChaCha20 rounds over the key and a
+ * 16-byte input, without the final addition of the input, keeping words 0..3 and 12..15. */
+void proven_crypto_hchacha20(const proven_byte_t key[32], const proven_byte_t in[16], proven_byte_t out[32]) {
+    proven_u32 x[16];
+    x[0] = 0x61707865u; x[1] = 0x3320646eu; x[2] = 0x79622d32u; x[3] = 0x6b206574u;
+    for (int i = 0; i < 8; ++i) x[4 + i] = cc_load32(key + 4 * i);
+    for (int i = 0; i < 4; ++i) x[12 + i] = cc_load32(in + 4 * i);
+    for (int i = 0; i < 10; ++i) {
+        CC_QR(x[0], x[4], x[8], x[12]);
+        CC_QR(x[1], x[5], x[9], x[13]);
+        CC_QR(x[2], x[6], x[10], x[14]);
+        CC_QR(x[3], x[7], x[11], x[15]);
+        CC_QR(x[0], x[5], x[10], x[15]);
+        CC_QR(x[1], x[6], x[11], x[12]);
+        CC_QR(x[2], x[7], x[8], x[13]);
+        CC_QR(x[3], x[4], x[9], x[14]);
+    }
+    for (int i = 0; i < 4; ++i) { cc_store32(out + 4 * i, x[i]); cc_store32(out + 16 + 4 * i, x[12 + i]); }
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)x, .size = sizeof x });
+}
+
 void proven_crypto_chacha20poly1305_seal(const proven_byte_t key[32], const proven_byte_t nonce[12],
                                          proven_mem_view_t aad, proven_mem_view_t plain,
                                          proven_byte_t *out, proven_byte_t tag[16]) {

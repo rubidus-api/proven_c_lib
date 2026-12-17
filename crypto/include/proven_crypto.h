@@ -19,6 +19,7 @@
 #include "proven.h"
 #include "proven/sha2.h"
 #include "proven/hash_legacy.h"
+#include "proven/blake2.h"
 #include "proven/hmac.h"
 #include "proven/aes.h"
 #include "proven/aead.h"

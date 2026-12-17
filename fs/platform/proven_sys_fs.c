@@ -3784,3 +3784,214 @@ proven_sys_fs_open_result_t proven_sys_fs_on_disk_size(const char *path, uint64_
 }
 
 #endif
+
+/* ---- File operations (RFC-0078 phase 4, proven/fs_ops.h) ---- */
+#if defined(_WIN32) || defined(_WIN64)
+#include <shellapi.h>
+
+proven_sys_fs_open_result_t proven_sys_fs_copy_range(proven_sys_file_handle_t in, proven_sys_file_handle_t out,
+                                                     size_t max, size_t *copied) {
+    (void)in; (void)out; (void)max;
+    if (copied) *copied = 0;
+    return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_replace_keeping(const char *target, const char *replacement,
+                                                          const char *backup) {
+    if (!target || !replacement || !backup) return PROVEN_SYS_FS_OPEN_ERROR;
+    wchar_t *wt = utf8_to_wide_alloc(target);
+    wchar_t *wr = utf8_to_wide_alloc(replacement);
+    wchar_t *wb = utf8_to_wide_alloc(backup);
+    proven_sys_fs_open_result_t res = PROVEN_SYS_FS_OPEN_ERROR;
+    if (wt && wr && wb) {
+        BOOL ok = ReplaceFileW(wt, wr, wb, REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS,
+                               NULL, NULL);
+        DWORD e = ok ? 0 : GetLastError();
+        if (ok) {
+            res = PROVEN_SYS_FS_OPEN_OK;
+        } else if (e == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) {
+            /* The old target was renamed to the backup and the replacement could not be moved in:
+             * put the old target back, so the call fails with nothing changed. */
+            (void)MoveFileExW(wb, wt, 0);
+            res = PROVEN_SYS_FS_OPEN_BUSY;
+        } else if (e == ERROR_UNABLE_TO_REMOVE_REPLACED) {
+            res = PROVEN_SYS_FS_OPEN_DENIED;   /* nothing changed: the target is in use or read-only */
+        } else if (e == ERROR_UNABLE_TO_MOVE_REPLACEMENT) {
+            res = PROVEN_SYS_FS_OPEN_BUSY;     /* with a backup named, both names are as they were */
+        } else {
+            res = path_refusal(e);
+        }
+    }
+    if (wt) HeapFree(GetProcessHeap(), 0, wt);
+    if (wr) HeapFree(GetProcessHeap(), 0, wr);
+    if (wb) HeapFree(GetProcessHeap(), 0, wb);
+    return res;
+}
+
+/* A path the shell can take as it is: "\\?\X:\..." loses its prefix; a share or anything longer
+ * than MAX_PATH is not one. Writes the drive root to `root` ("X:\"). */
+static const wchar_t *pv_trash_plain(const wchar_t *w, wchar_t root[4]) {
+    if (wcsncmp(w, L"\\\\?\\", 4) == 0) {
+        if (w[4] && w[5] == L':') w += 4;
+        else return NULL;                       /* \\?\UNC\ or a volume GUID path */
+    }
+    if (!w[0] || w[1] != L':' || (w[2] != L'\\' && w[2] != L'/')) return NULL;
+    root[0] = w[0]; root[1] = L':'; root[2] = L'\\'; root[3] = 0;
+    return w;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_trash_supported(const char *path, bool *out) {
+    if (!path || !out) return PROVEN_SYS_FS_OPEN_ERROR;
+    *out = false;
+    wchar_t *w = utf8_to_wide_alloc(path);
+    if (!w) return PROVEN_SYS_FS_OPEN_ERROR;
+    wchar_t root[4];
+    const wchar_t *plain = pv_trash_plain(w, root);
+    *out = plain != NULL && GetDriveTypeW(root) == DRIVE_FIXED;
+    HeapFree(GetProcessHeap(), 0, w);
+    return PROVEN_SYS_FS_OPEN_OK;
+}
+
+typedef int (WINAPI *pv_SHFileOperationW_t)(LPSHFILEOPSTRUCTW);
+static pv_SHFileOperationW_t pv_SHFileOperationW;
+static INIT_ONCE pv_shfileop_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK pv_shfileop_load(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once; (void)param; (void)ctx;
+    HMODULE sh = LoadLibraryW(L"shell32.dll");
+    if (sh) pv_SHFileOperationW = (pv_SHFileOperationW_t)(void *)GetProcAddress(sh, "SHFileOperationW");
+    return TRUE;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_trash_path(const char *path) {
+    if (!path) return PROVEN_SYS_FS_OPEN_ERROR;
+    (void)InitOnceExecuteOnce(&pv_shfileop_once, pv_shfileop_load, NULL, NULL);
+    if (!pv_SHFileOperationW) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+    wchar_t *w = utf8_to_wide_alloc(path);
+    if (!w) return PROVEN_SYS_FS_OPEN_ERROR;
+    wchar_t root[4];
+    const wchar_t *plain = pv_trash_plain(w, root);
+    size_t n = plain ? wcslen(plain) : 0;
+    if (!plain || n == 0 || n >= MAX_PATH || GetDriveTypeW(root) != DRIVE_FIXED) {
+        HeapFree(GetProcessHeap(), 0, w);
+        return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+    }
+    if (GetFileAttributesW(plain) == INVALID_FILE_ATTRIBUTES) {
+        DWORD e = GetLastError();
+        HeapFree(GetProcessHeap(), 0, w);
+        return path_refusal(e);
+    }
+    wchar_t list[MAX_PATH + 2];
+    memcpy(list, plain, n * sizeof(wchar_t));
+    list[n] = 0;
+    list[n + 1] = 0;   /* the list ends in two NULs */
+    SHFILEOPSTRUCTW op;
+    memset(&op, 0, sizeof op);
+    op.hwnd = NULL;
+    op.wFunc = FO_DELETE;
+    op.pFrom = list;
+    /* ALLOWUNDO puts it in the Recycle Bin. WANTNUKEWARNING: where the shell would delete it for
+     * good instead (a file too large for the bin) it asks rather than doing that unasked. */
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING;
+    int rc = pv_SHFileOperationW(&op);
+    proven_sys_fs_open_result_t res;
+    if (rc == 0 && !op.fAnyOperationsAborted) {
+        res = GetFileAttributesW(plain) == INVALID_FILE_ATTRIBUTES ? PROVEN_SYS_FS_OPEN_OK : PROVEN_SYS_FS_OPEN_ERROR;
+    } else if (rc == 0) {
+        res = PROVEN_SYS_FS_OPEN_DENIED;          /* the user said no to the shell's question */
+    } else if (rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND || rc == 0x7C /* DE_INVALIDFILES */) {
+        res = PROVEN_SYS_FS_OPEN_NOT_FOUND;
+    } else if (rc == ERROR_ACCESS_DENIED || rc == 0x78 /* DE_ACCESSDENIEDSRC */) {
+        res = PROVEN_SYS_FS_OPEN_DENIED;
+    } else if (rc == ERROR_SHARING_VIOLATION || rc == 0x20) {
+        res = PROVEN_SYS_FS_OPEN_BUSY;
+    } else {
+        res = PROVEN_SYS_FS_OPEN_ERROR;
+    }
+    HeapFree(GetProcessHeap(), 0, w);
+    return res;
+}
+
+bool proven_sys_fs_local_time_text(char out[20]) {
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    if (t.wYear > 9999u) return false;
+    /* By hand: wsprintfA would make every proven_fs user import user32. */
+    const unsigned v[6] = { t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond };
+    static const char sep[6] = { 0, '-', '-', 'T', ':', ':' };
+    int k = 0;
+    for (int i = 0; i < 6; ++i) {
+        if (sep[i]) out[k++] = sep[i];
+        if (i == 0) { out[k++] = (char)('0' + v[0] / 1000u); out[k++] = (char)('0' + v[0] / 100u % 10u); }
+        out[k++] = (char)('0' + v[i] / 10u % 10u);
+        out[k++] = (char)('0' + v[i] % 10u);
+    }
+    out[k] = '\0';
+    return k == 19;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_link_at(proven_sys_dirh_t from, const char *from_name,
+                                                  proven_sys_dirh_t to, const char *to_name) {
+    (void)from; (void)from_name; (void)to; (void)to_name;
+    return PROVEN_SYS_FS_OPEN_UNSUPPORTED;   /* fs_ops uses ReplaceFileW here */
+}
+
+#else /* POSIX */
+
+proven_sys_fs_open_result_t proven_sys_fs_copy_range(proven_sys_file_handle_t in, proven_sys_file_handle_t out,
+                                                     size_t max, size_t *copied) {
+    if (copied) *copied = 0;
+#if defined(__linux__) && defined(SYS_copy_file_range)
+    for (;;) {
+        long r = syscall(SYS_copy_file_range, in.fd, (void *)0, out.fd, (void *)0, max, 0u);
+        if (r >= 0) {
+            if (copied) *copied = (size_t)r;
+            return PROVEN_SYS_FS_OPEN_OK;
+        }
+        int e = errno;
+        if (e == EINTR) continue;
+        if (posix_no_space(e)) return PROVEN_SYS_FS_OPEN_NO_SPACE;
+        if (e == ENOSYS || e == EXDEV || e == EINVAL || e == EOPNOTSUPP || e == EBADF || e == EPERM ||
+            e == ETXTBSY || e == EOVERFLOW) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+        return PROVEN_SYS_FS_OPEN_ERROR;
+    }
+#else
+    (void)in; (void)out; (void)max;
+    return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+#endif
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_replace_keeping(const char *target, const char *replacement,
+                                                          const char *backup) {
+    (void)target; (void)replacement; (void)backup;
+    return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_trash_supported(const char *path, bool *out) {
+    (void)path;
+    if (out) *out = false;
+    return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_trash_path(const char *path) {
+    (void)path;
+    return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+}
+
+bool proven_sys_fs_local_time_text(char out[20]) {
+    time_t now = time(NULL);
+    struct tm lt;
+    if (now == (time_t)-1 || !localtime_r(&now, &lt)) return false;
+    return strftime(out, 20, "%Y-%m-%dT%H:%M:%S", &lt) == 19;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_link_at(proven_sys_dirh_t from, const char *from_name,
+                                                  proven_sys_dirh_t to, const char *to_name) {
+    if (!from_name || !to_name) return PROVEN_SYS_FS_OPEN_ERROR;
+    if (linkat(from.fd, from_name, to.fd, to_name, 0) == 0) return PROVEN_SYS_FS_OPEN_OK;
+    int e = errno;
+    if (e == EOPNOTSUPP || e == ENOSYS) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+    return path_refusal(e);
+}
+
+#endif

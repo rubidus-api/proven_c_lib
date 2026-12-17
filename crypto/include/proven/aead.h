@@ -87,6 +87,28 @@ proven_err_t proven_chacha20_poly1305_open(const proven_byte_t key[32], const pr
                                            proven_mem_view_t cipher, const proven_byte_t tag[16], proven_byte_t *out);
 
 /**
+ * @brief XChaCha20-Poly1305 sealing (draft-irtf-cfrg-xchacha-03 section 2.3): ChaCha20-Poly1305
+ *        under a subkey HChaCha20(key, nonce[0..16]) with the nonce 0x00000000 | nonce[16..24].
+ *
+ * The 24-byte nonce is long enough to be drawn at random for every message under one key,
+ * which a 12-byte nonce is not. Otherwise as proven_chacha20_poly1305_seal, with the same
+ * limit on one call.
+ */
+void proven_xchacha20_poly1305_seal(const proven_byte_t key[32], const proven_byte_t nonce[24], proven_mem_view_t aad,
+                                    proven_mem_view_t plain, proven_byte_t *out, proven_byte_t tag[16]);
+
+/** @brief XChaCha20-Poly1305 opening, as proven_chacha20_poly1305_open. */
+[[nodiscard]]
+proven_err_t proven_xchacha20_poly1305_open(const proven_byte_t key[32], const proven_byte_t nonce[24], proven_mem_view_t aad,
+                                            proven_mem_view_t cipher, const proven_byte_t tag[16], proven_byte_t *out);
+
+/**
+ * @brief HChaCha20 (draft-irtf-cfrg-xchacha-03 section 2.2): a 32-byte subkey from a key and a
+ *        16-byte input. The step XChaCha20 is made of; for other extended-nonce constructions.
+ */
+void proven_hchacha20(const proven_byte_t key[32], const proven_byte_t in[16], proven_byte_t out[32]);
+
+/**
  * @brief XOR `len` bytes of ChaCha20 keystream (RFC 8439 section 2.4) into `out` from `in` (they
  *        may be the same), starting at block `counter`. Not authenticated: for QUIC's header
  *        protection and other constructions that authenticate elsewhere. Asked for blocks past

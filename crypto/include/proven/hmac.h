@@ -7,11 +7,13 @@
 #include "proven/memory.h"
 #include "proven/sha2.h"
 #include "proven/hash_legacy.h"
+#include "proven/blake2.h"
 
 /**
  * @file hmac.h
  * @brief HMAC (RFC 2104), HKDF (RFC 5869) and PBKDF2 (RFC 8018) over SHA-256, SHA-384 and
- *        SHA-512 - and SHA-1, for the formats that still name it (PKCS #12, old signatures).
+ *        SHA-512 - SHA-1, for the formats that still name it (PKCS #12, old signatures) - and
+ *        BLAKE2s-256, for WireGuard.
  *
  * Two different jobs that are built from the same piece:
  *
@@ -38,13 +40,18 @@ typedef enum {
     PROVEN_HMAC_SHA512,
     /** SHA-1 (v0.109.0): for PBKDF2 in PKCS #12 files, RSA signatures that name it, and old
      *  signatures. Its collisions are practical: never for a new signature or a new design. */
-    PROVEN_HMAC_SHA1
+    PROVEN_HMAC_SHA1,
+    /** BLAKE2s-256 (v0.139.0), block 64: HMAC-BLAKE2s and HKDF over it, as WireGuard's KDF uses
+     *  them - its Kdf1..Kdf3(ck, x) are proven_hkdf with `ck` as the salt, `x` as the input and
+     *  an empty `info`, 32, 64 or 96 bytes out. A hash for keys and MACs only: the signing
+     *  functions of sign.h refuse it with PROVEN_ERR_INVALID_ARG. */
+    PROVEN_HMAC_BLAKE2S
 } proven_hmac_hash_t;
 
-/** @brief The largest MAC any of the three produces: a buffer of this size always fits. */
+/** @brief The largest MAC any of them produces: a buffer of this size always fits. */
 #define PROVEN_HMAC_MAX_SIZE ((proven_size_t)64)
 
-/** @brief Bytes in a MAC made with `hash`: 32, 48, 64, or 20 for SHA-1. 0 for a value that is not one of them. */
+/** @brief Bytes in a MAC made with `hash`: 32, 48, 64, 20 for SHA-1, 32 for BLAKE2s. 0 for a value that is not one of them. */
 [[nodiscard]]
 proven_size_t proven_hmac_size(proven_hmac_hash_t hash);
 
@@ -58,6 +65,7 @@ typedef struct {
         proven_sha256_t s256;
         proven_sha512_t s512;
         proven_sha1_t s1;
+        proven_blake2s_t b2s;
     } inner;
     proven_byte_t outer_key[128];   /* the key XORed with the outer pad, kept for the second pass */
     bool ready;
@@ -70,7 +78,7 @@ typedef struct {
  * RFC says), but a key shorter than the MAC is weaker than the MAC: use at least
  * proven_hmac_size(hash) bytes from a cryptographic source.
  *
- * @return PROVEN_ERR_INVALID_ARG for a hash that is not one of the four, or a null key with a
+ * @return PROVEN_ERR_INVALID_ARG for a hash that is not one of the five, or a null key with a
  *         non-zero size.
  */
 [[nodiscard]]

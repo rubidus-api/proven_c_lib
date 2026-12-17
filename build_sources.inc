@@ -36,6 +36,7 @@ PROVEN_BUILD_SOURCE("src/proven/hash.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("crypto/src/sha2.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("crypto/src/hash_legacy.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("crypto/src/hmac.c", PROVEN_SOURCE_FREESTANDING)
+PROVEN_BUILD_SOURCE("crypto/src/blake2s.c", PROVEN_SOURCE_FREESTANDING)   /* blake2.h: BLAKE2s */
 PROVEN_BUILD_SOURCE("codec/src/deflate.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("codec/src/zstd.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("codec/src/zstd_encode.c", PROVEN_SOURCE_FREESTANDING)
@@ -98,6 +99,8 @@ PROVEN_BUILD_SOURCE("fs/src/path.c", PROVEN_SOURCE_FREESTANDING)   /* cross-plat
 PROVEN_BUILD_SOURCE("fs/src/fs.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the filesystem */
 PROVEN_BUILD_SOURCE("fs/src/fs_scope.c", PROVEN_SOURCE_HOSTED_ONLY)   /* path aliasing & scoped access confinement */
 PROVEN_BUILD_SOURCE("fs/src/fs_walk.c", PROVEN_SOURCE_HOSTED_ONLY)   /* bulk listing, discovery, and usage */
+PROVEN_BUILD_SOURCE("fs/src/fs_ops.c", PROVEN_SOURCE_HOSTED_ONLY)   /* copy, move, replace keeping, remove tree, receipts */
+PROVEN_BUILD_SOURCE("fs/src/fs_trash.c", PROVEN_SOURCE_HOSTED_ONLY)   /* OS trash (own TU, D-101 Q5-a) */
 PROVEN_BUILD_SOURCE("io/src/io_format.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("io/src/io_print.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("io/src/io_scan.c", PROVEN_SOURCE_HOSTED_ONLY)

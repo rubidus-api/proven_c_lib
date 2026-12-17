@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.138.0)
+# proven Test Matrix (v0.139.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 168 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 171 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -357,7 +357,7 @@ Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before
 ## Test catalog
 
 
-The hosted full run builds and executes 232 registered tests - 232 executables in all. The manual's 240 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 245 test files: the 232 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 235 registered tests - 235 executables in all. The manual's 242 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 248 test files: the 235 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -648,6 +648,16 @@ Sub-checks:
 - Refused with `PROVEN_ERR_INVALID_FORMAT`: bytes after the element, a high-tag-number tag, an indefinite primitive, a 5-byte length, a length past the input, a missing end-of-contents, a piece of a constructed OCTET STRING that is not one, one byte, nothing.
 - Depth: `PROVEN_DER_BER_MAX_DEPTH` levels below the outermost are read; one more is refused.
 - The buffer: an empty one measures (OUT_OF_BOUNDS with the size), too small gives the size, exactly enough succeeds; NULL `len` and an ill-formed view are INVALID_ARG; 70,000 bytes under an indefinite SEQUENCE come out a byte longer than they went in, and `proven_der_read` reads the result.
+
+### `tests/test_unit_blake2s_xchacha` - blake2.h and XChaCha20-Poly1305: what WireGuard adds
+
+Intent: run the published BLAKE2s and XChaCha vectors through the public functions, with incremental splits, the HMAC/HKDF uses WireGuard makes of BLAKE2s, forgeries and errors.
+
+Sub-checks:
+
+- BLAKE2s: RFC 7693 Appendix B (`"abc"`) and the Appendix E self-test's grand hash; all 256 cases of the BLAKE2 reference keyed KAT file (`blake2s-kat.txt`, copied) one-shot and split in two at every point; a byte at a time over 1024 bytes; 16 bytes out is not a prefix of 32; bad lengths and null pointers `PROVEN_ERR_INVALID_ARG` with nothing written; `final` wipes the state.
+- HMAC-BLAKE2s, KDF and mac1 (generated cases, marked so in the vectors header, from Python's `hmac` and `hashlib`): HMAC for keys under, at and over a block; `proven_hkdf` with the chaining key as salt and no info equals WireGuard's Kdf1..Kdf3 written out from their definition; mac1 as keyed 16-byte BLAKE2s; ECDSA's nonce and RSA PSS and PKCS #1 verification refuse `PROVEN_HMAC_BLAKE2S`; PBKDF2 takes it.
+- HChaCha20 and XChaCha20-Poly1305: the draft's section 2.2.1 and A.3.1 vectors; generated cases (libsodium) around the block size seal, in place too, and open; a changed tag or nonce byte is `PROVEN_ERR_UNTRUSTED` with zeros left.
 
 ### `tests/test_unit_aead_kex` - aead.h, kex.h: the crypto the network library uses
 
@@ -3135,6 +3145,18 @@ Failure tip: inspect `fs/src/fs_scope.c` and `fs/include/proven/fs_scope.h`.
 Intent: verify `proven_fs_roots`, `proven_fs_known_dir`, `proven_fs_is_remote`, `proven_fs_absolute`, single-pass slab/arena listings, index sort/filter, scoped tree walk (`skip_subtree`, symlink skip, cancel), and hardlink-dedup usage measurement.
 
 Failure tip: inspect `fs/src/fs_walk.c` and `fs/include/proven/fs_walk.h`.
+
+### `tests/test_unit_fs_ops` - safe file operations and operation receipts
+
+Intent: verify `proven_fs_free_name`; the receipt log line (escaping of quotes, control bytes and bytes that are not UTF-8, a too-small buffer, `proven_fs_op_record_append_log`); `proven_fs_copy_file` (staged, mode and modification time kept, every clash policy, a read-only destination refused without `PROVEN_FS_OP_OVERWRITE_READONLY`, the same file and its hard link refused, a link at the destination never written through, a cancel from the progress callback leaving no file and no staging file); `proven_fs_remove_tree` (links removed as links with their targets intact, read-only entries need `PROVEN_FS_OP_FORCE_READONLY`); `proven_fs_copy_tree` (link policies, refusal into itself, clash at the top, merge, rollback of what it made); `proven_fs_move` (clash policies, a directory, a hard-link alias refused, across file systems through `/dev/shm` where it is one - a tree holding a FIFO refused with its source whole, and read-only entries, links and staging-named files all moved); `proven_fs_replace_keeping` (backup kept, a read-only stale backup, no target, no backup, a failed swap that keeps the older backup); a copy onto its own name under `PROVEN_FS_CLASH_RENAME_FREE` landing beside it; on Windows a junction removed as a link; and the scoped forms - receipts with scope-relative paths, escapes and links refused with their deny kind, missing capabilities, no link made, a hard-linked file inside a tree refused, a move and a copy between two scopes, replace_keeping, free_name and remove_tree in a scope.
+
+Failure tip: inspect `fs/src/fs_ops.c` and `fs/include/proven/fs_ops.h`. Link checks are skipped where the host refuses to create symbolic links (the junction check where `mklink /J` is refused); the rollback and failed-swap checks are skipped when the process can read a mode-0 file or write a 0555 directory.
+
+### `tests/test_unit_fs_trash` - the OS trash, headless
+
+Intent: verify the freedesktop.org home trash under a temporary `XDG_DATA_HOME` - the `.trashinfo` written first, `Path=` absolute and escaped as in URLs, `DeletionDate=` in local time, a second item of one name kept apart, `proven_fs_trash_many`, `proven_fs_scope_trash` (and its refusals without `DELETE` or outside the scope) - and `PROVEN_ERR_UNSUPPORTED` with the item left in place on another file system or with no usable home; on Windows the Recycle Bin of a fixed drive and none for a share.
+
+Failure tip: inspect `fs/src/fs_trash.c` and `proven_sys_fs_trash_path`. The POSIX run never touches the real home trash.
 
 ### `tests/test_regression_fs_walk_errors` - the walk's error branches and TOCTOU safety
 

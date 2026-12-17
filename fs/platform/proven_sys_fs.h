@@ -690,6 +690,46 @@ size_t proven_sys_fs_absolute(const char *path, char *out, size_t cap,
 [[nodiscard]]
 proven_sys_fs_open_result_t proven_sys_fs_on_disk_size(const char *path, uint64_t *out_bytes);
 
+// --- File operations (RFC-0078 phase 4, proven/fs_ops.h) ---
+
+/**
+ * Copy up to `max` bytes from `in`'s position to `out`'s position inside the kernel (Linux
+ * copy_file_range), advancing both. `*copied` 0 with OK is the end of `in`. UNSUPPORTED where
+ * the system or this pair of file systems cannot, and then the caller copies through user space.
+ */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_copy_range(proven_sys_file_handle_t in, proven_sys_file_handle_t out,
+                                                     size_t max, size_t *copied);
+
+/**
+ * Windows ReplaceFileW(target, replacement, backup): afterwards `target` holds the replacement and
+ * `backup` the old target. A failure that left the old target under `backup` is rolled back here.
+ * UNSUPPORTED elsewhere (the caller links and renames).
+ */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_replace_keeping(const char *target, const char *replacement,
+                                                          const char *backup);
+
+/** Windows: whether the shell keeps a Recycle Bin for `path` (a fixed drive). UNSUPPORTED elsewhere. */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_trash_supported(const char *path, bool *out);
+
+/** Windows: send `path` to the Recycle Bin with no UI (SHFileOperationW, loaded at run time). UNSUPPORTED elsewhere. */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_trash_path(const char *path);
+
+/** The local time now as "YYYY-MM-DDThh:mm:ss" (19 bytes and a NUL) - a trash entry's DeletionDate. */
+[[nodiscard]]
+bool proven_sys_fs_local_time_text(char out[20]);
+
+/**
+ * A second name `to_name` in `to` for the entry `from_name` in `from`, neither followed (POSIX
+ * linkat). UNSUPPORTED on Windows and where the file system has no hard links.
+ */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_link_at(proven_sys_dirh_t from, const char *from_name,
+                                                  proven_sys_dirh_t to, const char *to_name);
+
 // --- Memory Mapping PAL ---
 typedef struct {
     void *ptr;

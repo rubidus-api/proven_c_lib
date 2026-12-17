@@ -13,6 +13,7 @@
 #include "proven/fs.h"
 #include "proven/fs_scope.h"
 #include "proven/fs_walk.h"
+#include "proven/fs_ops.h"
 #endif
 
 #endif /* PROVEN_FS_UMBRELLA_H */

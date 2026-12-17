@@ -18,6 +18,51 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.139.0] - 2026-12-17
+
+### Added
+
+- What a WireGuard client needs beside X25519 and ChaCha20-Poly1305 (D-104):
+  - `proven/blake2.h`: BLAKE2s (RFC 7693), one-shot (`proven_blake2s`) and incremental
+    (`proven_blake2s_init`, `_update`, `_final`), 1 to 32 bytes out, keyed with up to 32 bytes.
+  - `PROVEN_HMAC_BLAKE2S`: HMAC, HKDF and PBKDF2 over BLAKE2s-256. WireGuard's Kdf1..Kdf3 are
+    `proven_hkdf` with the chaining key as salt and no info. The signing functions of `sign.h`
+    refuse it with `PROVEN_ERR_INVALID_ARG`.
+  - `proven_xchacha20_poly1305_seal` / `_open` (draft-irtf-cfrg-xchacha-03, 24-byte nonce) and
+    `proven_hchacha20`.
+  - Tested against RFC 7693 (Appendix B and the Appendix E self-test), the BLAKE2 reference keyed
+    KAT file, and the draft's HChaCha20 and AEAD vectors; included in the constant-time
+    (Valgrind) check.
+- Safe file management (`proven/fs_ops.h`, RFC-0078 phase 4), path forms:
+  - `proven_fs_copy_file`: written under a staging sibling and renamed into place only when
+    complete, so a failure, a full disk or a cancel from the progress callback
+    (`PROVEN_ERR_CANCELLED`) leaves no partial file; the same file or a hard link of it is
+    refused before anything is created; mode and modification time kept; `copy_file_range` on
+    Linux. Clash policies: fail (decided in the renaming step), skip, overwrite (a read-only
+    file only with `PROVEN_FS_OP_OVERWRITE_READONLY`), or a free name (`proven_fs_free_name`,
+    `<stem> (2)<ext>`).
+  - `proven_fs_copy_tree` (links refused, skipped or copied as links; a destination inside the
+    source refused by object identity; what it made rolled back on failure),
+    `proven_fs_move` (one rename on a volume; copy, sync and remove across volumes only with
+    `PROVEN_FS_OP_ALLOW_CROSS_VOLUME`; a tree holding what cannot be copied, such as a FIFO, is
+    refused with its source untouched), `proven_fs_replace_keeping` (`ReplaceFileW` on
+    Windows, a hard link and renames on POSIX: the target never goes missing, and a failed swap
+    keeps an older backup), and
+    `proven_fs_remove_tree` (children first through directory handles, links removed as
+    links, read-only entries only with `PROVEN_FS_OP_FORCE_READONLY`, mount points not entered).
+  - Headless OS trash: `proven_fs_has_trash`, `proven_fs_trash`, `proven_fs_trash_many` - the
+    Recycle Bin of a fixed drive (Windows, shell32 loaded at run time) or the freedesktop.org
+    home trash (Trash Specification 1.0); `PROVEN_ERR_UNSUPPORTED` with the item untouched
+    where there is none, never a permanent delete in its place.
+  - Scoped forms of each call (`proven_fs_scope_copy_file`, `_copy_tree`, `_move`,
+    `_replace_keeping`, `_remove_tree`, `_trash`, `_free_name`): paths relative to a
+    `proven_fs_scope_t`, resolved under its rules and capabilities, with the refusal in a
+    `proven_fs_deny_reason_t`; inside a tree `NO_HARDLINKED_FILES` and `NO_CROSS_MOUNT` hold for
+    every entry, and a scoped call makes no link.
+  - An operation receipt (`proven_fs_op_record_t`) on every call, with the inverse operation
+    when the library knows one, and `proven_fs_op_record_format` /
+    `proven_fs_op_record_append_log` for one escaped log line per operation.
+
 ## [0.138.0] - 2026-12-16
 
 Windows 11 (x86-64 and i686): the full suite found `fs_scope`'s cross-volume check refusing every

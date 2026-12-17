@@ -35,6 +35,14 @@ static const proven_byte_t OID_P384[] = { 0x2b, 0x81, 0x04, 0x00, 0x22 };
 
 #define PK_VIEW(a) ((proven_mem_view_t){ .ptr = (a), .size = sizeof (a) })
 
+/* The digest size of a hash a signature may name: the SHA family. BLAKE2s is a proven_hmac_hash_t
+ * for HMAC and HKDF only; no signature scheme here defines it, and the RSA encodings and the
+ * RFC 6979 nonce would otherwise take it for another hash. 0 for anything else. */
+static proven_size_t pk_sig_hlen(proven_hmac_hash_t hash) {
+    return hash == PROVEN_HMAC_SHA256 || hash == PROVEN_HMAC_SHA384 || hash == PROVEN_HMAC_SHA512 || hash == PROVEN_HMAC_SHA1
+         ? proven_hmac_size(hash) : 0;
+}
+
 static void pk_wipe(void *p, proven_size_t n) { proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)p, .size = n }); }
 
 static bool pk_ec_curve(proven_pkey_kind_t kind, proven_crypto_ec_curve_t *curve, proven_size_t *size) {
@@ -371,7 +379,7 @@ proven_err_t proven_pkey_sign(proven_pkey_t *key, proven_sign_scheme_t scheme, p
                               proven_rng_t rng, proven_mem_mut_t out, proven_size_t *len) {
     if (len) *len = 0;
     const bool raw = scheme == PROVEN_SIGN_RSA_PKCS1_RAW;
-    const proven_size_t hlen = raw ? digest.size : proven_hmac_size(hash);
+    const proven_size_t hlen = raw ? digest.size : pk_sig_hlen(hash);
     if (!key || !len || hlen == 0 || !digest.ptr || digest.size != hlen || (out.size > 0 && !out.ptr)) return PROVEN_ERR_INVALID_ARG;
     if (key->kind == PROVEN_PKEY_RSA) {
         if (scheme != PROVEN_SIGN_RSA_PKCS1 && scheme != PROVEN_SIGN_RSA_PSS && !raw) return PROVEN_ERR_INVALID_ARG;
@@ -435,7 +443,7 @@ proven_err_t proven_pkey_sign(proven_pkey_t *key, proven_sign_scheme_t scheme, p
 proven_err_t proven_verify_rsa(proven_mem_view_t n, proven_mem_view_t e, proven_sign_scheme_t scheme, proven_hmac_hash_t hash,
                                proven_size_t salt_len, proven_mem_view_t digest, proven_mem_view_t sig) {
     const bool raw = scheme == PROVEN_SIGN_RSA_PKCS1_RAW;
-    const proven_size_t hlen = raw ? digest.size : proven_hmac_size(hash);
+    const proven_size_t hlen = raw ? digest.size : pk_sig_hlen(hash);
     if (!n.ptr || !e.ptr || n.size == 0 || e.size == 0 || !sig.ptr || hlen == 0 || !digest.ptr || digest.size != hlen) return PROVEN_ERR_INVALID_ARG;
     if (scheme != PROVEN_SIGN_RSA_PKCS1 && scheme != PROVEN_SIGN_RSA_PSS && !raw) return PROVEN_ERR_INVALID_ARG;
     while (n.size > 0 && n.ptr[0] == 0) { n.ptr++; n.size--; }
@@ -477,14 +485,14 @@ proven_err_t proven_verify_spki(proven_mem_view_t spki, proven_sign_scheme_t sch
         proven_mem_view_t rsa, n, e;
         if (proven_der_expect(&bits, PROVEN_DER_SEQUENCE, &rsa) != PROVEN_OK || bits.size != 0 ||
             proven_der_read_uint(&rsa, &n) != PROVEN_OK || proven_der_read_uint(&rsa, &e) != PROVEN_OK || rsa.size != 0) return PROVEN_ERR_INVALID_FORMAT;
-        return proven_verify_rsa(n, e, scheme, hash, proven_hmac_size(hash), digest, sig);
+        return proven_verify_rsa(n, e, scheme, hash, pk_sig_hlen(hash), digest, sig);
     }
     if (proven_der_oid_is(oid, PK_VIEW(OID_EC))) {
         proven_mem_view_t curve;
         if (proven_der_expect(&alg, PROVEN_DER_OID, &curve) != PROVEN_OK || alg.size != 0) return PROVEN_ERR_INVALID_FORMAT;
         const proven_pkey_kind_t kind = pk_curve_of_oid(curve);
         if (kind == PROVEN_PKEY_NONE) return PROVEN_ERR_UNSUPPORTED;
-        if (proven_hmac_size(hash) == 0 || digest.size != proven_hmac_size(hash)) return PROVEN_ERR_INVALID_ARG;
+        if (pk_sig_hlen(hash) == 0 || digest.size != pk_sig_hlen(hash)) return PROVEN_ERR_INVALID_ARG;
         return proven_verify_ecdsa(kind, bits, scheme, digest, sig);
     }
     return PROVEN_ERR_UNSUPPORTED;
@@ -509,7 +517,7 @@ proven_err_t proven_ecdsa_sign_scalar(proven_pkey_kind_t kind, proven_hmac_hash_
                                       proven_mem_view_t digest, proven_byte_t *rs) {
     proven_crypto_ec_curve_t curve;
     proven_size_t size;
-    if (!pk_ec_curve(kind, &curve, &size) || proven_hmac_size(nonce_hash) == 0 || !scalar.ptr || scalar.size != size ||
+    if (!pk_ec_curve(kind, &curve, &size) || pk_sig_hlen(nonce_hash) == 0 || !scalar.ptr || scalar.size != size ||
         !digest.ptr || digest.size == 0 || !rs) return PROVEN_ERR_INVALID_ARG;
     return proven_crypto_ecdsa_sign(curve, (int)nonce_hash, scalar.ptr, digest, rs) ? PROVEN_OK : PROVEN_ERR_INVALID_FORMAT;
 }

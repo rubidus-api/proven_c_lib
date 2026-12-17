@@ -89,6 +89,11 @@ bool proven_crypto_rsa_verify_pkcs1(proven_mem_view_t n, proven_mem_view_t e, in
     return diff == 0;
 }
 
+/* PSS and MGF1 are defined here over the SHA family only; rsa_hash below has no other branch. */
+static bool rsa_hash_known(int hash) {
+    return hash == PROVEN_HMAC_SHA1 || hash == PROVEN_HMAC_SHA256 || hash == PROVEN_HMAC_SHA384 || hash == PROVEN_HMAC_SHA512;
+}
+
 static void rsa_hash(int hash, proven_mem_view_t a, proven_mem_view_t b, proven_mem_view_t c, proven_byte_t out[PROVEN_HMAC_MAX_SIZE]) {
     if (hash == PROVEN_HMAC_SHA1) {
         proven_sha1_t h;
@@ -113,7 +118,7 @@ bool proven_crypto_rsa_verify_pss(proven_mem_view_t n, proven_mem_view_t e, int 
     proven_byte_t em_full[RSA_MAX_BYTES], db[RSA_MAX_BYTES], h2[PROVEN_HMAC_MAX_SIZE], block[PROVEN_HMAC_MAX_SIZE];
     proven_size_t bits = 0;
     proven_size_t hlen = proven_hmac_size((proven_hmac_hash_t)hash);
-    if (hlen == 0 || !digest.ptr || digest.size != hlen || salt_len > RSA_MAX_BYTES) return false;
+    if (hlen == 0 || !rsa_hash_known(hash) || !digest.ptr || digest.size != hlen || salt_len > RSA_MAX_BYTES) return false;
     proven_size_t k = rsa_public(n, e, sig, em_full, &bits);
     if (k == 0) return false;
     /* EM is emLen = ceil((bits - 1) / 8) bytes: one shorter than the modulus when bits = 1 mod 8. */
@@ -419,7 +424,7 @@ bool proven_crypto_rsa_sign_pss(const proven_crypto_rsa_key_t *k, const proven_c
                                 proven_mem_view_t digest, proven_mem_view_t salt, proven_byte_t *sig) {
     proven_byte_t em_full[RSA_SIGN_BYTES], h[PROVEN_HMAC_MAX_SIZE], block[PROVEN_HMAC_MAX_SIZE];
     proven_size_t hlen = proven_hmac_size((proven_hmac_hash_t)hash);
-    if (!k || !sig || !digest.ptr || hlen == 0 || digest.size != hlen || (salt.size > 0 && !salt.ptr)) return false;
+    if (!k || !sig || !digest.ptr || hlen == 0 || !rsa_hash_known(hash) || digest.size != hlen || (salt.size > 0 && !salt.ptr)) return false;
     const proven_size_t len = k->n_len;
     if (len > RSA_SIGN_BYTES || len == 0) return false;
     /* The encoding is one bit shorter than the modulus. */

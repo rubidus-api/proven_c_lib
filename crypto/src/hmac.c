@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/hmac.h"
 
-/* HMAC (RFC 2104) and HKDF (RFC 5869). */
+/* HMAC (RFC 2104) and HKDF (RFC 5869). The helpers below run only on a state proven_hmac_init
+ * accepted, so on one of the five hashes proven_hmac_size knows. A hash added to the enum needs
+ * a branch in each of them: its last branch is the one hash left, not a default. */
 
 proven_size_t proven_hmac_size(proven_hmac_hash_t hash) {
     switch (hash) {
@@ -9,32 +11,36 @@ proven_size_t proven_hmac_size(proven_hmac_hash_t hash) {
         case PROVEN_HMAC_SHA384: return PROVEN_SHA384_SIZE;
         case PROVEN_HMAC_SHA512: return PROVEN_SHA512_SIZE;
         case PROVEN_HMAC_SHA1: return PROVEN_SHA1_SIZE;
+        case PROVEN_HMAC_BLAKE2S: return PROVEN_BLAKE2S_SIZE;
         default: return 0;
     }
 }
 
 static proven_size_t hmac_block_size(proven_hmac_hash_t hash) {
-    return hash == PROVEN_HMAC_SHA256 || hash == PROVEN_HMAC_SHA1 ? 64 : 128;
+    return hash == PROVEN_HMAC_SHA384 || hash == PROVEN_HMAC_SHA512 ? 128 : 64;
 }
 
 static void hmac_hash_init(proven_hmac_t *h) {
     if (h->hash == PROVEN_HMAC_SHA256) proven_sha256_init(&h->inner.s256);
     else if (h->hash == PROVEN_HMAC_SHA1) proven_sha1_init(&h->inner.s1);
     else if (h->hash == PROVEN_HMAC_SHA384) proven_sha384_init(&h->inner.s512);
-    else proven_sha512_init(&h->inner.s512);
+    else if (h->hash == PROVEN_HMAC_SHA512) proven_sha512_init(&h->inner.s512);
+    else (void)proven_blake2s_init(&h->inner.b2s, PROVEN_BLAKE2S_SIZE, (proven_mem_view_t){ 0 });   /* BLAKE2s: cannot fail */
 }
 
 static void hmac_hash_update(proven_hmac_t *h, proven_mem_view_t data) {
     if (h->hash == PROVEN_HMAC_SHA256) proven_sha256_update(&h->inner.s256, data);
     else if (h->hash == PROVEN_HMAC_SHA1) proven_sha1_update(&h->inner.s1, data);
-    else proven_sha512_update(&h->inner.s512, data);
+    else if (h->hash == PROVEN_HMAC_BLAKE2S) proven_blake2s_update(&h->inner.b2s, data);
+    else proven_sha512_update(&h->inner.s512, data);                 /* SHA-384 and SHA-512 */
 }
 
 static void hmac_hash_final(proven_hmac_t *h, proven_byte_t out[PROVEN_HMAC_MAX_SIZE]) {
     if (h->hash == PROVEN_HMAC_SHA256) proven_sha256_final(&h->inner.s256, out);
     else if (h->hash == PROVEN_HMAC_SHA1) proven_sha1_final(&h->inner.s1, out);
     else if (h->hash == PROVEN_HMAC_SHA384) proven_sha384_final(&h->inner.s512, out);
-    else proven_sha512_final(&h->inner.s512, out);
+    else if (h->hash == PROVEN_HMAC_SHA512) proven_sha512_final(&h->inner.s512, out);
+    else proven_blake2s_final(&h->inner.b2s, out);
 }
 
 proven_err_t proven_hmac_init(proven_hmac_t *hmac, proven_hmac_hash_t hash, proven_mem_view_t key) {

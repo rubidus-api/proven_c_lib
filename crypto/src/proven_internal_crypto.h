@@ -81,6 +81,8 @@ void proven_crypto_poly1305_init(proven_crypto_poly1305_t *st, const proven_byte
 void proven_crypto_poly1305_update(proven_crypto_poly1305_t *st, const proven_byte_t *m, proven_size_t len);
 void proven_crypto_poly1305_final(proven_crypto_poly1305_t *st, proven_byte_t tag[16]);
 
+/* HChaCha20 (draft-irtf-cfrg-xchacha-03 section 2.2), for XChaCha20. */
+void proven_crypto_hchacha20(const proven_byte_t key[32], const proven_byte_t in[16], proven_byte_t out[32]);
 /* The AEAD of RFC 8439 section 2.8. `out` receives plain.size bytes and may be `plain.ptr`. */
 void proven_crypto_chacha20poly1305_seal(const proven_byte_t key[32], const proven_byte_t nonce[12],
                                          proven_mem_view_t aad, proven_mem_view_t plain,
