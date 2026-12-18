@@ -18,6 +18,26 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.141.0] - 2026-12-18
+
+### Added
+
+- Argon2id and BLAKE2b (D-105), for a key made from a password or a password to store:
+  - `proven/argon2.h`: Argon2id (RFC 9106, version 0x13), `proven_argon2id` with an optional
+    secret and associated data. The memory comes from the caller's allocator, is wiped before it
+    is freed, and a refusal is `PROVEN_ERR_NOMEM`. Lanes are computed one after another on the
+    calling thread. Parameters are checked against fixed limits (memory up to 4 GiB, passes up to
+    1024, lanes up to 16, output 4 to 1024 bytes, salt at least 8 bytes).
+  - `proven_argon2id_phc_hash` and `proven_argon2id_phc_verify`: the `$argon2id$v=19$...` string
+    the reference implementation and libsodium write, verified in constant time. `verify` takes
+    the caller's cap on the cost a stored string may ask for (`PROVEN_ERR_LIMIT` over it, before
+    any memory is taken).
+  - `blake2.h`: BLAKE2b (RFC 7693), one-shot (`proven_blake2b`) and incremental, 1 to 64 bytes
+    out, keyed with up to 64 bytes.
+  - Tested against RFC 7693 (Appendix A and the Appendix E self-test), the BLAKE2b reference keyed
+    KAT file, RFC 9106 section 5.3, the reference implementation's Argon2id cases, and cases
+    computed with OpenSSL's Argon2id.
+
 ## [0.140.0] - 2026-12-17
 
 ### Changed

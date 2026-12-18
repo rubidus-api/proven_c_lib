@@ -13,6 +13,14 @@
 #define XCV_AEAD_NONCE_SIZE PROVEN_AEAD_NONCE_SIZE
 #define XCV_AEAD_TAG_SIZE PROVEN_AEAD_TAG_SIZE
 #define XCV_ARG PROVEN_ARG
+#define XCV_ARGON2_LANES_MAX PROVEN_ARGON2_LANES_MAX
+#define XCV_ARGON2_MEMORY_MAX_KIB PROVEN_ARGON2_MEMORY_MAX_KIB
+#define XCV_ARGON2_OUT_MAX PROVEN_ARGON2_OUT_MAX
+#define XCV_ARGON2_OUT_MIN PROVEN_ARGON2_OUT_MIN
+#define XCV_ARGON2_PASSES_MAX PROVEN_ARGON2_PASSES_MAX
+#define XCV_ARGON2_PHC_MAX PROVEN_ARGON2_PHC_MAX
+#define XCV_ARGON2_PHC_SALT_MAX PROVEN_ARGON2_PHC_SALT_MAX
+#define XCV_ARGON2_SALT_MIN PROVEN_ARGON2_SALT_MIN
 #define XCV_ARG_CSTR proven_arg_cstr
 #define XCV_ARG_DATETIME proven_arg_datetime
 #define XCV_ARG_F64 proven_arg_f64
@@ -32,6 +40,9 @@
 #define XCV_ARRAY_IS_VALID proven_array_is_valid
 #define XCV_ARRAY_POP PROVEN_ARRAY_POP
 #define XCV_ARRAY_PUSH PROVEN_ARRAY_PUSH
+#define XCV_BLAKE2B_BLOCK PROVEN_BLAKE2B_BLOCK
+#define XCV_BLAKE2B_KEY_MAX PROVEN_BLAKE2B_KEY_MAX
+#define XCV_BLAKE2B_SIZE PROVEN_BLAKE2B_SIZE
 #define XCV_BLAKE2S_BLOCK PROVEN_BLAKE2S_BLOCK
 #define XCV_BLAKE2S_KEY_MAX PROVEN_BLAKE2S_KEY_MAX
 #define XCV_BLAKE2S_SIZE PROVEN_BLAKE2S_SIZE
@@ -575,6 +586,10 @@
 #define xcv_arg_u32 proven_arg_u32
 #define xcv_arg_u64 proven_arg_u64
 #define xcv_arg_ucstr proven_arg_ucstr
+#define xcv_argon2_params_t proven_argon2_params_t
+#define xcv_argon2id proven_argon2id
+#define xcv_argon2id_phc_hash proven_argon2id_phc_hash
+#define xcv_argon2id_phc_verify proven_argon2id_phc_verify
 #define xcv_array_binary_search proven_array_binary_search
 #define xcv_array_clear proven_array_clear
 #define xcv_array_create proven_array_create
@@ -599,6 +614,11 @@
 #define xcv_base64_encode proven_base64_encode
 #define xcv_base64_encoded_size proven_base64_encoded_size
 #define xcv_base64url_encode proven_base64url_encode
+#define xcv_blake2b proven_blake2b
+#define xcv_blake2b_final proven_blake2b_final
+#define xcv_blake2b_init proven_blake2b_init
+#define xcv_blake2b_t proven_blake2b_t
+#define xcv_blake2b_update proven_blake2b_update
 #define xcv_blake2s proven_blake2s
 #define xcv_blake2s_final proven_blake2s_final
 #define xcv_blake2s_init proven_blake2s_init

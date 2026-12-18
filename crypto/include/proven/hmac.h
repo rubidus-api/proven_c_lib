@@ -28,8 +28,9 @@
  *
  * Neither is for passwords. A password has little entropy, and both of these are fast - an
  * attacker tries billions a second. Stretching a password needs a function made slow on
- * purpose: proven_pbkdf2 is the one here (since v0.109.0), for reading what other tools wrote
- * (PKCS #8 and PKCS #12 key files); scrypt and Argon2 are not in this library.
+ * purpose: Argon2id (argon2.h, since v0.141.0) for a new design, which costs memory as well as
+ * time; proven_pbkdf2 (since v0.109.0) for reading what other tools wrote (PKCS #8 and PKCS #12
+ * key files). scrypt is not in this library.
  *
  * Pure computation: no allocation, no OS; part of the freestanding profile.
  */
