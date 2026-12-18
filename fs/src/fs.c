@@ -451,8 +451,9 @@ static proven_err_t internal_mkdir_or_is_dir(proven_allocator_t scratch, proven_
     proven_err_t err = proven_fs_mkdir(scratch, path);
     if (err == PROVEN_OK || err == PROVEN_ERR_NOT_FOUND || err == PROVEN_ERR_NOMEM) return err;
     proven_fs_stat_t st;
-    if (proven_fs_stat(scratch, path, &st) == PROVEN_OK && st.type == PROVEN_FS_TYPE_DIR) return PROVEN_OK;
-    return err;
+    proven_err_t serr = proven_fs_stat(scratch, path, &st);
+    if (serr == PROVEN_OK && st.type == PROVEN_FS_TYPE_DIR) return PROVEN_OK;
+    return serr == PROVEN_ERR_NOMEM ? serr : err;   /* not "it exists" when the check could not be made */
 }
 
 static bool internal_is_separator(proven_byte_t c);   /* defined with the path helpers below */
@@ -1502,7 +1503,7 @@ static proven_err_t internal_stat_impl(proven_allocator_t scratch, proven_u8str_
 
     if (kind == PROVEN_SYS_FS_STAT_NOT_FOUND) {
         if (out_missing) { *out_missing = true; return PROVEN_OK; }
-        return PROVEN_ERR_IO;
+        return PROVEN_ERR_NOT_FOUND;   /* D-107: was PROVEN_ERR_IO, unlike proven_fs_stat_at */
     }
     if (kind != PROVEN_SYS_FS_STAT_OK) return PROVEN_ERR_IO;
     internal_stat_from_sys(&se, out_stat);

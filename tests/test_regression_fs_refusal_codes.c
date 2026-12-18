@@ -171,6 +171,19 @@ int main(void) {
     PROVEN_TEST_ASSERT(e == PROVEN_ERR_NOT_FOUND, "a rename of a missing name is PROVEN_ERR_NOT_FOUND", "");
 
     // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("proven_fs_stat of a missing name (D-107)",
+        "A path with nothing at it is NOT_FOUND, as proven_fs_stat_at says; until v0.141.0 it was IO.",
+        "Inspect internal_stat_impl in fs/src/fs.c: PROVEN_SYS_FS_STAT_NOT_FOUND maps to PROVEN_ERR_NOT_FOUND.");
+    // ---------------------------------------------------------------
+    {
+        proven_fs_stat_t st = {0};
+        e = proven_fs_stat(heap, V(ROOT "/absent"), &st);
+        PROVEN_TEST_ASSERT(e == PROVEN_ERR_NOT_FOUND, "stat of a missing name is PROVEN_ERR_NOT_FOUND", "");
+        e = proven_fs_stat(heap, V(ROOT "/absent/deeper"), &st);
+        PROVEN_TEST_ASSERT(e == PROVEN_ERR_NOT_FOUND, "and so is a name under a missing directory", "");
+    }
+
+    // ---------------------------------------------------------------
     PROVEN_TEST_SECTION("a hard link or a rename across file systems",
         "Neither can cross from one file system to another; the answer is UNSUPPORTED - copy instead - not an I/O error.",
         "Inspect the EXDEV / ERROR_NOT_SAME_DEVICE branches in platform/proven_sys_fs.c. Skipped where no second file system is found.");

@@ -2502,6 +2502,7 @@
 #define xcv_fs_scope_replace_keeping proven_fs_scope_replace_keeping
 #define xcv_fs_scope_trash proven_fs_scope_trash
 #define xcv_fs_trash proven_fs_trash
+#define xcv_fs_trash_each proven_fs_trash_each
 #define xcv_fs_trash_many proven_fs_trash_many
 
 #endif // PROVEN_ALIAS_XCV_H

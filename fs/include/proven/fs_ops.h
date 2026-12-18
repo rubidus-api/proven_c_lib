@@ -242,7 +242,8 @@ proven_err_t proven_fs_remove_tree(proven_allocator_t alloc, proven_u8str_view_t
  *
  * Windows: a path on a fixed drive (not a share, a removable or a network drive). Elsewhere: the
  * freedesktop.org home trash (`$XDG_DATA_HOME/Trash`, default `~/.local/share/Trash`) when it is on
- * the same file system as `path`; trash directories at other mount points are not used.
+ * the same file system as `path`; else the trash at the mount point of `path` (see proven_fs_trash)
+ * when it is usable or the caller could make it. Nothing is made. No home at all: no trash.
  */
 [[nodiscard]]
 proven_err_t proven_fs_has_trash(proven_allocator_t scratch, proven_u8str_view_t path, bool *out);
@@ -251,13 +252,26 @@ proven_err_t proven_fs_has_trash(proven_allocator_t scratch, proven_u8str_view_t
  * @brief Move `path` to the OS trash, never showing UI and never deleting for good in its place.
  *
  * Windows: IFileOperation (ole32 and shell32 loaded at run time, on a thread of its own) on a
- * fixed drive, for paths shorter than MAX_PATH, with no window. Where the shell would delete the
- * item for good instead - a file too large for the Recycle Bin, a drive whose bin is turned off -
- * the call is PROVEN_ERR_UNSUPPORTED and the item stays where it was. Elsewhere: the freedesktop.org Trash Specification
- * 1.0 home trash - the `.trashinfo` is created first with CREATE_NEW to reserve the name, then
- * the file is renamed into `files/`; the receipt's `backup_or_trash_path` is that path.
- * @return PROVEN_ERR_UNSUPPORTED, with `path` untouched, when proven_fs_has_trash says no, and on
- *         Windows when the shell would delete it for good.
+ * fixed drive, with no window. Where the shell would delete the item for good instead - a file too
+ * large for the Recycle Bin, a drive whose bin is turned off - the call is PROVEN_ERR_UNSUPPORTED
+ * and the item stays where it was. A path the shell cannot take as it is (MAX_PATH or longer, a
+ * name ending in a dot or a space, a device's name; since v0.142.0) goes by its 8.3 form when
+ * Windows keeps one, else after one rename on its own volume to the nearest folder above it the
+ * shell takes (the bin then names that folder as where it came from); when the bin refuses it is
+ * renamed back, and when that fails the call is PROVEN_ERR_IO with the receipt's
+ * `backup_or_trash_path` naming where it is. An alternate data stream is UNSUPPORTED.
+ *
+ * Elsewhere: the freedesktop.org Trash Specification 1.0 - the `.trashinfo` is created first with
+ * CREATE_NEW to reserve the name, then the item is renamed into `files/`, never copied; the
+ * receipt's `backup_or_trash_path` is that path. The home trash takes an item on its own file
+ * system. Since v0.142.0 an item elsewhere goes to the trash at its mount point (`$topdir`):
+ * `$topdir/.Trash/$uid` when `$topdir/.Trash` is a directory, not a link, with the sticky bit,
+ * else `$topdir/.Trash-$uid`, made owner-only when missing; either is used only when it is a
+ * directory owned by the caller that no one else may enter, and its `Path=` is relative to
+ * `$topdir`. A trashed directory gets its line in that trash's `directorysizes` (a failure to
+ * write that cache does not fail the call).
+ * @return PROVEN_ERR_UNSUPPORTED, with `path` untouched, when proven_fs_has_trash says no or the
+ *         trash it named cannot be used, and on Windows when the shell would delete it for good.
  */
 [[nodiscard]]
 proven_err_t proven_fs_trash(proven_allocator_t alloc, proven_u8str_view_t path, const proven_fs_op_opts_t *opts);
@@ -271,6 +285,22 @@ proven_err_t proven_fs_trash(proven_allocator_t alloc, proven_u8str_view_t path,
 [[nodiscard]]
 proven_err_t proven_fs_trash_many(proven_allocator_t alloc, const proven_u8str_view_t *paths, proven_size_t count,
                                   const proven_fs_op_opts_t *opts, proven_size_t *out_done);
+
+/**
+ * @brief proven_fs_trash for each of `count` paths, going on past a failure (since v0.142.0, D-106).
+ *
+ * `errs[i]` receives each item's result (`errs` holds `count`), `*out_done` (may be NULL) how many
+ * went to the trash. On Windows the paths the shell takes as they are go in batched shell runs,
+ * each item still refused and left in place where the shell would delete it for good; a path that
+ * needs the rename of proven_fs_trash goes alone. An item named twice, or inside an earlier one,
+ * is PROVEN_ERR_NOT_FOUND once the first has gone. The receipt, when asked for, describes the whole
+ * call: `items_affected`, the first failing path as `src_path`, and, when an item renamed for the
+ * shell could not be put back, where it is as `backup_or_trash_path`.
+ * @return PROVEN_OK when every item went; else the first failing item's error.
+ */
+[[nodiscard]]
+proven_err_t proven_fs_trash_each(proven_allocator_t alloc, const proven_u8str_view_t *paths, proven_size_t count,
+                                  const proven_fs_op_opts_t *opts, proven_err_t *errs, proven_size_t *out_done);
 
 /** @brief Release the path storage of `rec` (allocated from `alloc`) and zero it. NULL is fine. */
 void proven_fs_op_record_release(proven_allocator_t alloc, proven_fs_op_record_t *rec);
@@ -377,7 +407,9 @@ proven_err_t proven_fs_scope_remove_tree(proven_allocator_t alloc, const proven_
  * @brief proven_fs_trash of `rel` in `scope`: the item leaves the scope for the OS trash.
  *
  * POSIX moves it through the opened parent handle; Windows hands the shell the on-disk path of
- * that parent and the last name (the same caveat as proven_fs_scope_replace_keeping).
+ * that parent and the last name (the same caveat as proven_fs_scope_replace_keeping). A path the
+ * shell cannot take as it is goes only by its 8.3 form here, never renamed for the shell - a
+ * rename by path could step outside the scope - so without one it is `PROVEN_ERR_UNSUPPORTED`.
  */
 [[nodiscard]]
 proven_err_t proven_fs_scope_trash(proven_allocator_t alloc, const proven_fs_scope_t *scope, proven_u8str_view_t rel,

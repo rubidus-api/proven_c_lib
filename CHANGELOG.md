@@ -18,6 +18,52 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.142.0] - 2026-12-18
+
+### Added
+
+- `proven_fs_trash_each` (D-106): the trash for every item of a selection, going on past a
+  failure, with each item's result; on Windows the paths the shell takes as they are go in one
+  shell run instead of one each.
+- The freedesktop.org trash at a mount point (D-106): an item on another file system than the
+  home trash goes to `$topdir/.Trash/$uid` (an administrator's `.Trash` with the sticky bit, not a
+  link) or `$topdir/.Trash-$uid`, each used only when it is the caller's own with no access for
+  anyone else; `Path=` is relative to `$topdir`. Before, such an item was `PROVEN_ERR_UNSUPPORTED`.
+  Nothing is copied into the home trash.
+- A trashed directory gets its line in the trash's `directorysizes` (trash specification 1.0).
+- Windows: `proven_fs_trash` takes a path the shell cannot take as it is - `MAX_PATH` or longer, a
+  name ending in a dot or a space, a device's name - by its 8.3 name, or after one rename on its
+  own volume to the nearest folder above it the shell takes; it is renamed back when the bin
+  refuses it. An alternate data stream is `PROVEN_ERR_UNSUPPORTED`. Before, all of these were
+  `PROVEN_ERR_UNSUPPORTED`.
+- `tests/test_unit_fs_faults`: the file operations and listings under an allocator that refuses
+  from the n-th request on, for every n (RFC-0078 section 10).
+
+### Changed
+
+- `proven_fs_stat` of a path with nothing at it (or under a missing directory) is
+  `PROVEN_ERR_NOT_FOUND`, as `proven_fs_stat_at` already said; it was `PROVEN_ERR_IO`, which a
+  caller could not tell from a failed disk. A caller that read `PROVEN_ERR_IO` as "not there"
+  should test for `PROVEN_ERR_NOT_FOUND` (D-107).
+
+### Fixed
+
+- Windows: `proven_fs_copy_file` of a directory is `PROVEN_ERR_INVALID_STATE`, as on POSIX; it was
+  `PROVEN_ERR_PERMISSION`, because Windows opens no directory as a file. Found by the first
+  Windows run of `tests/test_unit_fs_ops`.
+- Windows: a receipt's `dst_path` for a name chosen by `PROVEN_FS_CLASH_RENAME_FREE` (and a
+  stranded backup's place) keeps the caller's spelling of the path - `a/f.txt` gives
+  `a/f (2).txt`, where it was joined with `\` as `a\f (2).txt`.
+- Found by `tests/test_unit_fs_faults`, each when the allocator refuses at one request:
+  - `proven_fs_copy_tree` left the part of the copy it had made: its rollback listed the names to
+    remove with the allocator that had just refused. A rollback (and a cross-volume move's removal
+    of its source) now removes one name at a time without a list when memory is refused.
+  - `proven_fs_replace_keeping` could stop after the swap, with the old file under its staging
+    name and the call `PROVEN_ERR_NOMEM`: its renames copied the names through the allocator.
+    They are built on the stack.
+  - `proven_fs_mkdir_all` answered `PROVEN_ERR_EXISTS` for a directory that is there when the
+    check that it is one was refused memory; it is now `PROVEN_ERR_NOMEM`.
+
 ## [0.141.0] - 2026-12-18
 
 ### Added

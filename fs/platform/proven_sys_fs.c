@@ -3896,8 +3896,9 @@ proven_sys_fs_open_result_t proven_sys_fs_replace_keeping(const char *target, co
     return res;
 }
 
-/* A path the shell can take as it is: "\\?\X:\..." loses its prefix; a share or anything longer
- * than MAX_PATH is not one. Writes the drive root to `root` ("X:\"). */
+/* The drive path in `w`: "\\?\X:\..." loses its prefix; a share or a volume GUID path is not
+ * one (NULL). Writes the drive root to `root` ("X:\"). Whether the shell takes it as it is, is
+ * pv_trash_plain_ok's question. */
 static const wchar_t *pv_trash_plain(const wchar_t *w, wchar_t root[4]) {
     if (wcsncmp(w, L"\\\\?\\", 4) == 0) {
         if (w[4] && w[5] == L':') w += 4;
@@ -3915,7 +3916,7 @@ proven_sys_fs_open_result_t proven_sys_fs_trash_supported(const char *path, bool
     if (!w) return PROVEN_SYS_FS_OPEN_ERROR;
     wchar_t root[4];
     const wchar_t *plain = pv_trash_plain(w, root);
-    *out = plain != NULL && GetDriveTypeW(root) == DRIVE_FIXED;
+    *out = plain != NULL && GetDriveTypeW(root) == DRIVE_FIXED && !wcschr(plain + 2, L':');   /* not a stream */
     HeapFree(GetProcessHeap(), 0, w);
     return PROVEN_SYS_FS_OPEN_OK;
 }
@@ -4043,8 +4044,6 @@ static IFileOperationProgressSinkVtbl pv_sink_vtbl = {
     pv_sink_progress, pv_sink_ok, pv_sink_ok, pv_sink_ok,
 };
 
-typedef struct { const wchar_t *path; proven_sys_fs_open_result_t res; } pv_trash_job_t;
-
 /* The copy engine's own codes (sherrors.h), by value. */
 #define PV_CE_REQUIRES_ELEVATION     ((HRESULT)0x80270002L)
 #define PV_CE_ACCESS_DENIED_SRC      ((HRESULT)0x80270021L)
@@ -4059,73 +4058,357 @@ static proven_sys_fs_open_result_t pv_hr_reason(HRESULT hr) {
     return PROVEN_SYS_FS_OPEN_ERROR;
 }
 
+/* Items for one shell run at most: the list the shell walks, kept bounded. */
+#define PV_TRASH_RUN_MAX 256u
+
+/* `n` plain paths (pv_trash_plain_ok) to the bin, each with a sink of its own, `res[i]` each one's. */
+typedef struct {
+    const wchar_t *const *paths;
+    size_t n;
+    proven_sys_fs_open_result_t *res;
+} pv_trash_job_t;
+
+/* `a` is `b`, or holds it (or `b` holds `a`): case folded, at a separator. */
+static bool pv_trash_overlap(const wchar_t *a, const wchar_t *b) {
+    const size_t na = wcslen(a), nb = wcslen(b);
+    const size_t n = na < nb ? na : nb;
+    if (n > INT_MAX || CompareStringOrdinal(a, (int)n, b, (int)n, TRUE) != CSTR_EQUAL) return false;
+    if (na == nb) return true;
+    const wchar_t next = na < nb ? b[n] : a[n];
+    const wchar_t last = n > 0 ? (na < nb ? a[n - 1] : b[n - 1]) : 0;
+    return next == L'\\' || last == L'\\';
+}
+
+/*
+ * One delete queued per item, each with its own sink, run together. What happened to each is read
+ * from its sink and from whether it is still there:
+ *   - its delete aborted by the sink (it would not have gone to the bin): UNSUPPORTED, left in place;
+ *   - its delete done with the item the shell names in the bin: OK; done without one: ERROR;
+ *   - its delete failed: the reason;
+ *   - never reached (the shell stopped at an earlier failure, or the whole run was aborted): tried
+ *     again in the next run - unless it is gone, which an item inside an earlier one is (NOT_FOUND).
+ * A run that settles nothing gives its first item a run of its own; one that settles even that
+ * ends it with the run's reason, so every item is settled and the loop ends. No run holds two items
+ * where one is or holds the other: such a run did not return on Windows 11 (D-106; the inner one
+ * gone, perhaps a dialog no one sees) - the later one waits for the next run, NOT_FOUND there if gone.
+ */
 static DWORD WINAPI pv_trash_thread(LPVOID arg) {
     pv_trash_job_t *job = arg;
-    job->res = PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+    for (size_t i = 0; i < job->n; ++i) job->res[i] = PROVEN_SYS_FS_OPEN_UNSUPPORTED;
     const HRESULT hi = pv_com.init(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     if (FAILED(hi)) return 0;   /* a new thread has no apartment yet: this is the system refusing COM */
-    IFileOperation *op = NULL;
-    IShellItem *item = NULL;
-    pv_sink_t sink = { .iface = { .lpVtbl = &pv_sink_vtbl } };
-    HRESULT hr = pv_com.create(&pv_CLSID_FileOperation, NULL, CLSCTX_ALL, &pv_IID_IFileOperation, (void **)&op);
-    if (SUCCEEDED(hr)) {
-        /* No FOF_WANTNUKEWARNING: the sink, not a dialog, answers a delete that would not be undone. */
-        hr = op->lpVtbl->SetOperationFlags(op, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI |
-                                               FOF_NOCONFIRMMKDIR | FOFX_EARLYFAILURE);
-        if (SUCCEEDED(hr)) {
-            hr = pv_com.item(job->path, NULL, &pv_IID_IShellItem, (void **)&item);
-            if (FAILED(hr)) job->res = pv_hr_reason(hr);
-        }
-        if (SUCCEEDED(hr)) hr = op->lpVtbl->DeleteItem(op, item, &sink.iface);
-        if (SUCCEEDED(hr)) {
-            hr = op->lpVtbl->PerformOperations(op);
-            BOOL aborted = FALSE;
-            (void)op->lpVtbl->GetAnyOperationsAborted(op, &aborted);
-            const DWORD a = GetFileAttributesW(job->path);
-            if (sink.refused) {
-                /* It would not have gone to the bin: left in place. */
-                job->res = a != INVALID_FILE_ATTRIBUTES ? PROVEN_SYS_FS_OPEN_UNSUPPORTED : PROVEN_SYS_FS_OPEN_ERROR;
-            } else if (SUCCEEDED(hr) && !aborted && (!sink.posted || SUCCEEDED(sink.hr_delete))) {
-                /* Gone, and the shell named the item it put in the bin; gone without one would be
-                 * a delete for good the sink did not see coming - an error, never OK. */
-                job->res = a == INVALID_FILE_ATTRIBUTES && sink.recycled ? PROVEN_SYS_FS_OPEN_OK : PROVEN_SYS_FS_OPEN_ERROR;
-            } else {
-                job->res = pv_hr_reason(sink.posted && FAILED(sink.hr_delete) ? sink.hr_delete : hr);
+    const size_t cap = job->n < PV_TRASH_RUN_MAX ? job->n : PV_TRASH_RUN_MAX;
+    pv_sink_t *sinks = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (cap ? cap : 1) * sizeof *sinks);
+    size_t *idx = HeapAlloc(GetProcessHeap(), 0, (cap ? cap : 1) * sizeof *idx);
+    bool *settled = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (job->n ? job->n : 1) * sizeof *settled);
+    if (!sinks || !idx || !settled) {
+        for (size_t i = 0; i < job->n; ++i) job->res[i] = PROVEN_SYS_FS_OPEN_ERROR;
+    } else {
+        size_t left = job->n;
+        bool alone = false;   /* the next run takes one item only */
+        while (left > 0) {
+            IFileOperation *op = NULL;
+            HRESULT hr = pv_com.create(&pv_CLSID_FileOperation, NULL, CLSCTX_ALL, &pv_IID_IFileOperation, (void **)&op);
+            if (SUCCEEDED(hr))
+                /* No FOF_WANTNUKEWARNING: the sink, not a dialog, answers a delete that would not be undone. */
+                hr = op->lpVtbl->SetOperationFlags(op, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI |
+                                                       FOF_NOCONFIRMMKDIR | FOFX_EARLYFAILURE);
+            if (FAILED(hr)) {
+                for (size_t i = 0; i < job->n; ++i) if (!settled[i]) job->res[i] = pv_hr_reason(hr);
+                if (op) op->lpVtbl->Release(op);
+                break;
             }
+            size_t k = 0;
+            const size_t want = alone ? 1u : cap;
+            for (size_t i = 0; i < job->n && k < want; ++i) {
+                if (settled[i]) continue;
+                if (GetFileAttributesW(job->paths[i]) == INVALID_FILE_ATTRIBUTES) {
+                    const DWORD e = GetLastError();
+                    if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) {   /* inside one gone before */
+                        job->res[i] = PROVEN_SYS_FS_OPEN_NOT_FOUND;
+                        settled[i] = true;
+                        --left;
+                        continue;
+                    }
+                }
+                bool clash = false;
+                for (size_t j = 0; j < k && !clash; ++j) clash = pv_trash_overlap(job->paths[idx[j]], job->paths[i]);
+                if (clash) continue;   /* the next run */
+                IShellItem *item = NULL;
+                HRESULT h = pv_com.item(job->paths[i], NULL, &pv_IID_IShellItem, (void **)&item);
+                if (SUCCEEDED(h)) {
+                    sinks[k] = (pv_sink_t){ .iface = { .lpVtbl = &pv_sink_vtbl } };
+                    h = op->lpVtbl->DeleteItem(op, item, &sinks[k].iface);
+                    item->lpVtbl->Release(item);
+                }
+                if (FAILED(h)) { job->res[i] = pv_hr_reason(h); settled[i] = true; --left; continue; }
+                idx[k++] = i;
+            }
+            if (k == 0) { op->lpVtbl->Release(op); continue; }
+            hr = op->lpVtbl->PerformOperations(op);
+            op->lpVtbl->Release(op);
+            size_t now = 0;
+            for (size_t j = 0; j < k; ++j) {
+                const size_t i = idx[j];
+                const pv_sink_t *s = &sinks[j];
+                const bool there = GetFileAttributesW(job->paths[i]) != INVALID_FILE_ATTRIBUTES;
+                if (s->refused) {
+                    job->res[i] = there ? PROVEN_SYS_FS_OPEN_UNSUPPORTED : PROVEN_SYS_FS_OPEN_ERROR;
+                } else if (s->posted) {
+                    job->res[i] = FAILED(s->hr_delete) ? (there ? pv_hr_reason(s->hr_delete) : PROVEN_SYS_FS_OPEN_NOT_FOUND)
+                                : (!there && s->recycled) ? PROVEN_SYS_FS_OPEN_OK : PROVEN_SYS_FS_OPEN_ERROR;
+                } else if (!there) {
+                    job->res[i] = PROVEN_SYS_FS_OPEN_NOT_FOUND;
+                } else if (k == 1) {
+                    job->res[i] = FAILED(hr) ? pv_hr_reason(hr) : PROVEN_SYS_FS_OPEN_ERROR;   /* alone, and not reached */
+                } else {
+                    continue;   /* not reached: the next run */
+                }
+                settled[i] = true;
+                --left;
+                ++now;
+            }
+            alone = now == 0;
         }
     }
-    if (item) item->lpVtbl->Release(item);
-    if (op) op->lpVtbl->Release(op);
+    if (settled) HeapFree(GetProcessHeap(), 0, settled);
+    if (idx) HeapFree(GetProcessHeap(), 0, idx);
+    if (sinks) HeapFree(GetProcessHeap(), 0, sinks);
     pv_com.uninit();
     return 0;
 }
 
-proven_sys_fs_open_result_t proven_sys_fs_trash_path(const char *path) {
-    if (!path) return PROVEN_SYS_FS_OPEN_ERROR;
+/* The plain paths in `job` to the bin, on a thread of its own (see above). */
+static void pv_trash_run(pv_trash_job_t *job) {
+    HANDLE t = CreateThread(NULL, 0, pv_trash_thread, job, 0, NULL);
+    if (!t) {
+        for (size_t i = 0; i < job->n; ++i) job->res[i] = PROVEN_SYS_FS_OPEN_ERROR;
+        return;
+    }
+    (void)WaitForSingleObject(t, INFINITE);
+    CloseHandle(t);
+}
+
+static bool pv_com_ready(void) {
     (void)InitOnceExecuteOnce(&pv_com_once, pv_com_load, NULL, NULL);
-    if (!pv_com.init || !pv_com.uninit || !pv_com.create || !pv_com.item) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
-    wchar_t *w = utf8_to_wide_alloc(path);
-    if (!w) return PROVEN_SYS_FS_OPEN_ERROR;
+    return pv_com.init && pv_com.uninit && pv_com.create && pv_com.item;
+}
+
+static wchar_t pv_up(wchar_t c) { return (c >= L'a' && c <= L'z') ? (wchar_t)(c - 32) : c; }
+
+/* A name the shell would not take as it is: empty, a trailing dot or space, a stream (':'), or a
+ * device's (CON, PRN, AUX, NUL, COM1-9, LPT1-9 and their superscript forms, with any extension). */
+static bool pv_trash_odd_name(const wchar_t *s, size_t n) {
+    if (n == 0 || s[n - 1] == L'.' || s[n - 1] == L' ') return true;
+    for (size_t i = 0; i < n; ++i) if (s[i] == L':') return true;
+    size_t b = 0;
+    while (b < n && s[b] != L'.') ++b;
+    while (b > 0 && s[b - 1] == L' ') --b;
+    if (b == 3) {
+        static const wchar_t dev[4][4] = { L"CON", L"PRN", L"AUX", L"NUL" };
+        for (int d = 0; d < 4; ++d)
+            if (pv_up(s[0]) == dev[d][0] && pv_up(s[1]) == dev[d][1] && pv_up(s[2]) == dev[d][2]) return true;
+    }
+    if (b == 4) {
+        const bool com = pv_up(s[0]) == L'C' && pv_up(s[1]) == L'O' && pv_up(s[2]) == L'M';
+        const bool lpt = pv_up(s[0]) == L'L' && pv_up(s[1]) == L'P' && pv_up(s[2]) == L'T';
+        const wchar_t c = s[3];
+        if ((com || lpt) && ((c >= L'1' && c <= L'9') || c == 0x00B9 || c == 0x00B2 || c == 0x00B3)) return true;
+    }
+    return false;
+}
+
+/* "X:\..." under MAX_PATH, no name in it the shell would change. */
+static bool pv_trash_plain_ok(const wchar_t *p) {
+    const size_t n = wcslen(p);
+    if (n < 4 || n >= MAX_PATH || p[1] != L':' || p[2] != L'\\') return false;
+    const wchar_t *c = p + 3;
+    while (*c) {
+        const wchar_t *e = c;
+        while (*e && *e != L'\\' && *e != L'/') ++e;
+        if (pv_trash_odd_name(c, (size_t)(e - c))) return false;
+        c = *e ? e + 1 : e;
+    }
+    return true;
+}
+
+/* One plain path, alone. */
+static proven_sys_fs_open_result_t pv_trash_one(const wchar_t *plain) {
+    proven_sys_fs_open_result_t r = PROVEN_SYS_FS_OPEN_ERROR;
+    const wchar_t *one[1] = { plain };
+    pv_trash_job_t job = { .paths = one, .n = 1, .res = &r };
+    pv_trash_run(&job);
+    return r;
+}
+
+/*
+ * A path the shell cannot take as it is (past MAX_PATH, a name ending in a dot or a space, a
+ * device's name), on a fixed drive (D-106 T3-a, after rubraview RV-329):
+ *   (1) its 8.3 form, when Windows keeps one that the shell takes;
+ *   (2) else one rename, on its own volume, to the nearest folder above it the shell takes, under a
+ *       short safe name (" (2)".." (99)" on a clash), and the bin from there - which then names that
+ *       folder as where it was. A rename, never a copy; never deleted instead. When the bin does not
+ *       take it, it is renamed back; when that fails, `left_at` names where it is now (ERROR).
+ * `lit` is "\\?\X:\...". Without `allow_rename` only (1): UNSUPPORTED when there is no such 8.3 form.
+ */
+static proven_sys_fs_open_result_t pv_trash_literal(const wchar_t *lit, bool allow_rename, char *left_at, size_t left_cap) {
+    const size_t ln = wcslen(lit);
+    wchar_t *buf = HeapAlloc(GetProcessHeap(), 0, (ln + 8) * sizeof(wchar_t));
+    if (!buf) return PROVEN_SYS_FS_OPEN_ERROR;
+    const DWORD k = GetShortPathNameW(lit, buf, (DWORD)(ln + 8));
+    if (k > 0 && k < ln + 8) {
+        const wchar_t *s = wcsncmp(buf, L"\\\\?\\", 4) == 0 ? buf + 4 : buf;
+        if (pv_trash_plain_ok(s)) {
+            const proven_sys_fs_open_result_t r = pv_trash_one(s);
+            HeapFree(GetProcessHeap(), 0, buf);
+            return r;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, buf);
+    if (!allow_rename) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+
+    const wchar_t *plain = lit + 4;
+    const size_t n = ln - 4;
+    size_t ls = n;
+    while (ls > 3 && plain[ls - 1] != L'\\') --ls;
+    if (n <= 3) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;   /* a drive's root */
+    /* the name: at most 100 units, never half a pair, no trailing dot or space; "_" before an odd one */
+    wchar_t name[112];
+    size_t nl = n - ls < 100 ? n - ls : 100;
+    if (nl < n - ls && IS_LOW_SURROGATE(plain[ls + nl])) --nl;
+    size_t o = 1;
+    for (size_t i = 0; i < nl; ++i) name[o++] = plain[ls + i];
+    while (o > 1 && (name[o - 1] == L'.' || name[o - 1] == L' ')) --o;
+    size_t from = 1;
+    if (o == 1 || pv_trash_odd_name(name + 1, o - 1)) { name[0] = L'_'; from = 0; }
+    const wchar_t *nm = name + from;
+    const size_t nml = o - from;
+    /* the nearest folder above it the shell takes, with room for the name and " (99)" */
+    size_t at = ls - 1;   /* the separator before the name */
+    wchar_t *staged = HeapAlloc(GetProcessHeap(), 0, (MAX_PATH + 8) * sizeof(wchar_t));
+    if (!staged) return PROVEN_SYS_FS_OPEN_ERROR;
+    for (;;) {
+        const size_t dl = at <= 2 ? 3 : at;
+        bool fits = dl + 1 + nml + 5 < MAX_PATH;
+        if (fits) {
+            wmemcpy(staged, plain, dl);
+            staged[dl] = 0;
+            fits = dl == 3 || pv_trash_plain_ok(staged);
+        }
+        if (fits) break;
+        if (at <= 2) { HeapFree(GetProcessHeap(), 0, staged); return PROVEN_SYS_FS_OPEN_UNSUPPORTED; }
+        do --at; while (at > 2 && plain[at] != L'\\');
+    }
+    const size_t dl = at <= 2 ? 3 : at;
+    proven_sys_fs_open_result_t r = PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+    bool moved = false;
+    for (int i = 1; i < 100 && !moved; ++i) {
+        size_t p = dl;
+        if (staged[p - 1] != L'\\') staged[p++] = L'\\';
+        wmemcpy(staged + p, nm, nml);
+        p += nml;
+        if (i > 1) {
+            staged[p++] = L' ';
+            staged[p++] = L'(';
+            if (i >= 10) staged[p++] = (wchar_t)(L'0' + i / 10);
+            staged[p++] = (wchar_t)(L'0' + i % 10);
+            staged[p++] = L')';
+        }
+        staged[p] = 0;
+        if (MoveFileExW(lit, staged, 0)) { moved = true; break; }   /* one volume: a rename */
+        const DWORD e = GetLastError();
+        if (e != ERROR_ALREADY_EXISTS && e != ERROR_FILE_EXISTS) { r = path_refusal(e); break; }
+    }
+    if (moved) {
+        r = pv_trash_one(staged);
+        if (r != PROVEN_SYS_FS_OPEN_OK && GetFileAttributesW(staged) != INVALID_FILE_ATTRIBUTES && !MoveFileExW(staged, lit, 0)) {
+            if (left_at && left_cap) {
+                size_t w = win_wide_to_utf8_out(staged, (int)wcslen(staged), left_at, left_cap - 1, NULL);
+                left_at[w < left_cap ? w : 0] = 0;
+            }
+            r = PROVEN_SYS_FS_OPEN_ERROR;   /* neither in the bin nor where it was */
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, staged);
+    return r;
+}
+
+/* `path` as the bin wants it: its wide form, the plain drive path in it, and the literal one. */
+typedef struct { wchar_t *w; const wchar_t *plain; wchar_t *lit; } pv_trash_path_t;
+
+static void pv_trash_path_free(pv_trash_path_t *p) {
+    if (p->w) HeapFree(GetProcessHeap(), 0, p->w);
+    if (p->lit) HeapFree(GetProcessHeap(), 0, p->lit);
+    *p = (pv_trash_path_t){0};
+}
+
+/* OK, with `out` filled, for an item that exists on a fixed drive; UNSUPPORTED for a share, another
+ * kind of drive, or a stream; the item's own refusal otherwise. */
+static proven_sys_fs_open_result_t pv_trash_path(const char *path, pv_trash_path_t *out) {
+    *out = (pv_trash_path_t){0};
+    out->w = utf8_to_wide_alloc(path);
+    if (!out->w) return PROVEN_SYS_FS_OPEN_ERROR;
     wchar_t root[4];
-    const wchar_t *plain = pv_trash_plain(w, root);
-    size_t n = plain ? wcslen(plain) : 0;
-    if (!plain || n == 0 || n >= MAX_PATH || GetDriveTypeW(root) != DRIVE_FIXED) {
-        HeapFree(GetProcessHeap(), 0, w);
+    out->plain = pv_trash_plain(out->w, root);
+    if (!out->plain || GetDriveTypeW(root) != DRIVE_FIXED || wcschr(out->plain + 2, L':')) {
+        pv_trash_path_free(out);
         return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
     }
-    if (GetFileAttributesW(plain) == INVALID_FILE_ATTRIBUTES) {
-        DWORD e = GetLastError();
-        HeapFree(GetProcessHeap(), 0, w);
+    const size_t n = wcslen(out->plain);
+    out->lit = HeapAlloc(GetProcessHeap(), 0, (n + 5) * sizeof(wchar_t));
+    if (!out->lit) { pv_trash_path_free(out); return PROVEN_SYS_FS_OPEN_ERROR; }
+    wmemcpy(out->lit, L"\\\\?\\", 4);
+    for (size_t i = 0; i <= n; ++i) out->lit[4 + i] = out->plain[i] == L'/' ? L'\\' : out->plain[i];
+    if (GetFileAttributesW(out->lit) == INVALID_FILE_ATTRIBUTES) {
+        const DWORD e = GetLastError();
+        pv_trash_path_free(out);
         return path_refusal(e);
     }
-    pv_trash_job_t job = { .path = plain, .res = PROVEN_SYS_FS_OPEN_ERROR };
-    HANDLE t = CreateThread(NULL, 0, pv_trash_thread, &job, 0, NULL);
-    if (t) {
-        (void)WaitForSingleObject(t, INFINITE);
-        CloseHandle(t);
+    return PROVEN_SYS_FS_OPEN_OK;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_trash_path(const char *path, bool allow_rename, char *left_at, size_t left_cap) {
+    if (left_at && left_cap) left_at[0] = 0;
+    if (!path) return PROVEN_SYS_FS_OPEN_ERROR;
+    if (!pv_com_ready()) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+    pv_trash_path_t p;
+    proven_sys_fs_open_result_t r = pv_trash_path(path, &p);
+    if (r != PROVEN_SYS_FS_OPEN_OK) return r;
+    r = pv_trash_plain_ok(p.plain) ? pv_trash_one(p.plain) : pv_trash_literal(p.lit, allow_rename, left_at, left_cap);
+    pv_trash_path_free(&p);
+    return r;
+}
+
+void proven_sys_fs_trash_paths(const char *const *paths, size_t n, proven_sys_fs_open_result_t *res,
+                               bool *literal) {
+    if (!paths || !res || !literal) return;
+    for (size_t i = 0; i < n; ++i) { res[i] = PROVEN_SYS_FS_OPEN_ERROR; literal[i] = false; }
+    if (n == 0) return;
+    if (!pv_com_ready()) {
+        for (size_t i = 0; i < n; ++i) res[i] = PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+        return;
     }
-    HeapFree(GetProcessHeap(), 0, w);
-    return job.res;
+    pv_trash_path_t *ps = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n * sizeof *ps);
+    const wchar_t **plain = HeapAlloc(GetProcessHeap(), 0, n * sizeof *plain);
+    size_t *at = HeapAlloc(GetProcessHeap(), 0, n * sizeof *at);
+    proven_sys_fs_open_result_t *got = HeapAlloc(GetProcessHeap(), 0, n * sizeof *got);
+    if (ps && plain && at && got) {
+        size_t k = 0;
+        for (size_t i = 0; i < n; ++i) {
+            res[i] = pv_trash_path(paths[i], &ps[i]);
+            if (res[i] != PROVEN_SYS_FS_OPEN_OK) continue;
+            if (pv_trash_plain_ok(ps[i].plain)) { plain[k] = ps[i].plain; at[k++] = i; }
+            else literal[i] = true;   /* the caller sends it alone, and hears where it is left */
+        }
+        pv_trash_job_t job = { .paths = plain, .n = k, .res = got };
+        if (k > 0) pv_trash_run(&job);
+        for (size_t j = 0; j < k; ++j) res[at[j]] = got[j];
+    }
+    if (ps) for (size_t i = 0; i < n; ++i) pv_trash_path_free(&ps[i]);
+    if (got) HeapFree(GetProcessHeap(), 0, got);
+    if (at) HeapFree(GetProcessHeap(), 0, at);
+    if (plain) HeapFree(GetProcessHeap(), 0, (void *)plain);
+    if (ps) HeapFree(GetProcessHeap(), 0, ps);
 }
 
 bool proven_sys_fs_local_time_text(char out[20]) {
@@ -4144,6 +4427,16 @@ bool proven_sys_fs_local_time_text(char out[20]) {
     }
     out[k] = '\0';
     return k == 19;
+}
+
+bool proven_sys_fs_user_id(unsigned long long *out) {
+    if (out) *out = 0;
+    return false;
+}
+
+bool proven_sys_fs_dirh_writable(proven_sys_dirh_t dir) {
+    (void)dir;
+    return false;
 }
 
 proven_sys_fs_open_result_t proven_sys_fs_link_at(proven_sys_dirh_t from, const char *from_name,
@@ -4197,9 +4490,16 @@ proven_sys_fs_open_result_t proven_sys_fs_trash_supported(const char *path, bool
     return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
 }
 
-proven_sys_fs_open_result_t proven_sys_fs_trash_path(const char *path) {
+proven_sys_fs_open_result_t proven_sys_fs_trash_path(const char *path, bool allow_rename, char *left_at, size_t left_cap) {
     (void)path;
+    (void)allow_rename;
+    if (left_at && left_cap) left_at[0] = 0;
     return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+}
+
+void proven_sys_fs_trash_paths(const char *const *paths, size_t n, proven_sys_fs_open_result_t *res, bool *literal) {
+    (void)paths;
+    for (size_t i = 0; res && literal && i < n; ++i) { res[i] = PROVEN_SYS_FS_OPEN_UNSUPPORTED; literal[i] = false; }
 }
 
 bool proven_sys_fs_local_time_text(char out[20]) {
@@ -4207,6 +4507,16 @@ bool proven_sys_fs_local_time_text(char out[20]) {
     struct tm lt;
     if (now == (time_t)-1 || !localtime_r(&now, &lt)) return false;
     return strftime(out, 20, "%Y-%m-%dT%H:%M:%S", &lt) == 19;
+}
+
+bool proven_sys_fs_user_id(unsigned long long *out) {
+    if (!out) return false;
+    *out = (unsigned long long)geteuid();
+    return true;
+}
+
+bool proven_sys_fs_dirh_writable(proven_sys_dirh_t dir) {
+    return dir.fd >= 0 && faccessat(dir.fd, ".", W_OK | X_OK, AT_EACCESS) == 0;
 }
 
 proven_sys_fs_open_result_t proven_sys_fs_link_at(proven_sys_dirh_t from, const char *from_name,

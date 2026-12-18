@@ -378,7 +378,8 @@ int main(void) {
         o.links = PROVEN_FS_LINKS_COPY;
         PROVEN_TEST_ASSERT(proven_fs_copy_tree(g_heap, at("t"), at("t4"), &o) == PROVEN_OK, "LINKS_COPY", NULL);
         proven_result_u8str_t lt = proven_fs_readlink(g_heap, at("t4/lnk"));
-        PROVEN_TEST_ASSERT(lt.err == PROVEN_OK && proven_u8str_view_eq(proven_u8str_as_view(&lt.value), sv("sub/g")), "the link text copied", NULL);
+        PROVEN_TEST_ASSERT(lt.err == PROVEN_OK && proven_u8str_view_eq(proven_u8str_as_view(&lt.value), sv(T_WIN ? "sub\\g" : "sub/g")),
+                           "the link text copied (Windows stores / as \\)", NULL);
         if (lt.err == PROVEN_OK) proven_u8str_destroy(g_heap, &lt.value);
         (void)proven_fs_remove(g_heap, at("t/lnk"));
     }

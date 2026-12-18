@@ -536,6 +536,8 @@ typedef struct {
     proven_u32                  rules;     /* the source scope's rules, 0 for a path */
     bool                        native;    /* copy_file given two paths: the system's copy (Windows CopyFileExW) */
     void                       *buf;       /* OPS_BUF, allocated on first use */
+    bool                        rescan;    /* a removal that must finish (a rollback, a moved source): when the
+                                              allocator refuses the list of names, one name at a time */
 } ops_t;
 
 static bool ops_progress(ops_t *c, bool final) {
@@ -583,17 +585,25 @@ static proven_size_t ops_staging_name(proven_u8str_view_t name, proven_byte_t *o
 
 static proven_err_t ops_rename_at(proven_fs_dirh_t from, proven_u8str_view_t from_name, proven_fs_dirh_t to,
                                   proven_u8str_view_t to_name, bool replace, proven_allocator_t a) {
-    char *f = NULL, *t = NULL;
-    proven_err_t err = proven_internal_ops_cstr(a, from_name, &f);
-    if (proven_is_ok(err)) err = proven_internal_ops_cstr(a, to_name, &t);
-    if (proven_is_ok(err)) {
-        proven_sys_fs_open_result_t why = proven_sys_fs_rename_at(OPS_DIRH_SYS(from), f, OPS_DIRH_SYS(to), t, replace);
-        err = why == PROVEN_SYS_FS_OPEN_CROSS_DEVICE ? PROVEN_ERR_UNSUPPORTED : proven_internal_ops_err(why);
-        if (why == PROVEN_SYS_FS_OPEN_CROSS_DEVICE) err = PROVEN_ERR_RESERVED_END;   /* told apart below */
+    /* Names, not paths: on the stack, so that a rename that finishes an operation (a swap's last
+     * step, a rollback) never fails for want of memory. */
+    (void)a;
+    char f[PROVEN_FS_NAME_MAX + 1], t[PROVEN_FS_NAME_MAX + 1];
+    if (from_name.size == 0 || from_name.size > PROVEN_FS_NAME_MAX || to_name.size == 0 || to_name.size > PROVEN_FS_NAME_MAX)
+        return PROVEN_ERR_INVALID_ARG;
+    for (proven_size_t i = 0; i < from_name.size; ++i) {
+        if (from_name.ptr[i] == 0) return PROVEN_ERR_INVALID_ARG;
+        f[i] = (char)from_name.ptr[i];
     }
-    proven_internal_ops_cstr_free(a, f);
-    proven_internal_ops_cstr_free(a, t);
-    return err;
+    for (proven_size_t i = 0; i < to_name.size; ++i) {
+        if (to_name.ptr[i] == 0) return PROVEN_ERR_INVALID_ARG;
+        t[i] = (char)to_name.ptr[i];
+    }
+    f[from_name.size] = 0;
+    t[to_name.size] = 0;
+    proven_sys_fs_open_result_t why = proven_sys_fs_rename_at(OPS_DIRH_SYS(from), f, OPS_DIRH_SYS(to), t, replace);
+    if (why == PROVEN_SYS_FS_OPEN_CROSS_DEVICE) return PROVEN_ERR_RESERVED_END;   /* told apart below */
+    return proven_internal_ops_err(why);
 }
 #define OPS_ERR_XDEV PROVEN_ERR_RESERVED_END   /* private: "different file systems" from ops_rename_at */
 
@@ -811,15 +821,27 @@ static proven_err_t ops_copy_into(ops_t *c, proven_file_t in, const proven_fs_st
     return PROVEN_OK;
 }
 
-/* The receipt's dst: the directory part of `path` joined to the name used. */
+/* The receipt's dst: `path` as the caller spelled it, its last name replaced by the name used - so
+ * "a/f.txt" gives "a/f (2).txt" on Windows too, not a path joined with '\\'. */
 static proven_err_t ops_path_with_name(proven_allocator_t a, proven_u8str_view_t path, const proven_byte_t *name,
                                        proven_size_t len, proven_u8str_t *out) {
     proven_u8str_view_t dir, old;
     proven_err_t err = proven_internal_ops_split(path, &dir, &old);
     if (!proven_is_ok(err)) return err;
+    const proven_u8str_view_t nv = { .ptr = name, .size = len };
     if (dir.size == 1 && dir.ptr[0] == '.' && !(path.size >= 2 && path.ptr[0] == '.' && ops_is_sep(path.ptr[1])))
-        return proven_internal_ops_join(a, (proven_u8str_view_t){0}, (proven_u8str_view_t){ .ptr = name, .size = len }, out);
-    return proven_internal_ops_join(a, dir, (proven_u8str_view_t){ .ptr = name, .size = len }, out);
+        return proven_internal_ops_join(a, (proven_u8str_view_t){0}, nv, out);
+    if (old.size > 0 && old.ptr > path.ptr && old.ptr + old.size <= path.ptr + path.size) {
+        const proven_u8str_view_t head = { .ptr = path.ptr, .size = (proven_size_t)(old.ptr - path.ptr) };
+        proven_result_u8str_t r = proven_u8str_create(a, 0);
+        if (!proven_is_ok(r.err)) return r.err;
+        err = proven_u8str_append_grow(a, &r.value, head);
+        if (proven_is_ok(err)) err = proven_u8str_append_grow(a, &r.value, nv);
+        if (!proven_is_ok(err)) { proven_u8str_destroy(a, &r.value); return err; }
+        *out = r.value;
+        return PROVEN_OK;
+    }
+    return proven_internal_ops_join(a, dir, nv, out);
 }
 
 /* With the source open (or its error) and the destination's parent open: the copy and the receipt. */
@@ -881,6 +903,11 @@ proven_err_t proven_fs_copy_file(proven_allocator_t alloc, proven_u8str_view_t s
         proven_result_file_t r = proven_fs_open(alloc, src, PROVEN_FS_READ);
         err = r.err;
         if (proven_is_ok(err)) { in = r.value; have_in = true; }
+        else if (err != PROVEN_ERR_NOT_FOUND) {
+            /* Windows opens no directory as a file (ACCESS_DENIED): a directory is still INVALID_STATE. */
+            proven_fs_stat_t sst;
+            if (proven_fs_stat(alloc, src, &sst) == PROVEN_OK && sst.type == PROVEN_FS_TYPE_DIR) err = PROVEN_ERR_INVALID_STATE;
+        }
     }
     /* Two paths: the system may copy (it reopens them by name - nothing a path did not already allow). */
     err = ops_copy_file_run(alloc, o, err, in, have_in, &d, src, true);
@@ -1007,6 +1034,41 @@ static proven_err_t ops_remove_entry(ops_t *c, proven_fs_dirh_t parent, proven_u
     if (proven_is_ok(err) && pst.dev != dst.dev) err = PROVEN_ERR_INVALID_STATE;   /* a mount point: not entered */
     ops_names_t names = {0};
     if (proven_is_ok(err)) err = ops_names_read(c->alloc, d.value, &names);
+    if (err == PROVEN_ERR_NOMEM && c->rescan) {
+        /* No memory for the list: the first name, removed, then the listing read again - nothing held
+         * but one name on this frame. A name the listing gives that is no longer there ends it (IO). */
+        ops_names_free(c->alloc, &names);
+        err = PROVEN_OK;
+        for (;;) {
+            proven_byte_t nb[PROVEN_FS_NAME_MAX + 1];
+            proven_size_t nl = 0;
+            bool found = false;
+            proven_result_dir_t it = proven_fs_dir_open_dirh(d.value);
+            err = it.err;
+            while (proven_is_ok(err)) {
+                proven_fs_dir_entry_t e;
+                err = proven_fs_dir_next(&it.value, &e);
+                if (err == PROVEN_ERR_EOF) { err = PROVEN_OK; break; }
+                if (!proven_is_ok(err)) break;
+                if ((e.name.size == 1 && e.name.ptr[0] == '.') || (e.name.size == 2 && e.name.ptr[0] == '.' && e.name.ptr[1] == '.'))
+                    continue;
+                if (e.name.size > PROVEN_FS_NAME_MAX) { err = PROVEN_ERR_OVERFLOW; break; }
+                for (proven_size_t i = 0; i < e.name.size; ++i) nb[i] = e.name.ptr[i];
+                nl = e.name.size;
+                found = true;
+                break;
+            }
+            if (proven_is_ok(it.err)) proven_fs_dir_close(&it.value);
+            if (!proven_is_ok(err) || !found) break;
+            proven_u8str_view_t cv = { .ptr = nb, .size = nl };
+            proven_fs_stat_t cst;
+            bool exists = false;
+            err = ops_stat_at(d.value, cv, &cst, &exists);
+            if (proven_is_ok(err) && !exists) err = PROVEN_ERR_IO;
+            if (proven_is_ok(err)) err = ops_remove_entry(c, d.value, cv, &cst, force, depth + 1);
+            if (!proven_is_ok(err)) break;
+        }
+    }
     proven_size_t pos = 0;
     proven_u8str_view_t child;
     while (proven_is_ok(err) && ops_names_next(&names, &pos, &child)) {
@@ -1292,7 +1354,7 @@ static proven_err_t ops_copy_tree_impl(ops_t *c, proven_fs_dirh_t sd, proven_fs_
     }
     if (!proven_is_ok(err) && *created_top && !(c->o->flags & PROVEN_FS_OP_KEEP_PARTIAL)) {
         /* Ours alone: take it away again, read-only marks we copied included. */
-        ops_t rc = { .alloc = c->alloc, .o = c->o };
+        ops_t rc = { .alloc = c->alloc, .o = c->o, .rescan = true };
         proven_fs_stat_t tst;
         bool exists = false;
         if (proven_is_ok(ops_stat_at(pd, top, &tst, &exists)) && exists && !tst.is_link)
@@ -1478,7 +1540,7 @@ static proven_err_t ops_move_run(proven_allocator_t alloc, const proven_fs_op_op
                     if (proven_is_ok(err) && c.skipped > 0) {
                         err = PROVEN_ERR_INVALID_STATE;
                         if (created) {
-                            ops_t rc = { .alloc = alloc, .o = &inner };
+                            ops_t rc = { .alloc = alloc, .o = &inner, .rescan = true };
                             proven_fs_stat_t tst;
                             bool texists = false;
                             proven_u8str_view_t top = { .ptr = name, .size = name_len };
@@ -1488,7 +1550,7 @@ static proven_err_t ops_move_run(proven_allocator_t alloc, const proven_fs_op_op
                     }
                     if (proven_is_ok(err)) {
                         /* The copy is complete: the source goes whole, read-only marks included. */
-                        ops_t rc = { .alloc = alloc, .o = &inner };
+                        ops_t rc = { .alloc = alloc, .o = &inner, .rescan = true };
                         err = ops_remove_entry(&rc, sdh, sname, &sst, true, 0);
                     }
                 } else {

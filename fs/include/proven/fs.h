@@ -641,6 +641,9 @@ typedef struct {
  *       straight back to proven_fs_chmod. It used to carry the raw POSIX
  *       st_mode, whose file-type bits chmod rejects - which made the obvious
  *       round-trip fail for every real file. Read the file type from `type`.
+ * @return PROVEN_OK; PROVEN_ERR_NOT_FOUND when nothing is at `path` (or a directory on the way is
+ *         missing), as proven_fs_stat_at - until v0.141.0 this was PROVEN_ERR_IO; PROVEN_ERR_NOMEM;
+ *         PROVEN_ERR_IO for any other failure.
  */
 [[nodiscard]]
 proven_err_t proven_fs_stat(proven_allocator_t scratch, proven_u8str_view_t path, proven_fs_stat_t *out_stat);
