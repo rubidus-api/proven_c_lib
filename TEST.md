@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.142.0)
+# proven Test Matrix (v0.143.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 173 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 175 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -350,6 +350,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
+v0.143.0, 2026-12-19: the full suite on the release's code (5d56544c, its last commit before the version commit) - PASS: x86-64 484 PASS and i686 484 PASS, 0 FAIL, 11 SKIP each, no timeout and none without an exit code; `test_unit_proc`, `test_unit_pkcs12` and the `ex_06_proc` and `ex_13_pkcs12` examples among them.
+
 v0.142.0, 2026-12-18: the full suite on the release's code (its last commit before the version commit, which changes version strings only) - PASS: x86-64 478 PASS and i686 478 PASS, 0 FAIL, 11 SKIP each, no timeout and none without an exit code; `test_unit_fs_trash`, `test_unit_fs_ops` and `test_unit_fs_faults` among them. The runs of RFC-0078 phase 5 before it follow.
 
 RFC-0078 phase 5 (D-106), 2026-12-18: the full suite on its first commit - FAIL: x86-64 476 PASS, 1 FAIL, 1 TIMEOUT, 11 SKIP; i686 the same. `test_unit_fs_ops` failed on a link's text (the test expected `/`; Windows stores `\`, as `proven_fs_symlink` says) and, past it, on a receipt joined with `\` (fixed: the caller's spelling is kept); `test_unit_fs_trash` hung in a shell run holding a folder and an item inside it (fixed: such items go in separate runs). Then `test_unit_fs_ops`, `test_unit_fs_trash` and `test_unit_fs_faults` alone (a partial run, D-64) on the fixed code: PASS on both, the deepest long path going through the staging rename. A manual check with the Recycle Bin of C: turned off for the user: `proven_fs_trash`, `proven_fs_trash_each` and a path whose 8.3 form is past `MAX_PATH` (staged, refused, renamed back) all `PROVEN_ERR_UNSUPPORTED` with the files kept, on both; the setting put back.
@@ -361,7 +363,7 @@ Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before
 ## Test catalog
 
 
-The hosted full run builds and executes 237 registered tests - 237 executables in all. The manual's 242 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 250 test files: the 237 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 239 registered tests - 239 executables in all. The manual's 246 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 252 test files: the 238 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -665,6 +667,21 @@ Sub-checks:
 - In place: a key derived into the password's own buffer, or the salt's, equals one derived into a separate buffer.
 - Limits and memory: lanes 0 and 17, passes 0 and 1025, memory under 8 x lanes or over 4 GiB, output 3 and 1025, salt 7, null pointers and an empty allocator are `PROVEN_ERR_INVALID_ARG` with the output zeroed; 103 KiB over 3 lanes asks the allocator once for 96 KiB and frees it wiped; a refusing allocator is `PROVEN_ERR_NOMEM`; 4 GiB is asked for whole (refused by the test's allocator) on a 64-bit build and is `PROVEN_ERR_OVERFLOW` on a 32-bit one.
 - PHC strings: other variants and versions, a missing version, leading zeros, a sign, reordered or extra parameters, a number over 32 bits, padding, URL-safe or non-canonical Base64, trailing bytes and missing parts are `PROVEN_ERR_INVALID_FORMAT`; parameters, a salt or a hash outside the limits `PROVEN_ERR_INVALID_ARG`; a cost over the caller's `limit` (memory, passes or lanes) `PROVEN_ERR_LIMIT` with nothing allocated, at the cap or with no field set verified; a string hashed with a secret verifies with it and not without; a buffer without room for the NUL is `PROVEN_ERR_OUT_OF_BOUNDS` and left empty; the longest salt and hash fit `PROVEN_ARGON2_PHC_MAX`.
+
+### `tests/test_unit_pkcs12` - pkcs12.h: PKCS #12 stores read and written
+
+Intent: read stores that keytool and OpenSSL wrote into the key and certificates an independent reader (Python's `cryptography`) gets from them, refuse every unsupported or damaged store with its code and reason, keep to the iteration caps, and read back what `proven_pkcs12_write` writes.
+
+Sub-checks:
+
+- Reading: keytool (JDK 21) defaults, the same store as BER (outside, and at every level with its MAC recomputed), an RSA store with PRF HMAC-SHA1 and -SHA512 and a SHA-384 MAC; OpenSSL 3.5 with a SHA-512 MAC and AES-128/192, a SHA-1 MAC, a plain key bag, a password past U+FFFF with two certificates, the empty password, no MAC (allowed); two keys picked by alias; no MAC and nothing encrypted; no certificate with the key's localKeyID (`key_cert_matched` false); the empty password as a zero view. Key and certificates compared byte for byte, the key's own certificate first; nothing left allocated; the output of three stores loaded by `proven_pkey_parse` (keytool's 67-byte EC key, an RSA key) and `proven_cert_parse`.
+- Refusals: a wrong password (`UNTRUSTED`), the empty one and a non-empty one confused, RC2 and 3DES (`OLD_PBE`), no MAC by default, a wrong password without a MAC, two keys without an alias, an unknown alias, a password that is not UTF-8, a key file and nothing given as a store, NULL pointers and an invalid allocator.
+- Caps: an iteration count over `max_iterations`; `max_work` equal to the MAC's count, where the right password is `LIMIT` and a wrong one `UNTRUSTED` (the MAC is decided before any decryption); exactly enough work; more certificates than `max_certs`.
+- Damage: every truncation of a store refused with a reason; every single-bit change refused or (outside every checked byte) read the same; on two stores without a MAC, where every byte reaches the bag, attribute and PBES2 readers, every truncation and three bit changes per byte: no crash, `*out` empty on an error, nothing left allocated.
+- Allocation: each allocation of a read and of a write refused in turn: `PROVEN_ERR_NOMEM` and nothing left allocated.
+- Writing: PEM and DER inputs, an alias, an ASCII and a non-ASCII password, one iteration; read back to the same key and certificates, a wrong password refused by its MAC; an "EC PRIVATE KEY", no certificate, a certificate as the key, iterations over the cap, an empty or invalid password, no generator and NULL pointers refused. (That `openssl pkcs12 -info` and `keytool -list` open the output was checked by hand when it was built.)
+
+Failure tip: inspect `crypto/src/pkcs12.c`: `p12_mac` and `p12_kdf` for a MAC that does not match, `p12_decrypt` for PBES2 parameters, `p12_count` for the caps, and the held-buffer list in `proven_pkcs12_read` for leaks.
 
 ### `tests/test_unit_blake2s_xchacha` - blake2.h and XChaCha20-Poly1305: what WireGuard adds
 
@@ -3180,6 +3197,12 @@ Failure tip: inspect `fs/src/fs_trash.c` and `proven_sys_fs_trash_path` / `prove
 Intent: verify, for `proven_fs_copy_file`, `proven_fs_copy_tree`, `proven_fs_move`, `proven_fs_replace_keeping`, `proven_fs_remove_tree`, `proven_fs_trash` (a file, and a directory - whose `directorysizes` line, a cache, the refusing allocator leaves unwritten and must leave no half-written file), `proven_fs_trash_each`, `proven_fs_listing_read`, `proven_fs_measure_usage`, `proven_fs_free_name` and `proven_fs_op_record_append_log`, with the allocator refusing from the n-th request on for every n until the call succeeds (RFC-0078 section 10): each refused run is `PROVEN_ERR_NOMEM` with nothing left allocated (`proven_alloc_check`) and the files as they were - no copy and no staging file, a tree copy rolled back whole, a move and a swap not done, a tree removal's top still there, no reserved `.trashinfo` left - and the run that succeeds does what the call promises.
 
 Failure tip: inspect the operation named in the failing check in `fs/src/fs_ops.c`, `fs/src/fs_trash.c` or `fs/src/fs_walk.c`: an allocation failure ignored, a block freed twice, or a staged file left behind.
+
+### `tests/test_unit_proc` - child processes
+
+Intent: verify RFC-0080 phase 1 with the test's own executable as the child (`--child <mode>`). The pure rules on every system: the Windows command line by the C runtime's quoting (spaces, empty, quotes, backslashes before a quote and at the end, a quote in the program refused, the 32,766-unit limit), batch names (`.bat`/`.cmd` with case ignored, trailing dots and spaces), PATH entries (empty, `.`, relative and drive-relative skipped, quotes stripped), the environment merge (`Path` and `PATH` one name on Windows and two on POSIX, the hidden `=C:` entries kept, unset, clear, the last of two settings winning). Then: argv byte for byte (spaces, empty, quotes, backslashes, Hangul and an emoji, a tab); exit 7, and a signal told apart from an exit code (POSIX); 1 MB on stdout and stderr at once with no deadlock; caps keeping their bytes and dropping the rest; a 300 KB stdin round trip; stderr lines without `\n` or `\r\n`; `MERGE_OUT`; a read and a wait reaching their deadline; a second wait's same status; kill; a write to a gone child `PROVEN_ERR_EOF` with no `SIGPIPE`; close reaping (POSIX) and ending a running child; `NOT_FOUND`, `PERMISSION` (POSIX) and `INVALID_ARG` for bad input; `run`'s deadline and stop; `kill_tree` reaching a grandchild, and `UNSUPPORTED` without `NEW_GROUP`; a grandchild holding stdout after the child exits read about 2 s, then killed; env set and unset; cwd; a copy of the program in the current folder not found through the current folder, `.`, an empty or a relative PATH entry, but found on an absolute one; `./program` taken against cwd; on Windows a `.cmd` refused by its name, with a trailing dot, with a trailing space and through PATHEXT, and run through `cmd.exe /c` with `PROVEN_PROC_WIN_RAW_LINE`; no descriptor above 2 in the child although one without close-on-exec is open (glibc 2.34+), no inheritable event reaching it (Windows); and with `SIGCHLD` ignored, the lost status `PROVEN_ERR_INVALID_STATE` and no kill sent.
+
+Failure tip: inspect `proc/src/proc.c` (the rules, `run`) and `proc/platform/proven_sys_proc.c` (the system calls). A hang is the two pipes deadlocking or a wait without its deadline; the scratch folder is `test_unit_proc.d` in the run folder.
 
 ### `tests/test_regression_fs_walk_errors` - the walk's error branches and TOCTOU safety
 

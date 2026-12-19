@@ -23,6 +23,7 @@
 #include "proven/argon2.h"
 #include "proven/hmac.h"
 #include "proven/aes.h"
+#include "proven/pkcs12.h"
 #include "proven/aead.h"
 #include "proven/kex.h"
 #include "proven/der.h"

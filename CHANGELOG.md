@@ -18,6 +18,37 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.143.0] - 2026-12-19
+
+### Added
+
+- `proc.h`, a new library proven_proc (RFC-0080 phase 1, D-108): child processes.
+  `proven_proc_spawn` with stdin, stdout and stderr each the null device, a pipe, this process's
+  own, or stderr merged into stdout; a folder; the environment inherited with names set or removed,
+  or cleared. `proven_proc_read` reads stdout and stderr in one call, so a child never blocks on
+  the pipe not being read; `proven_proc_write_in`, `_close_in`, `_wait` (exited with a code or
+  ended by a signal), `_kill`, `_kill_tree`, `_id`, `_close`, all with deadlines on the monotonic
+  clock. `proven_proc_run` does it in one call with caps, a deadline, a stop callback and stderr
+  line by line.
+  The program is looked up on PATH by the library on every system, never in the current folder
+  and never through an empty or relative PATH entry; on Windows a `.bat` or `.cmd` is refused
+  (run it through `cmd.exe` with `PROVEN_PROC_WIN_RAW_LINE`) and the command line follows the C
+  runtime's quoting. The child receives its three streams and no other handle of the process
+  (POSIX: close-on-exec pipes, and every other descriptor closed in the child with glibc 2.34 or
+  later; Windows: an explicit handle list). `PROVEN_PROC_NEW_GROUP` puts it in a process group or
+  a job, so `proven_proc_kill_tree` and `proven_proc_close` end what it started. No signal handler
+  is installed; a write to a child that is gone is `PROVEN_ERR_EOF`, not `SIGPIPE`.
+- `pkcs12.h` in proven_crypto (RFC-0081, D-110): PKCS #12 key stores. `proven_pkcs12_read` turns a
+  ".p12" or ".pfx" from keytool or OpenSSL 3 (Windows' AES export uses the same algorithms, not
+  yet tried) into the certificate PEM (the key's own first) and the PKCS #8 key PEM that
+  `proven_tls_options_t` takes: PBES2 with PBKDF2
+  over HMAC-SHA1/256/384/512 and AES-128/192/256-CBC, the appendix B MAC with SHA-1/256/384/512
+  checked before anything is decrypted, DER or BER. A wrong password is `PROVEN_ERR_UNTRUSTED`;
+  every refusal also carries a reason (`proven_pkcs12_why_t`). Each iteration count and their sum
+  are capped, one key is required unless an alias picks it, a store without a MAC is refused
+  unless allowed, and the old 3DES/RC2 forms are refused. `proven_pkcs12_write` writes one as
+  keytool does (PBKDF2-HMAC-SHA256, AES-256-CBC, the SHA-256 MAC); keytool and OpenSSL open it.
+
 ## [0.142.0] - 2026-12-18
 
 ### Added

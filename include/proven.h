@@ -6,10 +6,11 @@
  * @file proven.h
  * @brief Unified entry point for the proven library: the base library, proven_base - and the
  *        cryptography library proven_crypto, the compression library proven_codec (RFC-0045),
- *        the network library proven_net (RFC-0043), the filesystem library proven_fs (RFC-0078)
- *        and the floating-point library proven_math, each when its headers (fs/include,
- *        crypto/include, codec/include, net/include, math/include, locale/include, regex/include in the
- *        source tree) are on the include path.
+ *        the network library proven_net (RFC-0043), the filesystem library proven_fs (RFC-0078),
+ *        the child-process library proven_proc (RFC-0080) and the floating-point library
+ *        proven_math, each when its headers (fs/include, crypto/include, codec/include,
+ *        net/include, math/include, locale/include, regex/include, proc/include in the source
+ *        tree) are on the include path.
  */
 
 #include "proven/types.h"
@@ -56,6 +57,9 @@
 #endif
 #if __has_include("proven_fs.h")
 #include "proven_fs.h"
+#endif
+#if __has_include("proven_proc.h")
+#include "proven_proc.h"
 #endif
 #if __has_include("proven_io.h")
 #include "proven_io.h"

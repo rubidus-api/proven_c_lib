@@ -350,7 +350,7 @@ int main(void) {
     int missing_headers = 0;
     static const char *header_dirs[] = {
         "include/proven", "src/proven", "platform", "fs/include/proven", "fs/include", "fs/src", "fs/platform", "crypto/include/proven", "crypto/src", "crypto/platform",
-        "codec/include/proven", "codec/src", "codec/platform", "net/include/proven", "net/src", "net/platform", "math/include/proven", "math/include", "math/src", "locale/include/proven", "locale/include", "locale/src", "regex/include/proven", "regex/include", "regex/src", "tests"
+        "codec/include/proven", "codec/src", "codec/platform", "net/include/proven", "net/src", "net/platform", "math/include/proven", "math/include", "math/src", "locale/include/proven", "locale/include", "locale/src", "regex/include/proven", "regex/include", "regex/src", "proc/include/proven", "proc/include", "proc/src", "proc/platform", "tests"
     };
     for (size_t i = 0; i < sizeof header_dirs / sizeof header_dirs[0]; ++i) {
         missing_headers += require_header_dir_in_manifest(header_dirs[i]);

@@ -1489,6 +1489,13 @@
 #define xcv_path_win_wants_extended proven_path_win_wants_extended
 #define xcv_pbkdf2 proven_pbkdf2
 #define xcv_pem_next proven_pem_next
+#define xcv_pkcs12_destroy proven_pkcs12_destroy
+#define xcv_pkcs12_entry_t proven_pkcs12_entry_t
+#define xcv_pkcs12_opts_t proven_pkcs12_opts_t
+#define xcv_pkcs12_read proven_pkcs12_read
+#define xcv_pkcs12_t proven_pkcs12_t
+#define xcv_pkcs12_why_t proven_pkcs12_why_t
+#define xcv_pkcs12_write proven_pkcs12_write
 #define xcv_pkcs7_unpad proven_pkcs7_unpad
 #define xcv_pkey_bits proven_pkey_bits
 #define xcv_pkey_destroy proven_pkey_destroy
@@ -2504,5 +2511,36 @@
 #define xcv_fs_trash proven_fs_trash
 #define xcv_fs_trash_each proven_fs_trash_each
 #define xcv_fs_trash_many proven_fs_trash_many
+
+/* proven_proc (RFC-0080) */
+#define XCV_PROC_DONT_WAIT PROVEN_PROC_DONT_WAIT
+#define XCV_PROC_EXITED PROVEN_PROC_EXITED
+#define XCV_PROC_NEW_GROUP PROVEN_PROC_NEW_GROUP
+#define XCV_PROC_NO_DEADLINE PROVEN_PROC_NO_DEADLINE
+#define XCV_PROC_SIGNALED PROVEN_PROC_SIGNALED
+#define XCV_PROC_STDIO_INHERIT PROVEN_PROC_STDIO_INHERIT
+#define XCV_PROC_STDIO_MERGE_OUT PROVEN_PROC_STDIO_MERGE_OUT
+#define XCV_PROC_STDIO_NULL PROVEN_PROC_STDIO_NULL
+#define XCV_PROC_STDIO_PIPE PROVEN_PROC_STDIO_PIPE
+#define XCV_PROC_WIN_RAW_LINE PROVEN_PROC_WIN_RAW_LINE
+#define xcv_proc_close proven_proc_close
+#define xcv_proc_close_in proven_proc_close_in
+#define xcv_proc_deadline_in proven_proc_deadline_in
+#define xcv_proc_end_t proven_proc_end_t
+#define xcv_proc_id proven_proc_id
+#define xcv_proc_kill proven_proc_kill
+#define xcv_proc_kill_tree proven_proc_kill_tree
+#define xcv_proc_read proven_proc_read
+#define xcv_proc_run proven_proc_run
+#define xcv_proc_run_opts_t proven_proc_run_opts_t
+#define xcv_proc_run_result_destroy proven_proc_run_result_destroy
+#define xcv_proc_run_result_t proven_proc_run_result_t
+#define xcv_proc_spawn proven_proc_spawn
+#define xcv_proc_spec_t proven_proc_spec_t
+#define xcv_proc_status_t proven_proc_status_t
+#define xcv_proc_stdio_t proven_proc_stdio_t
+#define xcv_proc_t proven_proc_t
+#define xcv_proc_wait proven_proc_wait
+#define xcv_proc_write_in proven_proc_write_in
 
 #endif // PROVEN_ALIAS_XCV_H

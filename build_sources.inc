@@ -53,6 +53,7 @@ PROVEN_BUILD_SOURCE("crypto/src/cert.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("crypto/src/der.c", PROVEN_SOURCE_FREESTANDING)   /* der.h: the strict DER reader and the writer */
 PROVEN_BUILD_SOURCE("crypto/src/sign.c", PROVEN_SOURCE_FREESTANDING)   /* sign.h: private keys, signing and verification */
 PROVEN_BUILD_SOURCE("crypto/src/aes.c", PROVEN_SOURCE_FREESTANDING)   /* aes.h: CBC and PKCS #7 padding */
+PROVEN_BUILD_SOURCE("crypto/src/pkcs12.c", PROVEN_SOURCE_FREESTANDING)   /* pkcs12.h: PKCS #12 stores read and written */
 PROVEN_BUILD_SOURCE("crypto/src/aead.c", PROVEN_SOURCE_FREESTANDING)   /* aead.h: AES-GCM, ChaCha20-Poly1305, raw ChaCha20 and AES */
 PROVEN_BUILD_SOURCE("crypto/src/kex.c", PROVEN_SOURCE_FREESTANDING)   /* kex.h: X25519, ECDH */
 PROVEN_BUILD_SOURCE("crypto/src/dh.c", PROVEN_SOURCE_FREESTANDING)   /* kex.h: finite-field DH over six known groups */
@@ -103,6 +104,7 @@ PROVEN_BUILD_SOURCE("fs/src/fs_scope.c", PROVEN_SOURCE_HOSTED_ONLY)   /* path al
 PROVEN_BUILD_SOURCE("fs/src/fs_walk.c", PROVEN_SOURCE_HOSTED_ONLY)   /* bulk listing, discovery, and usage */
 PROVEN_BUILD_SOURCE("fs/src/fs_ops.c", PROVEN_SOURCE_HOSTED_ONLY)   /* copy, move, replace keeping, remove tree, receipts */
 PROVEN_BUILD_SOURCE("fs/src/fs_trash.c", PROVEN_SOURCE_HOSTED_ONLY)   /* OS trash (own TU, D-101 Q5-a) */
+PROVEN_BUILD_SOURCE("proc/src/proc.c", PROVEN_SOURCE_HOSTED_ONLY)   /* child processes (proven_proc, RFC-0080) */
 PROVEN_BUILD_SOURCE("io/src/io_format.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("io/src/io_print.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("io/src/io_scan.c", PROVEN_SOURCE_HOSTED_ONLY)
@@ -610,6 +612,7 @@ PROVEN_BUILD_SOURCE("regex/src/regex_back.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("src/proven/panic.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("platform/proven_sys_mem.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the freestanding build uses the inline fallbacks */
 PROVEN_BUILD_SOURCE("fs/platform/proven_sys_fs.c", PROVEN_SOURCE_HOSTED_ONLY)
+PROVEN_BUILD_SOURCE("proc/platform/proven_sys_proc.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("platform/proven_sys_time.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("net/platform/proven_sys_net.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("net/platform/proven_sys_stop.c", PROVEN_SOURCE_HOSTED_ONLY)

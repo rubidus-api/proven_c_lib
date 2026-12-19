@@ -11,6 +11,7 @@ include directory. Separate installations must use separate destinations.
 | fmt | fmt/include | fmt/src | base |
 | float | float/include | float/src | base |
 | crypto | crypto/include | crypto/src, crypto/platform | base |
+| proc | proc/include | proc/src, proc/platform | base |
 
 The optional console and writer formatting adapters use io and fmt. The
 optional decimal field and localized number adapters use fmt and float.
