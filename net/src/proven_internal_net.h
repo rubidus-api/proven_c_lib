@@ -23,6 +23,18 @@ proven_err_t proven_net_connect_result_(const proven_net_conn_t *conn);
  * byte can be made on demand. Not thread-safe; set it around a test's own sends. */
 void proven_net_write_cap_for_test_(proven_size_t cap);
 
+/* Tests only: true forces Windows qWAVE DSCP calls down the no-rights traffic-type fallback. */
+void proven_net_udp_dscp_fallback_for_test_(bool force);
+
+/* Tests only: inject deterministic DNS resolver failures (EAI_NONAME / EAI_AGAIN) through the
+ * real error-mapping path. */
+enum {
+    PROVEN_NET_RESOLVE_REAL_ = 0,
+    PROVEN_NET_RESOLVE_FORCE_NONAME_ = 1,
+    PROVEN_NET_RESOLVE_FORCE_AGAIN_ = 2
+};
+void proven_net_resolve_mode_for_test_(int mode);
+
 #if defined(_WIN32) || defined(_WIN64) || defined(__linux__)
 /* For the loop's completion port (RFC-0025 step 6; io_uring on Linux, RFC-0029), which talks to the platform layer itself:
  * a reason as an error, addresses both ways, and the milliseconds left until a deadline (-1:

@@ -32,6 +32,7 @@
 #include "proven/array.h"
 #include "proven/list.h"
 #include "proven/ring.h"
+#include "proven/spsc.h"
 #include "proven/map.h"
 #include "proven/algorithm.h"
 #include "proven/hash.h"

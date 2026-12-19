@@ -1,10 +1,10 @@
-# proven Test Matrix (v0.143.0)
+# proven Test Matrix (v0.144.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
 Labels such as `RFC-0007` or `B-043`, and bare file names such as `b024-find-last-benchmark.c`, refer to the maintainers' design records, backlog and measurement programs, which are not part of the published repository; every test and benchmark this file describes is.
 
-For the **policy** - how tests are named, what each class is for, the rules a new test has to satisfy, and an honest account of how this project actually develops - see `TESTING.md`.
+For the **policy** - how tests are named, what each class is for, and the rules a new test has to satisfy - see [Naming](#naming) and [Change policy](#change-policy) (extended maintainer notes live outside the published tree).
 
 ## Naming
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 175 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 178 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -350,6 +350,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
+v0.144.0, 2026-12-20: the full suite on the release's code (219c8d30, its last commit before the version commit) - PASS: x86-64 493 PASS and i686 493 PASS, 0 FAIL, 11 SKIP each, no timeout and none without an exit code; `test_unit_spsc`, `test_unit_net_udp_opts`, `test_unit_net_interfaces`, `test_unit_array`, `test_unit_float_math`, `test_unit_http_client`, `test_unit_net_tcp` and the `ex_09_net_udp_opts` and `ex_09_net_interfaces` examples among them.
+
 v0.143.0, 2026-12-19: the full suite on the release's code (5d56544c, its last commit before the version commit) - PASS: x86-64 484 PASS and i686 484 PASS, 0 FAIL, 11 SKIP each, no timeout and none without an exit code; `test_unit_proc`, `test_unit_pkcs12` and the `ex_06_proc` and `ex_13_pkcs12` examples among them.
 
 v0.142.0, 2026-12-18: the full suite on the release's code (its last commit before the version commit, which changes version strings only) - PASS: x86-64 478 PASS and i686 478 PASS, 0 FAIL, 11 SKIP each, no timeout and none without an exit code; `test_unit_fs_trash`, `test_unit_fs_ops` and `test_unit_fs_faults` among them. The runs of RFC-0078 phase 5 before it follow.
@@ -363,7 +365,7 @@ Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before
 ## Test catalog
 
 
-The hosted full run builds and executes 239 registered tests - 239 executables in all. The manual's 246 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 252 test files: the 238 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 242 registered tests - 242 executables in all. The manual's 252 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 255 test files: the 241 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -452,6 +454,7 @@ Sub-checks:
 - Pushes typed values through macros.
 - Forces growth and verifies data migrated correctly.
 - Pops values and checks boundary rejection on empty pop.
+- `PROVEN_ARRAY_POP` checks writable `type *` (or `NULL`/`0`) at compile time, evaluates `arr_ptr` and `out_ptr` once, and checks `sizeof(type) == arr->elem_size` via `proven_array_pop_sized` before mutating length or writing output (mismatch returns `PROVEN_ERR_INVALID_ARG` leaving `len` and sentinel intact).
 - Checks invalid get/set ranges.
 - Creates an arena-backed array to ensure allocator independence.
 - Editing in place (RFC-0009 X-002): 20,000 random `insert` (fresh values and elements of the array itself), `remove_at`, `swap_remove`, `extend` (with a slice of itself), `truncate` and `clear` operations agree with a plain-array model after every step, while one grow in ten is refused by the allocator (a refused grow must leave the array unchanged); indexes past the end are `OUT_OF_BOUNDS`, `truncate` cannot lengthen, and an `extend` source that only partly overlaps the array is `INVALID_ARG`.
@@ -2001,6 +2004,29 @@ Sub-checks:
 
 Failure tip: inspect `src/proven/random.c`. A ChaCha keystream mismatch means a rotation, round count, or word order is wrong - it is not ChaCha20 and must not hold a key. A mismatch with the erasure model only past 960 bytes points at `chacha_rekey_from` or the erasure branch of `proven_chacha_rng_fill`; a fork mismatch at `chacha_fork_check` and `proven_sys_fork_watch` (platform/proven_sys_random.c).
 
+### `tests/test_unit_spsc` - a queue two threads share without a lock
+
+Intent: verify RFC-0079 phase 3 (D-112): one producer, one consumer, no lock, no allocation after
+create.
+
+Sub-checks:
+
+- Create refusals (capacity or element size 0, an element over 64 KiB, a bad alignment, no out, no
+  allocator, a capacity or block past a size, the allocator's refusal), each leaving `*out` NULL
+  and nothing allocated; 5 rounded to 8; one block aligned to a cache line or more.
+- FIFO order over five wraps, BUSY on the ninth push, EOF when empty with the output untouched,
+  a pop into NULL, NULL arguments.
+- `push_n` / `pop_n`: what fits is taken (6 of 7), none when full, the rest across the wrap in
+  order, a batch dropped into NULL, batches of 0.
+- 3-byte elements aligned to 256.
+- Two threads pass two million 48-byte elements (a sequence number, a value made from it, padding)
+  one at a time through capacities 4, 1 and 1024, and in batches of 37 in and 23 out through 64:
+  each arrives once, in order and whole; the queue is empty at the end.
+- Without lock-free atomics: create answers UNSUPPORTED and the test stops there.
+
+Run under ThreadSanitizer before the release (clang): no report; a tail published with
+`memory_order_relaxed` instead of release is reported.
+
 ### `tests/test_unit_ring` - bounded ring
 
 Intent: verify fixed-capacity FIFO semantics, wraparound, full/empty detection, and overflow guards.
@@ -2253,7 +2279,7 @@ Sub-checks:
 - A peer that closes with unread data makes the other end read `PROVEN_ERR_RESET`, and a later write there is `PROVEN_ERR_RESET` rather than a signal that kills the process.
 - A second listener on a bound address is `PROVEN_ERR_BUSY`; calls on a socket that is not open are `PROVEN_ERR_INVALID_STATE`; an address of no family is `PROVEN_ERR_INVALID_ARG`.
 - The same exchange over `::1`, or SKIP where the machine has no IPv6 loopback.
-- `localhost` resolves through the system resolver (the only case that reaches `getaddrinfo`; literals never do) to loopback addresses carrying the requested port, one of which can be listened on; a capacity of one yields one address; a name under `.invalid` is `PROVEN_ERR_NOT_FOUND`, or `PROVEN_ERR_TIMEOUT` where no name server answers.
+- `localhost` resolves through the system resolver (the only case that reaches `getaddrinfo`; literals never do) to loopback addresses carrying the requested port, one of which can be listened on; a capacity of one yields one address; injected `EAI_NONAME` and `EAI_AGAIN` map to `PROVEN_ERR_NOT_FOUND` and `PROVEN_ERR_TIMEOUT` with zero results; a live name under `.invalid` is `PROVEN_ERR_NOT_FOUND` or `PROVEN_ERR_TIMEOUT`.
 - POSIX only, with the descriptor limit lowered to 64 by `setrlimit`: sockets open until the limit and the next is `PROVEN_ERR_BUSY`, leaving nothing behind; a listener cannot open either; an accept with a connection pending and no descriptor free is `PROVEN_ERR_BUSY` at once rather than a wait, and the same connection is accepted after one descriptor is freed.
 
 Where the environment refuses to open a listening socket at all, the test reports SKIP and passes.
@@ -2272,6 +2298,33 @@ Sub-checks:
 - Close resets the value; calls on a closed socket are `PROVEN_ERR_INVALID_STATE`; a Unix-domain address is `PROVEN_ERR_UNSUPPORTED`.
 
 Failure tip: inspect `proven_sys_net_recv_from` in `net/platform/proven_sys_net.c` - the truncation report and, on Windows, `SIO_UDP_CONNRESET`.
+
+### `tests/test_unit_net_udp_opts` - net: UDP socket options
+
+Intent: verify RFC-0079 phase 1 (UDP options added in v0.144.0 development): `proven_net_udp_open_ex`, broadcast, multicast options and shared delivery, buffer sizes, DSCP marking, and `proven_net_udp_clear_dscp`.
+
+Sub-checks:
+
+- Refusals: NULL pointers, closed sockets (`PROVEN_ERR_INVALID_STATE`), unknown `open_ex` flags, `set_broadcast` on IPv6 (`PROVEN_ERR_UNSUPPORTED`), wrong-family and non-multicast groups (`PROVEN_ERR_INVALID_ARG`), buffer sizes past `INT_MAX`, and `dscp > 63`.
+- Broadcast toggles on and off on IPv4; `set_buffers` sets and reports granted sizes, leaves sizes unchanged for 0 while still reporting them, and allows NULL out-pointers.
+- Multicast TTL/loop/default interface succeed on IPv4 and IPv6; two IPv4 sockets opened with `PROVEN_NET_UDP_REUSE_ADDR` on one port both receive a single multicast datagram sent to `239.255.79.1` (skipped if the host has no multicast route).
+- POSIX: `set_dscp` accepts `0, 8, 40, 46, 56, 63` on IPv4 and IPv6 reporting `got == dscp`, `got` may be NULL, `clear_dscp` returns `PROVEN_OK`, and loopback send/recv still works.
+- Windows: wrong-family destination is `PROVEN_ERR_INVALID_ARG`; loopback, broadcast, and multicast are `PROVEN_ERR_UNSUPPORTED` with `got == 0`; when a routable unicast destination is accepted by qWAVE, checks elevated (`46`) or standard-user (`40`) mark, forces the no-rights fallback across all tie-to-lower boundaries (`0, 4, 5, 24, 25, 46, 48, 49, 63`), fills all `PROVEN_NET_UDP_DSCP_MAX` (32) inline slots, verifies the 33rd returns `PROVEN_ERR_NO_SPACE`, clears one slot with `proven_net_udp_clear_dscp`, verifies reuse succeeds, and closes cleanly.
+
+Failure tip: inspect `open_bound`, the multicast/buffer helpers, and the lazy qWAVE loader in `net/platform/proven_sys_net.c` and the wrappers in `net/src/net.c`.
+
+### `tests/test_unit_net_interfaces` - net: local network interfaces
+
+Intent: verify RFC-0079 phase 2: `proven_net_interfaces` and `proven_net_interfaces_free` enumerate local IPv4 and IPv6 addresses using the caller's allocator without exposing OS headers.
+
+Sub-checks:
+
+- Refusals: invalid allocator, NULL `out`, and NULL `count` return `PROVEN_ERR_INVALID_ARG` with out-parameters cleared; `proven_net_interfaces_free` ignores NULL `list`.
+- Enumeration invariants: every entry has a NUL-terminated valid UTF-8 `name` within 64 bytes, family IPv4 or IPv6, `addr.port == 0`, matching `netmask` family with port 0 when present, IPv4-only `broadcast` with `PROVEN_NET_IF_BROADCAST` and port 0 when present, and non-zero `scope_id` for IPv6 link-local addresses.
+- Loopback and multicast integration: at least one `UP|LOOPBACK` entry exists with `127.0.0.1` or `::1`; an enumerated `UP|MULTICAST` IPv4 interface index is accepted by `proven_net_udp_set_multicast_iface`.
+- OOM sweep: fails every allocation call `1..N` via an injected allocator, asserting `PROVEN_ERR_NOMEM`, cleared outputs, and zero live allocations after each failure and after recovery.
+
+Failure tip: inspect `proven_net_interfaces` in `net/src/net.c` and `proven_sys_net_interfaces` (lazy `iphlpapi.dll` loader on Windows, `getifaddrs` on POSIX) in `net/platform/proven_sys_net.c`.
 
 ### `tests/test_unit_net_udp_segments` - net: batched datagrams
 
@@ -2472,7 +2525,7 @@ Intent: verify the client against this library's server on another thread, and a
 Sub-checks:
 
 - Configuration refused at creation: no allocator, a proxy scheme other than `http` and `socks5`, a control byte in a credential.
-- A `GET` read two bytes at a time and then to `PROVEN_ERR_EOF`; `404` and `204` as responses; requests refused before anything is sent - a relative URL, another scheme, `https` without `tls_wrap`, the four headers the client owns, a line break in a header value, a space in a URL - with the server's request count unchanged; `PROVEN_ERR_REFUSED` and `PROVEN_ERR_NOT_FOUND`.
+- A `GET` read two bytes at a time and then to `PROVEN_ERR_EOF`; `404` and `204` as responses; requests refused before anything is sent - a relative URL, another scheme, `https` without `tls_wrap`, the four headers the client owns, a line break in a header value, a space in a URL - with the server's request count unchanged; `PROVEN_ERR_REFUSED`; deterministic resolver failures (`EAI_NONAME` -> `PROVEN_ERR_NOT_FOUND`, `EAI_AGAIN` -> `PROVEN_ERR_TIMEOUT`) via the internal test hook.
 - Reuse: two requests from one source port; a response finished unread is not reused; a client that keeps no connections uses a new one each time; a kept connection the server closed costs one replay on a new connection.
 - Bodies: a form from memory with `Content-Length`; 40000 bytes from a stream sent chunked; both at once refused; a `POST` with no body; `HEAD`; a 300000-byte body the server refuses by its length is answered `413` and the client receives that answer rather than a reset.
 - Responses: fifty chunks; a body shorter than announced is `PROVEN_ERR_RESET` after the bytes that came; `read_all` with a limit above and below the size; a head past `max_head_bytes`.
@@ -2750,6 +2803,7 @@ RFC-0056's and RFC-0058's `float_math.h` (35 functions), binary64 and binary32, 
 - MPFR's results: about 5,700 inputs - every 60th of CORE-MATH's lists of hard-to-round cases for the first seven functions (binary64, binary32 `atan2` and `pow`), about 40 of each list for the other twenty-five that have one (binary64, binary32 `hypot`), and 40 random inputs per function and format; every positive integer for `tgamma` (to 172, binary32 36), and the floats next to `lgamma`'s zeros; `atan2` where `y/x` is below 2^-100 and on a midpoint, on a value or next to one - through the public functions and through the integer path.
 - The two paths agree: 300 random inputs of each function and format near 1, the same bits.
 - `lgamma_sign`: 36 named values of both formats (the intervals between poles, the poles, the last non-integers, infinities, NaNs) and 4,000 against `tgamma`'s sign bit; the value is `lgamma`'s.
+- Hardware exception flags and `errno`: `log(0.0)`, `log(-1.0)`, `sin(1.5)`, `exp(1000.0)` and `log(1.0)` return exact bits and preserve `errno` (both `0` and pre-set `42`) and MXCSR rounding mode on both paths; on x86-64 the integer path leaves MXCSR exception flags untouched (cleared or pre-set `UE`), while the FPU path matches the documented hardware flags (`ZE`, `IE`, `PE`, `OE|PE`, `0`) when cleared and preserves pre-set `UE`.
 
 ### `tests/test_unit_small_tables` - the size switches change no result
 
@@ -3152,7 +3206,7 @@ Failure tip: inspect `proven_fs_temp_unnamed`, `proven_sys_fs_open_nameless` and
 
 Intent: verify `proven_fs_walk` reports every entry once in pre-order with the right depth, reports a symlinked directory without descending into it, REPORTS an unreadable directory as an error rather than skipping it, honours `max_depth` while still reporting the boundary directory, and streams a wide directory rather than buffering it.
 
-Note: this test was written **from the contract, before the implementation existed** - the first feature under the rule in `TESTING.md` section 5.1 - and it landed red, in its own commit. It earned its keep immediately: it found the first draft of the contract ("follow symlinked directories, but stop at a cycle") quietly walking all of `/tmp`, and it found the implementation writing a NUL into the middle of a path view the caller was still holding. Neither would have been asked about by a test written afterwards to confirm code that already looked right.
+Note: this test was written **from the contract, before the implementation existed** - under the test-first rule in [Change policy](#change-policy) - and it landed red, in its own commit. It earned its keep immediately: it found the first draft of the contract ("follow symlinked directories, but stop at a cycle") quietly walking all of `/tmp`, and it found the implementation writing a NUL into the middle of a path view the caller was still holding. Neither would have been asked about by a test written afterwards to confirm code that already looked right.
 
 Failure tip: inspect `proven_fs_walk_open/_next/_close` in `fs/src/fs.c`.
 
@@ -3562,7 +3616,7 @@ Failure tip: inspect fmt/src/scan_float.c and fmt/src/fmt.c if long double retur
 
 ### `tests/test_portability_nob_std_probe` - build driver standard probe
 
-Intent: verify nob probes -std=c23 first and falls back to -std=c2x when the compiler rejects c23.
+Intent: verify nob probes -std=c23 first and falls back to -std=c2x when the compiler rejects c23, using isolated per-run temp directories and PID-scoped probe files so parallel runs in one checkout do not collide.
 
 Failure tip: inspect nob.c standard-flag selection and toolchain probing if the fallback does not trigger.
 

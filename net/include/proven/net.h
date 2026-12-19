@@ -5,6 +5,7 @@
 #include "proven/types.h"
 #include "proven/error.h"
 #include "proven/memory.h"
+#include "proven/allocator.h"
 #include "proven/u8str.h"
 #include "proven/time.h"
 #include "proven/stream.h"
@@ -140,6 +141,55 @@ bool proven_net_addr_eq(const proven_net_addr_t *a, const proven_net_addr_t *b);
 [[nodiscard]]
 proven_err_t proven_net_resolve(proven_u8str_view_t host, proven_u16 port,
                                 proven_net_addr_t *out, proven_size_t cap, proven_size_t *count);
+
+// -----------------------------------------------------------------------------
+// Local network interfaces
+// -----------------------------------------------------------------------------
+
+/** @brief Interface is up (IFF_UP / IfOperStatusUp). */
+#define PROVEN_NET_IF_UP        ((proven_u32)(1u << 0))
+/** @brief Loopback interface (lo / software loopback). */
+#define PROVEN_NET_IF_LOOPBACK  ((proven_u32)(1u << 1))
+/** @brief Interface supports IPv4 broadcast. */
+#define PROVEN_NET_IF_BROADCAST ((proven_u32)(1u << 2))
+/** @brief Interface supports multicast. */
+#define PROVEN_NET_IF_MULTICAST ((proven_u32)(1u << 3))
+
+/**
+ * @brief One local network address on a network interface.
+ *
+ * `name` is NUL-terminated UTF-8: the system interface name on POSIX (`eth0`, `lo`, `en0`) and
+ * the adapter friendly name on Windows (truncated at a UTF-8 code-point boundary when longer
+ * than 63 bytes). `addr`, `netmask`, and `broadcast` have `port` set to 0; when an entry has no
+ * netmask or broadcast address, that field has `family == PROVEN_NET_FAMILY_NONE`.
+ */
+typedef struct {
+    char name[64];
+    proven_u32 index;
+    proven_net_addr_t addr;
+    proven_net_addr_t netmask;
+    proven_net_addr_t broadcast;
+    proven_u32 flags;
+} proven_net_iface_t;
+
+/**
+ * @brief Enumerate local IPv4 and IPv6 network interface addresses.
+ *
+ * On success, `*out` holds `*count` entries allocated from `alloc`; release them with
+ * proven_net_interfaces_free. When no addresses are present, returns PROVEN_OK with `*out == NULL`
+ * and `*count == 0`.
+ *
+ * On Windows, `iphlpapi.dll` is loaded lazily at first use.
+ *
+ * @return PROVEN_ERR_INVALID_ARG when `alloc` is invalid or `out`/`count` is NULL;
+ *         PROVEN_ERR_NOMEM on allocation failure;
+ *         PROVEN_ERR_UNSUPPORTED when interface enumeration is unavailable.
+ */
+[[nodiscard]]
+proven_err_t proven_net_interfaces(proven_allocator_t alloc, proven_net_iface_t **out, proven_size_t *count);
+
+/** @brief Release a list returned by proven_net_interfaces. NULL `list` is a no-op. */
+void proven_net_interfaces_free(proven_allocator_t alloc, proven_net_iface_t *list, proven_size_t count);
 
 // -----------------------------------------------------------------------------
 // Deadlines
@@ -337,9 +387,32 @@ proven_err_t proven_net_pair(proven_net_conn_t *a, proven_net_conn_t *b);
 // Datagram sockets: UDP
 // -----------------------------------------------------------------------------
 
+/** @brief Flag for proven_net_udp_open_ex: allow several UDP sockets to bind the same port
+ *         (SO_REUSEADDR, plus SO_REUSEPORT on platforms that need it for shared multicast). */
+#define PROVEN_NET_UDP_REUSE_ADDR ((proven_u32)1u)
+
+/** @brief Maximum per-destination DSCP flows tracked on one UDP socket on Windows. */
+#define PROVEN_NET_UDP_DSCP_MAX ((proven_size_t)32)
+
 /** @brief A UDP socket. Opaque; you own it and must close it. Do not copy one that is open. */
 typedef struct {
-    struct { proven_uintptr_t handle; bool open; proven_u8 family; } internal;
+    struct {
+        proven_uintptr_t handle;
+        bool open;
+        proven_u8 family;
+#if defined(_WIN32) || defined(_WIN64)
+        proven_uintptr_t qos_handle;
+        proven_u8 dscp_count;
+        struct {
+            proven_byte_t ip[16];
+            proven_u32 scope_id;
+            proven_u32 flow_id;
+            proven_u16 port;
+            proven_u8 family;
+            proven_u8 dscp;
+        } dscp_flows[PROVEN_NET_UDP_DSCP_MAX];
+#endif
+    } internal;
 } proven_net_udp_t;
 
 [[nodiscard]]
@@ -355,6 +428,117 @@ static inline bool proven_net_udp_is_open(const proven_net_udp_t *u) {
  */
 [[nodiscard]]
 proven_err_t proven_net_udp_open(proven_net_addr_t at, proven_net_udp_t *out, proven_net_addr_t *bound);
+
+/**
+ * @brief Open a UDP socket bound to `at` with options that must precede the bind.
+ *
+ * `flags` is 0 or a bitwise OR of PROVEN_NET_UDP_* flags (currently PROVEN_NET_UDP_REUSE_ADDR,
+ * for several multicast receivers sharing one port on this machine). `bound` may be NULL.
+ *
+ * @return PROVEN_ERR_INVALID_ARG when `out` is NULL, `at` has family NONE, or `flags` holds an
+ *         unknown bit; otherwise as proven_net_udp_open.
+ */
+[[nodiscard]]
+proven_err_t proven_net_udp_open_ex(proven_net_addr_t at, proven_u32 flags,
+                                    proven_net_udp_t *out, proven_net_addr_t *bound);
+
+/**
+ * @brief Allow (true) or refuse (false) sending IPv4 broadcast datagrams on `udp`.
+ *
+ * @return PROVEN_ERR_UNSUPPORTED on an IPv6 socket; PROVEN_ERR_INVALID_STATE when not open.
+ */
+[[nodiscard]]
+proven_err_t proven_net_udp_set_broadcast(proven_net_udp_t *udp, bool on);
+
+/**
+ * @brief Join a multicast `group` (IPv4 or IPv6, matching the socket's family) on `iface_index`
+ *        (0: let the system choose the interface).
+ *
+ * Receiving multicast datagrams also requires binding the group's port on "any".
+ *
+ * @return PROVEN_ERR_INVALID_ARG when `group` has the wrong family or is not a multicast address;
+ *         PROVEN_ERR_INVALID_STATE when `udp` is not open.
+ */
+[[nodiscard]]
+proven_err_t proven_net_udp_join_group(proven_net_udp_t *udp, proven_net_addr_t group, proven_u32 iface_index);
+
+/**
+ * @brief Leave a multicast `group` previously joined on `iface_index` (0: system choice).
+ *
+ * @return PROVEN_ERR_INVALID_ARG when `group` has the wrong family or is not a multicast address;
+ *         PROVEN_ERR_INVALID_STATE when `udp` is not open.
+ */
+[[nodiscard]]
+proven_err_t proven_net_udp_leave_group(proven_net_udp_t *udp, proven_net_addr_t group, proven_u32 iface_index);
+
+/**
+ * @brief Set the multicast TTL (IPv4) or hop limit (IPv6) for datagrams sent on `udp`.
+ *        Default on most systems is 1 (local subnet only).
+ */
+[[nodiscard]]
+proven_err_t proven_net_udp_set_multicast_ttl(proven_net_udp_t *udp, proven_u8 ttl);
+
+/**
+ * @brief Control whether outgoing multicast datagrams loop back to local sockets joined to the
+ *        same group on this machine.
+ */
+[[nodiscard]]
+proven_err_t proven_net_udp_set_multicast_loop(proven_net_udp_t *udp, bool on);
+
+/**
+ * @brief Select the outgoing interface for multicast datagrams by system index (0: system choice).
+ */
+[[nodiscard]]
+proven_err_t proven_net_udp_set_multicast_iface(proven_net_udp_t *udp, proven_u32 iface_index);
+
+/**
+ * @brief Ask to set the send and/or receive socket buffer sizes, reporting what the system granted.
+ *
+ * Passing 0 leaves that buffer unchanged (its current size is still reported when the matching
+ * `got_*` pointer is non-NULL). Linux doubles requested values and caps them at the kernel
+ * maximum; Windows typically grants the requested size as given.
+ *
+ * @return PROVEN_ERR_INVALID_ARG when `udp` is NULL or a size exceeds INT_MAX;
+ *         PROVEN_ERR_INVALID_STATE when not open.
+ */
+[[nodiscard]]
+proven_err_t proven_net_udp_set_buffers(proven_net_udp_t *udp, proven_size_t send, proven_size_t recv,
+                                        proven_size_t *got_send, proven_size_t *got_recv);
+
+/**
+ * @brief Set the DSCP mark (0..63) for outgoing datagrams, preserving ECN bits on POSIX.
+ *
+ * On POSIX (`IP_TOS` / `IPV6_TCLASS`), `dest` is ignored and the mark applies to the socket;
+ * `*got` receives `dscp`. On Windows, Winsock ignores `IP_TOS`, so the call uses qWAVE
+ * (`qwave.dll`, loaded lazily at first use) per routable unicast destination `dest`. Without
+ * elevated rights for an arbitrary mark, Windows falls back to the nearest traffic type
+ * (0, 8, 40, or 56; the lower value on a tie) and reports the applied mark in `*got`. Up to
+ * PROVEN_NET_UDP_DSCP_MAX distinct destinations are tracked inline inside `udp` with no heap
+ * allocation; updating an existing destination modifies its flow in place. `got` may be NULL.
+ *
+ * @return PROVEN_ERR_INVALID_ARG when `dscp > 63` or (on Windows) `dest` has the wrong family;
+ *         PROVEN_ERR_UNSUPPORTED when `qwave.dll` is absent or Windows refuses the destination
+ *         (loopback, broadcast, and multicast are refused by qWAVE);
+ *         PROVEN_ERR_PERMISSION when Windows refuses the qWAVE handle (for example, a
+ *         non-interactive standard-user logon);
+ *         PROVEN_ERR_NO_SPACE when more than PROVEN_NET_UDP_DSCP_MAX destinations are tracked;
+ *         PROVEN_ERR_INVALID_STATE when `udp` is not open.
+ */
+[[nodiscard]]
+proven_err_t proven_net_udp_set_dscp(proven_net_udp_t *udp, proven_u8 dscp,
+                                     proven_net_addr_t dest, proven_u8 *got);
+
+/**
+ * @brief Remove the per-destination qWAVE DSCP flow for `dest` on Windows so its inline slot
+ *        can be reused on a long-lived socket.
+ *
+ * On POSIX, or when `dest` has no tracked flow, this is a no-op returning PROVEN_OK.
+ *
+ * @return PROVEN_ERR_INVALID_ARG when `udp` is NULL or (on Windows) `dest` has the wrong family;
+ *         PROVEN_ERR_INVALID_STATE when `udp` is not open.
+ */
+[[nodiscard]]
+proven_err_t proven_net_udp_clear_dscp(proven_net_udp_t *udp, proven_net_addr_t dest);
 
 /**
  * @brief Send one datagram to `to`: all of `data`, or nothing.

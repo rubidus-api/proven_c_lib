@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven.h"
 #include "proven_test.h"
+#include "../net/src/proven_internal_net.h"
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -762,7 +763,13 @@ int main(void) {
         PROVEN_TEST_ASSERT(proven_net_listen(proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), 1, &gone, &gone_at) == PROVEN_OK, "a port is found", "");
         (void)proven_net_listener_close(&gone);
         PROVEN_TEST_ASSERT(fetch(client, url_at(gone_at.port, "/"), &e) == 0 && e == PROVEN_ERR_REFUSED, "nothing listening: PROVEN_ERR_REFUSED", "");
-        PROVEN_TEST_ASSERT(fetch(client, sv("http://no-such-host.invalid/"), &e) == 0 && e == PROVEN_ERR_NOT_FOUND, "a name that does not resolve: PROVEN_ERR_NOT_FOUND", "");
+        proven_net_resolve_mode_for_test_(PROVEN_NET_RESOLVE_FORCE_NONAME_);
+        PROVEN_TEST_ASSERT(fetch(client, sv("http://no-such-host.invalid/"), &e) == 0 && e == PROVEN_ERR_NOT_FOUND,
+                           "resolver EAI_NONAME maps to PROVEN_ERR_NOT_FOUND", "");
+        proven_net_resolve_mode_for_test_(PROVEN_NET_RESOLVE_FORCE_AGAIN_);
+        PROVEN_TEST_ASSERT(fetch(client, sv("http://no-such-host.invalid/"), &e) == 0 && e == PROVEN_ERR_TIMEOUT,
+                           "resolver EAI_AGAIN maps to PROVEN_ERR_TIMEOUT", "");
+        proven_net_resolve_mode_for_test_(PROVEN_NET_RESOLVE_REAL_);
     }
 
     // ---------------------------------------------------------------
@@ -1314,10 +1321,12 @@ int main(void) {
         via.no_proxy = sv(list);
         PROVEN_TEST_ASSERT(proven_http_client_create(&via, &c2) == PROVEN_OK, "a client with a proxy and a list of hosts excused from it", "");
         memset(list, 0, sizeof list);          /* the client copied it */
-        PROVEN_TEST_ASSERT(fetch(c2, sv("http://example.invalid/a"), &e) == 0 && e != PROVEN_OK, "a name in the list is not sent to the proxy, in whatever case it was written", "");
-        PROVEN_TEST_ASSERT(fetch(c2, sv("http://WWW.example.invalid/a"), &e) == 0 && e != PROVEN_OK, "nor a name under it", "");
-        PROVEN_TEST_ASSERT(fetch(c2, sv("http://corp.invalid/a"), &e) == 0 && e != PROVEN_OK, "an entry written with a leading dot is the name itself", "");
-        PROVEN_TEST_ASSERT(fetch(c2, sv("http://a.b.corp.invalid/a"), &e) == 0 && e != PROVEN_OK, "and the names under it", "");
+        proven_net_resolve_mode_for_test_(PROVEN_NET_RESOLVE_FORCE_NONAME_);
+        PROVEN_TEST_ASSERT(fetch(c2, sv("http://example.invalid/a"), &e) == 0 && e == PROVEN_ERR_NOT_FOUND, "a name in the list is not sent to the proxy, in whatever case it was written", "");
+        PROVEN_TEST_ASSERT(fetch(c2, sv("http://WWW.example.invalid/a"), &e) == 0 && e == PROVEN_ERR_NOT_FOUND, "nor a name under it", "");
+        PROVEN_TEST_ASSERT(fetch(c2, sv("http://corp.invalid/a"), &e) == 0 && e == PROVEN_ERR_NOT_FOUND, "an entry written with a leading dot is the name itself", "");
+        PROVEN_TEST_ASSERT(fetch(c2, sv("http://a.b.corp.invalid/a"), &e) == 0 && e == PROVEN_ERR_NOT_FOUND, "and the names under it", "");
+        proven_net_resolve_mode_for_test_(PROVEN_NET_RESOLVE_REAL_);
         PROVEN_TEST_ASSERT(fetch(c2, sv("http://[::1]:9/a"), &e) == 0 && e != PROVEN_OK, "an IPv6 address may be listed in its brackets", "");
         PROVEN_TEST_ASSERT(fetch(c2, sv("http://notexample.invalid/b"), &e) == 200 && e == PROVEN_OK && body_is("via proxy"),
             "a name that only ends in the same letters still goes through the proxy", "");

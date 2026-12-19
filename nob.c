@@ -579,8 +579,13 @@ static int run_vartime_check(void) {
 static bool compiler_accepts_standard_flag(const char *compiler, const char *standard_flag, const char *sysroot, const char *probe_dir) {
     char src_path[768];
     char obj_path[768];
-    if (!format_path(src_path, sizeof(src_path), "%s/std_probe.c", probe_dir)) return false;
-    if (!format_path(obj_path, sizeof(obj_path), "%s/std_probe.o", probe_dir)) return false;
+#if defined(_WIN32) || defined(_WIN64)
+    unsigned long pid = (unsigned long)GetCurrentProcessId();
+#else
+    unsigned long pid = (unsigned long)getpid();
+#endif
+    if (!format_path(src_path, sizeof(src_path), "%s/std_probe_%lu.c", probe_dir, pid)) return false;
+    if (!format_path(obj_path, sizeof(obj_path), "%s/std_probe_%lu.o", probe_dir, pid)) return false;
 
     FILE *f = fopen(src_path, "w");
     if (!f) return false;
@@ -593,6 +598,8 @@ static bool compiler_accepts_standard_flag(const char *compiler, const char *sta
     nob_cmd_append(&cmd, "-c", src_path, "-o", obj_path);
     bool ok = nob_cmd_run_sync(cmd);
     nob_cmd_free(cmd);
+    (void)remove(src_path);
+    (void)remove(obj_path);
     return ok;
 }
 

@@ -30,6 +30,7 @@ PROVEN_BUILD_SOURCE("src/proven/u16str.c", PROVEN_SOURCE_HOSTED_ONLY)   /* UTF-1
 PROVEN_BUILD_SOURCE("src/proven/u16str_view.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the view vocabulary (RFC-0044), with u16str.c */
 PROVEN_BUILD_SOURCE("src/proven/array.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("src/proven/ring.c", PROVEN_SOURCE_FREESTANDING)
+PROVEN_BUILD_SOURCE("src/proven/spsc.c", PROVEN_SOURCE_FREESTANDING)   /* no queue without lock-free atomics: create answers UNSUPPORTED */
 PROVEN_BUILD_SOURCE("src/proven/map.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("src/proven/algorithm.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("src/proven/hash.c", PROVEN_SOURCE_FREESTANDING)

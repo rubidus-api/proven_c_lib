@@ -5,6 +5,7 @@
 #include "proven_test.h"
 #include "../math/src/proven_internal_float_math.h"
 #include "test_unit_float_math_vectors.h"
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -319,6 +320,138 @@ int main(void) {
             }
         }
         PROVEN_TEST_ASSERT(bad == 0, "300 inputs of each function and format: the same bits on both paths", "");
+    }
+
+    PROVEN_TEST_SECTION("floating-point exception flags and errno",
+        "Verify the two-path contract: both paths preserve errno and rounding mode with exact return bits; the integer path leaves hardware exception flags unchanged (cleared and pre-existing), while the default FPU path on x86-64 may raise them as a side effect without clearing pre-existing flags.",
+        "Inspect math/include/proven/float_math.h, math/src/float_math.c, and MXCSR handling.");
+    {
+        static const struct {
+            const char *name;
+            int fn;
+            double arg;
+            uint64_t want_bits;
+            unsigned fpu_flags;
+        } cases[] = {
+            { "log(0.0)",    PROVEN_FLOAT_FN_LOG_, 0.0,    NINF,                  0x04u }, /* ZE */
+            { "log(-1.0)",   PROVEN_FLOAT_FN_LOG_, -1.0,   QNAN,                  0x01u }, /* IE */
+            { "sin(1.5)",    PROVEN_FLOAT_FN_SIN_, 1.5,    0x3fefeb7a9b2c6d8bu,   0x20u }, /* PE */
+            { "exp(1000.0)", PROVEN_FLOAT_FN_EXP_, 1000.0, INF,                   0x28u }, /* OE | PE */
+            { "log(1.0)",    PROVEN_FLOAT_FN_LOG_, 1.0,    0u,                    0x00u },
+        };
+        const bool is_fpu = proven_float_math_is_fpu_();
+        int bad_bits = 0, bad_errno = 0;
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+        unsigned saved_mxcsr = 0;
+        __asm__ volatile("stmxcsr %0" : "=m"(saved_mxcsr));
+        const unsigned flag_mask = 0x3du; /* IE(1) | ZE(4) | OE(8) | UE(16) | PE(32) */
+        const unsigned rc_mask = 0x6000u;
+        const unsigned saved_rc = saved_mxcsr & rc_mask;
+        const unsigned preset_ue = 0x10u;
+        int bad_int_flags = 0, bad_pub_flags = 0, bad_rc = 0;
+#endif
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+            volatile double varg = cases[i].arg;
+            for (int init_errno_idx = 0; init_errno_idx < 2; ++init_errno_idx) {
+                const int init_errno = init_errno_idx == 0 ? 0 : 42;
+                const uint64_t abits = B((double)varg);
+
+                /* 1. Integer path */
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+                for (int pre_idx = 0; pre_idx < 2; ++pre_idx) {
+                    const unsigned pre = pre_idx == 0 ? 0u : preset_ue;
+                    unsigned m = (saved_mxcsr & ~flag_mask) | pre;
+                    __asm__ volatile("ldmxcsr %0" : : "m"(m) : "memory");
+                    errno = init_errno;
+                    __asm__ volatile("" ::: "memory");
+                    uint64_t got_i = proven_float_math_int_(cases[i].fn, false, abits, 0);
+                    __asm__ volatile("" ::: "memory");
+                    int e_i = errno;
+                    unsigned after = 0;
+                    __asm__ volatile("stmxcsr %0" : "=m"(after) : : "memory");
+                    if (got_i != cases[i].want_bits) bad_bits++;
+                    if (e_i != init_errno) bad_errno++;
+                    if ((after & flag_mask) != pre) {
+                        bad_int_flags++;
+                        PROVEN_TEST_INFO("int {} pre={} after={}", PROVEN_ARG(cases[i].name), PROVEN_ARG(pre), PROVEN_ARG(after & flag_mask));
+                    }
+                    if ((after & rc_mask) != saved_rc) bad_rc++;
+                }
+#else
+                errno = init_errno;
+                uint64_t got_i = proven_float_math_int_(cases[i].fn, false, abits, 0);
+                if (got_i != cases[i].want_bits) bad_bits++;
+                if (errno != init_errno) bad_errno++;
+#endif
+
+                /* 2. Public path */
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+                for (int pre_idx = 0; pre_idx < 2; ++pre_idx) {
+                    const unsigned pre = pre_idx == 0 ? 0u : preset_ue;
+                    unsigned m = (saved_mxcsr & ~flag_mask) | pre;
+                    __asm__ volatile("ldmxcsr %0" : : "m"(m) : "memory");
+                    errno = init_errno;
+                    __asm__ volatile("" ::: "memory");
+                    double r = 0.0;
+                    double x = varg;
+                    switch (cases[i].fn) {
+                    case PROVEN_FLOAT_FN_LOG_: r = proven_float_log(x); break;
+                    case PROVEN_FLOAT_FN_SIN_: r = proven_float_sin(x); break;
+                    case PROVEN_FLOAT_FN_EXP_: r = proven_float_exp(x); break;
+                    default: break;
+                    }
+                    volatile double vr = r;
+                    __asm__ volatile("" ::: "memory");
+                    int e_p = errno;
+                    unsigned after = 0;
+                    __asm__ volatile("stmxcsr %0" : "=m"(after) : : "memory");
+                    if (B((double)vr) != cases[i].want_bits) bad_bits++;
+                    if (e_p != init_errno) bad_errno++;
+                    if (!is_fpu) {
+                        if ((after & flag_mask) != pre) {
+                            bad_pub_flags++;
+                            PROVEN_TEST_INFO("pub-soft {} pre={} after={}", PROVEN_ARG(cases[i].name), PROVEN_ARG(pre), PROVEN_ARG(after & flag_mask));
+                        }
+                    } else if (pre == 0u) {
+                        if ((after & flag_mask) != cases[i].fpu_flags) {
+                            bad_pub_flags++;
+                            PROVEN_TEST_INFO("pub-fpu {} got_flags={} want_flags={}", PROVEN_ARG(cases[i].name), PROVEN_ARG(after & flag_mask), PROVEN_ARG(cases[i].fpu_flags));
+                        }
+                    } else {
+                        if ((after & preset_ue) != preset_ue) {
+                            bad_pub_flags++;
+                            PROVEN_TEST_INFO("pub-fpu-preserve {} after={}", PROVEN_ARG(cases[i].name), PROVEN_ARG(after & flag_mask));
+                        }
+                    }
+                    if ((after & rc_mask) != saved_rc) bad_rc++;
+                }
+#else
+                errno = init_errno;
+                double r = 0.0;
+                double x = varg;
+                switch (cases[i].fn) {
+                case PROVEN_FLOAT_FN_LOG_: r = proven_float_log(x); break;
+                case PROVEN_FLOAT_FN_SIN_: r = proven_float_sin(x); break;
+                case PROVEN_FLOAT_FN_EXP_: r = proven_float_exp(x); break;
+                default: break;
+                }
+                if (B(r) != cases[i].want_bits) bad_bits++;
+                if (errno != init_errno) bad_errno++;
+#endif
+            }
+        }
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+        __asm__ volatile("ldmxcsr %0" : : "m"(saved_mxcsr) : "memory");
+        PROVEN_TEST_ASSERT(bad_int_flags == 0, "integer path leaves MXCSR exception flags untouched", "");
+        PROVEN_TEST_ASSERT(bad_pub_flags == 0,
+            is_fpu ? "FPU path matches documented hardware exception-flag side effects and preserves pre-existing UE"
+                   : "public integer path leaves MXCSR exception flags untouched", "");
+        PROVEN_TEST_ASSERT(bad_rc == 0, "neither path modifies MXCSR rounding mode", "");
+#else
+        (void)is_fpu;
+#endif
+        PROVEN_TEST_ASSERT(bad_bits == 0, "all five exception-probe cases return exact IEEE bits", "");
+        PROVEN_TEST_ASSERT(bad_errno == 0, "neither path modifies errno (0 or pre-set 42)", "");
     }
 
     PROVEN_TEST_PASS("float_math checks passed.");

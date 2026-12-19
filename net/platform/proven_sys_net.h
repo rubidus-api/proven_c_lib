@@ -3,6 +3,7 @@
 #define PROVEN_PLATFORM_SYS_NET_H
 
 #include "proven/types.h"
+#include "proven/allocator.h"
 
 /**
  * @file proven_sys_net.h
@@ -53,6 +54,7 @@ typedef enum {
     PROVEN_SYS_NET_TRUNCATED,     /**< a datagram was larger than the buffer; the rest is gone */
     PROVEN_SYS_NET_TOO_BIG,       /**< a datagram is larger than the network will carry */
     PROVEN_SYS_NET_LIMIT,         /**< out of descriptors, buffers or memory */
+    PROVEN_SYS_NET_NOMEM,         /**< caller-supplied allocator failed */
     PROVEN_SYS_NET_EXISTS,        /**< a selector already holds this socket */
     PROVEN_SYS_NET_CANCELLED,     /**< an operation of a completion port was cancelled (Windows) */
     PROVEN_SYS_NET_ERROR          /**< anything else */
@@ -103,6 +105,54 @@ proven_sys_net_result_t proven_sys_net_open_listener(const proven_sys_net_addr_t
 
 /** Open a datagram socket bound to `addr`. IPv4 and IPv6 only. */
 proven_sys_net_result_t proven_sys_net_open_datagram(const proven_sys_net_addr_t *addr, proven_sys_socket_t *out);
+
+/** Open a datagram socket bound to `addr`, optionally enabling address reuse before bind. */
+proven_sys_net_result_t proven_sys_net_open_datagram_ex(const proven_sys_net_addr_t *addr, bool reuse_addr,
+                                                        proven_sys_socket_t *out);
+
+/** Enable or disable IPv4 broadcast sending on a datagram socket. */
+proven_sys_net_result_t proven_sys_net_udp_set_broadcast(proven_sys_socket_t sock, bool on);
+
+/** Join (`join = true`) or leave a multicast group on `iface_index` (0: system choice). */
+proven_sys_net_result_t proven_sys_net_udp_multicast_group(proven_sys_socket_t sock, proven_sys_net_family_t family,
+                                                           const proven_sys_net_addr_t *group, proven_u32 iface_index,
+                                                           bool join);
+
+/** Set the multicast TTL (IPv4) or hop limit (IPv6). */
+proven_sys_net_result_t proven_sys_net_udp_set_multicast_ttl(proven_sys_socket_t sock, proven_sys_net_family_t family,
+                                                             proven_u8 ttl);
+
+/** Enable or disable multicast loopback. */
+proven_sys_net_result_t proven_sys_net_udp_set_multicast_loop(proven_sys_socket_t sock, proven_sys_net_family_t family,
+                                                              bool on);
+
+/** Set the outgoing multicast interface by index (0: system choice). */
+proven_sys_net_result_t proven_sys_net_udp_set_multicast_iface(proven_sys_socket_t sock, proven_sys_net_family_t family,
+                                                               proven_u32 iface_index);
+
+/** Set send/receive socket buffer sizes (0 leaves unchanged) and report granted sizes. */
+proven_sys_net_result_t proven_sys_net_udp_set_buffers(proven_sys_socket_t sock, proven_size_t send, proven_size_t recv,
+                                                       proven_size_t *got_send, proven_size_t *got_recv);
+
+/** Set DSCP (0..63) on POSIX via IP_TOS / IPV6_TCLASS while preserving ECN bits. */
+proven_sys_net_result_t proven_sys_net_udp_set_dscp_posix(proven_sys_socket_t sock, proven_sys_net_family_t family,
+                                                          proven_u8 dscp, proven_u8 *got);
+
+#if defined(_WIN32) || defined(_WIN64)
+/** Configure or update a per-destination qWAVE flow for DSCP marking on Windows. */
+proven_sys_net_result_t proven_sys_net_udp_qwave_set(proven_sys_socket_t sock, proven_uintptr_t *qos_handle,
+                                                     const proven_sys_net_addr_t *dest, proven_u8 dscp,
+                                                     proven_u32 *flow_id, bool is_existing, proven_u8 *got);
+
+/** Remove one qWAVE flow from a socket on Windows. */
+void proven_sys_net_udp_qwave_remove(proven_sys_socket_t sock, proven_uintptr_t qos_handle, proven_u32 flow_id);
+
+/** Close a socket's qWAVE handle on Windows. */
+void proven_sys_net_udp_qwave_close_handle(proven_uintptr_t qos_handle);
+#endif
+
+/** For tests: true forces the Windows qWAVE no-rights traffic-type fallback. */
+void proven_sys_net_udp_dscp_fallback_for_test_(bool force);
 
 /** Open a listening stream socket (`stream`) or a datagram socket bound to `addr` with
  *  SO_REUSEPORT, so that others opened this way share the address and the system spreads what
@@ -470,5 +520,40 @@ void proven_sys_net_evt_close(proven_sys_net_evt_t *evt);
 proven_sys_net_result_t proven_sys_net_resolve(const char *host, proven_u16 port,
                                                proven_sys_net_addr_t *out, proven_size_t cap,
                                                proven_size_t *count);
+
+typedef enum {
+    PROVEN_SYS_NET_RESOLVE_REAL = 0,
+    PROVEN_SYS_NET_RESOLVE_FORCE_NONAME = 1,
+    PROVEN_SYS_NET_RESOLVE_FORCE_AGAIN = 2
+} proven_sys_net_resolve_mode_t;
+
+/** For tests: inject deterministic EAI_NONAME or EAI_AGAIN outcomes through the real mapping. */
+void proven_sys_net_resolve_mode_for_test_(proven_sys_net_resolve_mode_t mode);
+
+enum {
+    PROVEN_SYS_NET_IF_UP        = 1u << 0,
+    PROVEN_SYS_NET_IF_LOOPBACK  = 1u << 1,
+    PROVEN_SYS_NET_IF_BROADCAST = 1u << 2,
+    PROVEN_SYS_NET_IF_MULTICAST = 1u << 3
+};
+
+typedef struct {
+    char name[64];
+    proven_u32 index;
+    proven_sys_net_addr_t addr;
+    proven_sys_net_addr_t netmask;
+    proven_sys_net_addr_t broadcast;
+    proven_u32 flags;
+} proven_sys_net_iface_t;
+
+typedef bool (*proven_sys_net_iface_cb)(void *ctx, const proven_sys_net_iface_t *iface);
+
+/**
+ * Enumerate local IPv4 and IPv6 network interface addresses, calling `cb` for each entry.
+ * Stops early with PROVEN_SYS_NET_OK if `cb` returns false.
+ * On Windows, loads `iphlpapi.dll` lazily and allocates scratch memory from `alloc`.
+ */
+proven_sys_net_result_t proven_sys_net_interfaces(proven_allocator_t alloc,
+                                                  proven_sys_net_iface_cb cb, void *ctx);
 
 #endif /* PROVEN_PLATFORM_SYS_NET_H */

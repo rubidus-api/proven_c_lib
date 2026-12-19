@@ -21,8 +21,10 @@
  * Branch cuts, zeros, infinities and NaNs are C23 Annex G's (G.6); where Annex G leaves a sign
  * unspecified, the manual says which one comes back. A NaN part of a result is the format's
  * default NaN (0x7FF8000000000000, binary32 0x7FC00000), whatever NaNs went in - except in
- * proven_complex_conj and _proj, which only move signs and parts. No errno, no flags, no
- * state, no allocation, no libm; freestanding.
+ * proven_complex_conj and _proj, which only move signs and parts. No errno, no library state,
+ * no allocation, no libm; freestanding. Because functions call float_ops.h and float_math.h,
+ * the default FPU/instruction path may set hardware floating-point exception flags as a side
+ * effect, whereas PROVEN_FLOAT_SOFT=1 leaves them unchanged.
  */
 
 /** @brief A binary64 complex number: `re + i im`. */

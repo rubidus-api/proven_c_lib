@@ -25,6 +25,13 @@ static proven_result_mem_mut_t x2_realloc(void *ctx, void *p, proven_size_t o, p
 }
 static void x2_free(void *ctx, void *p) { (void)ctx; proven_allocator_t h = proven_heap_allocator(); h.free_fn(h.ctx, p); }
 
+static int g_pop_arr_calls;
+static int g_pop_out_calls;
+static proven_array_t *pop_pick_arr(proven_array_t *a) { g_pop_arr_calls++; return a; }
+static int *pop_pick_out(int *p) { g_pop_out_calls++; return p; }
+
+typedef struct { proven_u64 a; proven_u64 b; } pop_big_t;
+
 int main() {
     PROVEN_TEST_INFO("Running Phase 8 Dynamic Array Tests...");
 
@@ -202,6 +209,66 @@ int main() {
                 "a source that only partly overlaps the array is refused", "");
         }
         proven_array_destroy(arr);
+    }
+
+    // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("PROVEN_ARRAY_POP type, size, and single-evaluation checks",
+        "PROVEN_ARRAY_POP checks pointer compatibility at compile time, evaluates arguments once, and checks sizeof(type) == arr->elem_size before modifying length or output.",
+        "Inspect PROVEN_ARRAY_POP in include/proven/array.h and proven_array_pop_sized in src/proven/array.c.");
+    // ---------------------------------------------------------------
+    {
+        proven_result_array_t pr = PROVEN_ARRAY_INIT(heap, int, 4);
+        PROVEN_TEST_ASSERT(proven_is_ok(pr.err), "int array created", "");
+        proven_array_t pa = pr.value;
+        PROVEN_TEST_ASSERT(proven_is_ok(PROVEN_ARRAY_PUSH(&pa, int, 11)), "push 11", "");
+        PROVEN_TEST_ASSERT(proven_is_ok(PROVEN_ARRAY_PUSH(&pa, int, 22)), "push 22", "");
+        PROVEN_TEST_ASSERT(proven_is_ok(PROVEN_ARRAY_PUSH(&pa, int, 33)), "push 33", "");
+        PROVEN_TEST_ASSERT(proven_is_ok(PROVEN_ARRAY_PUSH(&pa, int, 44)), "push 44", "");
+
+        int out_v = -1;
+        g_pop_arr_calls = 0;
+        g_pop_out_calls = 0;
+        PROVEN_TEST_ASSERT(PROVEN_ARRAY_POP(pop_pick_arr(&pa), int, pop_pick_out(&out_v)) == PROVEN_OK,
+                           "matching int pop succeeds", "");
+        PROVEN_TEST_ASSERT(out_v == 44 && pa.len == 3, "matching pop writes 44 and decrements len", "");
+        PROVEN_TEST_ASSERT(g_pop_arr_calls == 1 && g_pop_out_calls == 1,
+                           "PROVEN_ARRAY_POP evaluates arr_ptr and out_ptr once", "");
+
+        /* NULL and 0 discard the popped element. */
+        PROVEN_TEST_ASSERT(PROVEN_ARRAY_POP(&pa, int, NULL) == PROVEN_OK && pa.len == 2,
+                           "NULL output discards element", "");
+        PROVEN_TEST_ASSERT(PROVEN_ARRAY_POP(&pa, int, 0) == PROVEN_OK && pa.len == 1,
+                           "0 null constant discards element", "");
+
+        /* Size mismatches must fail before modifying len or output. */
+        proven_u64 sentinel64 = 0xDEADBEEFCAFEBABEull;
+        PROVEN_TEST_ASSERT(PROVEN_ARRAY_POP(&pa, proven_u64, &sentinel64) == PROVEN_ERR_INVALID_ARG,
+                           "size mismatch with non-NULL u64 output is refused", "");
+        PROVEN_TEST_ASSERT(pa.len == 1 && sentinel64 == 0xDEADBEEFCAFEBABEull,
+                           "size mismatch leaves len and u64 output untouched", "");
+        PROVEN_TEST_ASSERT(PROVEN_ARRAY_POP(&pa, proven_u64, NULL) == PROVEN_ERR_INVALID_ARG && pa.len == 1,
+                           "size mismatch with NULL output is refused and preserves len", "");
+
+        pop_big_t big_sentinel = { 0x1122334455667788ull, 0x99AABBCCDDEEFF00ull };
+        PROVEN_TEST_ASSERT(PROVEN_ARRAY_POP(&pa, pop_big_t, &big_sentinel) == PROVEN_ERR_INVALID_ARG,
+                           "size mismatch with 16-byte struct is refused", "");
+        PROVEN_TEST_ASSERT(pa.len == 1 &&
+                           big_sentinel.a == 0x1122334455667788ull &&
+                           big_sentinel.b == 0x99AABBCCDDEEFF00ull,
+                           "size mismatch leaves len and struct sentinel untouched", "");
+
+        /* Direct proven_array_pop_sized checks. */
+        PROVEN_TEST_ASSERT(proven_array_pop_sized(NULL, sizeof(int), NULL) == PROVEN_ERR_INVALID_ARG,
+                           "NULL array is INVALID_ARG", "");
+        PROVEN_TEST_ASSERT(proven_array_pop_sized(&pa, sizeof(int) + 1u, &out_v) == PROVEN_ERR_INVALID_ARG && pa.len == 1,
+                           "mismatched expected_elem_size is INVALID_ARG", "");
+        out_v = -1;
+        PROVEN_TEST_ASSERT(proven_array_pop_sized(&pa, sizeof(int), &out_v) == PROVEN_OK && out_v == 11 && pa.len == 0,
+                           "matching expected_elem_size pops final element", "");
+        PROVEN_TEST_ASSERT(proven_array_pop_sized(&pa, sizeof(int), &out_v) == PROVEN_ERR_OUT_OF_BOUNDS,
+                           "empty array with matching size is OUT_OF_BOUNDS", "");
+
+        PROVEN_ARRAY_DESTROY(&pa);
     }
 
     PROVEN_TEST_PASS("All Phase 8 Dynamic Array Tests Passed Successfully!");

@@ -35,10 +35,13 @@
  * target says it is fused), and an integer implementation that gives the same bits elsewhere -
  * no FPU and no soft-float runtime needed. A build with `-ffast-math` takes the integers
  * everywhere, since that flag also turns on flush-to-zero at startup. Built with
- * PROVEN_FLOAT_SOFT=1, every function takes the integers. There are no exception flags, and the instruction path assumes the default
- * floating-point environment: a program that changes the rounding mode, or turns on
+ * PROVEN_FLOAT_SOFT=1, every function takes the integers and leaves hardware floating-point
+ * exception flags unchanged. Hardware <fenv.h> exception flags are not promised on the
+ * instruction path, which may set them as a side effect of native instructions and assumes the
+ * default floating-point environment: a program that changes the rounding mode, or turns on
  * flush-to-zero (as `-ffast-math`'s startup code does on x86), gets these bits only with
- * PROVEN_FLOAT_SOFT=1.
+ * PROVEN_FLOAT_SOFT=1. For deterministic value-based rounding and exception flags, use
+ * float_env.h.
  */
 
 /** @brief The bits of `x`, and the double with these bits. */

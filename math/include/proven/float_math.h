@@ -22,9 +22,17 @@
  * power of 10, cbrt of a cube, hypot of a Pythagorean triple.
  * A NaN given comes back quieted with its payload (of two, the first in argument order); a NaN
  * made (log of a negative number, sin of an infinity, pow of a negative number to a
- * non-integer, asin of 2, acosh of 0) is 0x7FF8000000000000 (binary32 0x7FC00000). No errno, no flags, no state, no
- * allocation, no libm; freestanding. The FPU path (CORE-MATH's code) on x86-64 with FMA and AVX2,
- * AArch64 and WebAssembly; integer arithmetic only elsewhere, with the same bits.
+ * non-integer, asin of 2, acosh of 0) is 0x7FF8000000000000 (binary32 0x7FC00000). No errno, no
+ * library state, no allocation, no libm; freestanding.
+ *
+ * Floating-point exception flags (<fenv.h>) are not promised: the default FPU path (CORE-MATH's
+ * code on x86-64 with FMA and AVX2, AArch64 and WebAssembly) assumes the default
+ * round-to-nearest environment without flush-to-zero and may set hardware exception flags
+ * (FE_INVALID, FE_DIVBYZERO, FE_OVERFLOW, FE_UNDERFLOW, FE_INEXACT) as a side effect of native
+ * instructions without modifying errno or the rounding mode. The integer-only path
+ * (PROVEN_FLOAT_SOFT=1, PROVEN_FLOAT_MATH_SMALL=1, or targets without the FPU path) produces
+ * the same bits using integer arithmetic only and leaves hardware floating-point exception
+ * flags unchanged. For deterministic value-based rounding and exception flags, use float_env.h.
  */
 
 [[nodiscard]] double proven_float_exp(double x);

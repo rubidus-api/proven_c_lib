@@ -39,6 +39,7 @@ static proven_err_t internal_err_from_reason(proven_sys_net_result_t r) {
         /* Out of descriptors or buffers: nothing is wrong with the call, and it may work once
          * something else is closed. "Back off" is the right response, which is what BUSY asks. */
         case PROVEN_SYS_NET_LIMIT:        return PROVEN_ERR_BUSY;
+        case PROVEN_SYS_NET_NOMEM:        return PROVEN_ERR_NOMEM;
         case PROVEN_SYS_NET_EXISTS:       return PROVEN_ERR_EXISTS;
         case PROVEN_SYS_NET_CANCELLED:    return PROVEN_ERR_CANCELLED;
         default:                          return PROVEN_ERR_IO;
@@ -437,6 +438,101 @@ proven_err_t proven_net_resolve(proven_u8str_view_t host, proven_u16 port,
 }
 
 // -----------------------------------------------------------------------------
+// Local network interfaces
+// -----------------------------------------------------------------------------
+
+typedef struct {
+    proven_allocator_t alloc;
+    proven_net_iface_t *items;
+    proven_size_t count;
+    proven_size_t cap;
+    proven_err_t err;
+} internal_iface_collector_t;
+
+static proven_u32 internal_iface_flags_from_sys(proven_u32 sys_flags) {
+    proven_u32 flags = 0;
+    if (sys_flags & PROVEN_SYS_NET_IF_UP)        flags |= PROVEN_NET_IF_UP;
+    if (sys_flags & PROVEN_SYS_NET_IF_LOOPBACK)  flags |= PROVEN_NET_IF_LOOPBACK;
+    if (sys_flags & PROVEN_SYS_NET_IF_BROADCAST) flags |= PROVEN_NET_IF_BROADCAST;
+    if (sys_flags & PROVEN_SYS_NET_IF_MULTICAST) flags |= PROVEN_NET_IF_MULTICAST;
+    return flags;
+}
+
+static bool internal_iface_push(void *ctx, const proven_sys_net_iface_t *sys) {
+    internal_iface_collector_t *c = (internal_iface_collector_t *)ctx;
+    if (c->count == c->cap) {
+        proven_size_t new_cap = 0;
+        if (c->cap == 0) {
+            new_cap = 16u;
+        } else if (PROVEN_CKD_MUL(&new_cap, c->cap, (proven_size_t)2u)) {
+            c->err = PROVEN_ERR_NOMEM;
+            return false;
+        }
+        proven_size_t old_bytes = 0;
+        proven_size_t new_bytes = 0;
+        if (PROVEN_CKD_MUL(&old_bytes, c->cap, sizeof(proven_net_iface_t)) ||
+            PROVEN_CKD_MUL(&new_bytes, new_cap, sizeof(proven_net_iface_t))) {
+            c->err = PROVEN_ERR_NOMEM;
+            return false;
+        }
+        proven_result_mem_mut_t m;
+        if (c->items == (void *)0) {
+            m = c->alloc.alloc_fn(c->alloc.ctx, new_bytes, alignof(proven_net_iface_t));
+        } else {
+            m = c->alloc.realloc_fn(c->alloc.ctx, c->items, old_bytes, new_bytes, alignof(proven_net_iface_t));
+        }
+        if (!proven_is_ok(m.err)) {
+            c->err = PROVEN_ERR_NOMEM;
+            return false;
+        }
+        c->items = (proven_net_iface_t *)m.value.ptr;
+        c->cap = new_cap;
+    }
+
+    proven_net_iface_t *dst = &c->items[c->count++];
+    *dst = (proven_net_iface_t){0};
+    for (proven_size_t i = 0; i < sizeof dst->name; ++i) {
+        dst->name[i] = sys->name[i];
+        if (sys->name[i] == '\0') break;
+    }
+    dst->name[sizeof dst->name - 1u] = '\0';
+    dst->index = sys->index;
+    internal_addr_from_sys(&sys->addr, &dst->addr);
+    internal_addr_from_sys(&sys->netmask, &dst->netmask);
+    internal_addr_from_sys(&sys->broadcast, &dst->broadcast);
+    dst->flags = internal_iface_flags_from_sys(sys->flags);
+    return true;
+}
+
+proven_err_t proven_net_interfaces(proven_allocator_t alloc, proven_net_iface_t **out, proven_size_t *count) {
+    if (out) *out = (void *)0;
+    if (count) *count = 0;
+    if (!proven_alloc_is_valid(alloc) || !out || !count) return PROVEN_ERR_INVALID_ARG;
+
+    internal_iface_collector_t c = {
+        .alloc = alloc,
+        .items = (void *)0,
+        .count = 0,
+        .cap = 0,
+        .err = PROVEN_OK
+    };
+    proven_sys_net_result_t r = proven_sys_net_interfaces(alloc, internal_iface_push, &c);
+    if (c.err != PROVEN_OK || r != PROVEN_SYS_NET_OK) {
+        if (c.items) alloc.free_fn(alloc.ctx, c.items);
+        return c.err != PROVEN_OK ? c.err : internal_err_from_reason(r);
+    }
+    *out = c.items;
+    *count = c.count;
+    return PROVEN_OK;
+}
+
+void proven_net_interfaces_free(proven_allocator_t alloc, proven_net_iface_t *list, proven_size_t count) {
+    (void)count;
+    if (!list || !proven_alloc_is_valid(alloc)) return;
+    alloc.free_fn(alloc.ctx, list);
+}
+
+// -----------------------------------------------------------------------------
 // Deadlines and the wait
 // -----------------------------------------------------------------------------
 
@@ -764,7 +860,8 @@ proven_err_t proven_net_pair(proven_net_conn_t *a, proven_net_conn_t *b) {
 // Datagram sockets
 // -----------------------------------------------------------------------------
 
-static proven_err_t net_udp_open(proven_net_addr_t at, bool shared, proven_net_udp_t *out, proven_net_addr_t *bound) {
+static proven_err_t net_udp_open(proven_net_addr_t at, bool shared, bool reuse_addr,
+                                 proven_net_udp_t *out, proven_net_addr_t *bound) {
     if (!out) return PROVEN_ERR_INVALID_ARG;
     *out = (proven_net_udp_t){0};
     if (at.family == PROVEN_NET_FAMILY_NONE) return PROVEN_ERR_INVALID_ARG;
@@ -772,7 +869,10 @@ static proven_err_t net_udp_open(proven_net_addr_t at, bool shared, proven_net_u
     proven_sys_net_addr_t sys;
     internal_addr_to_sys(&at, &sys);
     proven_sys_socket_t s = PROVEN_SYS_SOCKET_INVALID;
-    proven_sys_net_result_t r = shared ? proven_sys_net_open_shared(&sys, false, 0, &s) : proven_sys_net_open_datagram(&sys, &s);
+    proven_sys_net_result_t r = shared
+        ? proven_sys_net_open_shared(&sys, false, 0, &s)
+        : (reuse_addr ? proven_sys_net_open_datagram_ex(&sys, true, &s)
+                      : proven_sys_net_open_datagram(&sys, &s));
     if (r != PROVEN_SYS_NET_OK) return internal_err_from_reason(r);
     if (bound) {
         proven_sys_net_addr_t actual;
@@ -790,11 +890,203 @@ static proven_err_t net_udp_open(proven_net_addr_t at, bool shared, proven_net_u
 }
 
 proven_err_t proven_net_udp_open(proven_net_addr_t at, proven_net_udp_t *out, proven_net_addr_t *bound) {
-    return net_udp_open(at, false, out, bound);
+    return net_udp_open(at, false, false, out, bound);
+}
+
+proven_err_t proven_net_udp_open_ex(proven_net_addr_t at, proven_u32 flags,
+                                    proven_net_udp_t *out, proven_net_addr_t *bound) {
+    if (!out) return PROVEN_ERR_INVALID_ARG;
+    *out = (proven_net_udp_t){0};
+    if ((flags & ~PROVEN_NET_UDP_REUSE_ADDR) != 0) return PROVEN_ERR_INVALID_ARG;
+    return net_udp_open(at, false, (flags & PROVEN_NET_UDP_REUSE_ADDR) != 0, out, bound);
 }
 
 proven_err_t proven_net_udp_open_shared_(proven_net_addr_t at, proven_net_udp_t *out, proven_net_addr_t *bound) {
-    return net_udp_open(at, true, out, bound);
+    return net_udp_open(at, true, false, out, bound);
+}
+
+static bool internal_addr_is_multicast(const proven_net_addr_t *a) {
+    if (a->family == PROVEN_NET_FAMILY_IPV4) return (a->ip[0] & 0xF0u) == 0xE0u;
+    if (a->family == PROVEN_NET_FAMILY_IPV6) return a->ip[0] == 0xFFu;
+    return false;
+}
+
+static proven_sys_net_family_t internal_udp_sys_family(const proven_net_udp_t *udp) {
+    return udp->internal.family == PROVEN_NET_FAMILY_IPV6
+        ? PROVEN_SYS_NET_FAMILY_IPV6
+        : PROVEN_SYS_NET_FAMILY_IPV4;
+}
+
+proven_err_t proven_net_udp_set_broadcast(proven_net_udp_t *udp, bool on) {
+    if (!udp) return PROVEN_ERR_INVALID_ARG;
+    if (!udp->internal.open) return PROVEN_ERR_INVALID_STATE;
+    if (udp->internal.family != PROVEN_NET_FAMILY_IPV4) return PROVEN_ERR_UNSUPPORTED;
+    return internal_err_from_reason(proven_sys_net_udp_set_broadcast((proven_sys_socket_t)udp->internal.handle, on));
+}
+
+static proven_err_t net_udp_group(proven_net_udp_t *udp, proven_net_addr_t group, proven_u32 iface_index, bool join) {
+    if (!udp) return PROVEN_ERR_INVALID_ARG;
+    if (!udp->internal.open) return PROVEN_ERR_INVALID_STATE;
+    if ((proven_u8)group.family != udp->internal.family || !internal_addr_is_multicast(&group)) {
+        return PROVEN_ERR_INVALID_ARG;
+    }
+    proven_sys_net_addr_t sys;
+    internal_addr_to_sys(&group, &sys);
+    return internal_err_from_reason(
+        proven_sys_net_udp_multicast_group((proven_sys_socket_t)udp->internal.handle,
+                                           internal_udp_sys_family(udp), &sys, iface_index, join));
+}
+
+proven_err_t proven_net_udp_join_group(proven_net_udp_t *udp, proven_net_addr_t group, proven_u32 iface_index) {
+    return net_udp_group(udp, group, iface_index, true);
+}
+
+proven_err_t proven_net_udp_leave_group(proven_net_udp_t *udp, proven_net_addr_t group, proven_u32 iface_index) {
+    return net_udp_group(udp, group, iface_index, false);
+}
+
+proven_err_t proven_net_udp_set_multicast_ttl(proven_net_udp_t *udp, proven_u8 ttl) {
+    if (!udp) return PROVEN_ERR_INVALID_ARG;
+    if (!udp->internal.open) return PROVEN_ERR_INVALID_STATE;
+    return internal_err_from_reason(
+        proven_sys_net_udp_set_multicast_ttl((proven_sys_socket_t)udp->internal.handle,
+                                             internal_udp_sys_family(udp), ttl));
+}
+
+proven_err_t proven_net_udp_set_multicast_loop(proven_net_udp_t *udp, bool on) {
+    if (!udp) return PROVEN_ERR_INVALID_ARG;
+    if (!udp->internal.open) return PROVEN_ERR_INVALID_STATE;
+    return internal_err_from_reason(
+        proven_sys_net_udp_set_multicast_loop((proven_sys_socket_t)udp->internal.handle,
+                                              internal_udp_sys_family(udp), on));
+}
+
+proven_err_t proven_net_udp_set_multicast_iface(proven_net_udp_t *udp, proven_u32 iface_index) {
+    if (!udp) return PROVEN_ERR_INVALID_ARG;
+    if (!udp->internal.open) return PROVEN_ERR_INVALID_STATE;
+    return internal_err_from_reason(
+        proven_sys_net_udp_set_multicast_iface((proven_sys_socket_t)udp->internal.handle,
+                                               internal_udp_sys_family(udp), iface_index));
+}
+
+proven_err_t proven_net_udp_set_buffers(proven_net_udp_t *udp, proven_size_t send, proven_size_t recv,
+                                        proven_size_t *got_send, proven_size_t *got_recv) {
+    if (got_send) *got_send = 0;
+    if (got_recv) *got_recv = 0;
+    if (!udp) return PROVEN_ERR_INVALID_ARG;
+    if (!udp->internal.open) return PROVEN_ERR_INVALID_STATE;
+    return internal_err_from_reason(
+        proven_sys_net_udp_set_buffers((proven_sys_socket_t)udp->internal.handle,
+                                       send, recv, got_send, got_recv));
+}
+
+#if defined(_WIN32) || defined(_WIN64)
+static bool internal_udp_dscp_match(const proven_net_udp_t *udp, proven_size_t idx, const proven_net_addr_t *dest) {
+    if (udp->internal.dscp_flows[idx].family != (proven_u8)dest->family ||
+        udp->internal.dscp_flows[idx].port != dest->port) {
+        return false;
+    }
+    if (dest->family == PROVEN_NET_FAMILY_IPV4) {
+        for (int i = 0; i < 4; ++i) {
+            if (udp->internal.dscp_flows[idx].ip[i] != dest->ip[i]) return false;
+        }
+        return true;
+    }
+    if (udp->internal.dscp_flows[idx].scope_id != dest->scope_id) return false;
+    for (int i = 0; i < 16; ++i) {
+        if (udp->internal.dscp_flows[idx].ip[i] != dest->ip[i]) return false;
+    }
+    return true;
+}
+
+static proven_size_t internal_udp_dscp_find(const proven_net_udp_t *udp, const proven_net_addr_t *dest) {
+    for (proven_size_t i = 0; i < udp->internal.dscp_count; ++i) {
+        if (internal_udp_dscp_match(udp, i, dest)) return i;
+    }
+    return PROVEN_NET_UDP_DSCP_MAX;
+}
+
+static void internal_udp_dscp_drop(proven_net_udp_t *udp, proven_size_t idx) {
+    proven_size_t last = (proven_size_t)udp->internal.dscp_count - 1u;
+    if (idx < last) udp->internal.dscp_flows[idx] = udp->internal.dscp_flows[last];
+    udp->internal.dscp_flows[last].flow_id = 0;
+    udp->internal.dscp_count--;
+}
+#endif
+
+proven_err_t proven_net_udp_set_dscp(proven_net_udp_t *udp, proven_u8 dscp,
+                                     proven_net_addr_t dest, proven_u8 *got) {
+    if (got) *got = 0;
+    if (!udp || dscp > 63u) return PROVEN_ERR_INVALID_ARG;
+    if (!udp->internal.open) return PROVEN_ERR_INVALID_STATE;
+#if defined(_WIN32) || defined(_WIN64)
+    if ((proven_u8)dest.family != udp->internal.family) return PROVEN_ERR_INVALID_ARG;
+    proven_size_t idx = internal_udp_dscp_find(udp, &dest);
+    bool existing = idx < PROVEN_NET_UDP_DSCP_MAX;
+    if (!existing && (proven_size_t)udp->internal.dscp_count >= PROVEN_NET_UDP_DSCP_MAX) {
+        return PROVEN_ERR_NO_SPACE;
+    }
+    proven_sys_net_addr_t sys;
+    internal_addr_to_sys(&dest, &sys);
+    proven_u32 fid = existing ? udp->internal.dscp_flows[idx].flow_id : 0;
+    proven_sys_net_result_t r = proven_sys_net_udp_qwave_set(
+        (proven_sys_socket_t)udp->internal.handle,
+        &udp->internal.qos_handle, &sys, dscp, &fid, existing, got);
+    if (r != PROVEN_SYS_NET_OK) {
+        if (existing && fid == 0) internal_udp_dscp_drop(udp, idx);
+        return internal_err_from_reason(r);
+    }
+    if (existing) {
+        udp->internal.dscp_flows[idx].flow_id = fid;
+        udp->internal.dscp_flows[idx].dscp = dscp;
+    } else {
+        proven_size_t slot = udp->internal.dscp_count++;
+        udp->internal.dscp_flows[slot].family = (proven_u8)dest.family;
+        udp->internal.dscp_flows[slot].port = dest.port;
+        udp->internal.dscp_flows[slot].scope_id = dest.family == PROVEN_NET_FAMILY_IPV6 ? dest.scope_id : 0;
+        for (int i = 0; i < 16; ++i) {
+            udp->internal.dscp_flows[slot].ip[i] =
+                (dest.family == PROVEN_NET_FAMILY_IPV4 && i >= 4) ? 0 : dest.ip[i];
+        }
+        udp->internal.dscp_flows[slot].flow_id = fid;
+        udp->internal.dscp_flows[slot].dscp = dscp;
+    }
+    return PROVEN_OK;
+#else
+    (void)dest;
+    return internal_err_from_reason(
+        proven_sys_net_udp_set_dscp_posix((proven_sys_socket_t)udp->internal.handle,
+                                          internal_udp_sys_family(udp), dscp, got));
+#endif
+}
+
+proven_err_t proven_net_udp_clear_dscp(proven_net_udp_t *udp, proven_net_addr_t dest) {
+    if (!udp) return PROVEN_ERR_INVALID_ARG;
+    if (!udp->internal.open) return PROVEN_ERR_INVALID_STATE;
+#if defined(_WIN32) || defined(_WIN64)
+    if ((proven_u8)dest.family != udp->internal.family) return PROVEN_ERR_INVALID_ARG;
+    proven_size_t idx = internal_udp_dscp_find(udp, &dest);
+    if (idx < PROVEN_NET_UDP_DSCP_MAX) {
+        proven_sys_net_udp_qwave_remove((proven_sys_socket_t)udp->internal.handle,
+                                        udp->internal.qos_handle,
+                                        udp->internal.dscp_flows[idx].flow_id);
+        internal_udp_dscp_drop(udp, idx);
+    }
+#else
+    (void)dest;
+#endif
+    return PROVEN_OK;
+}
+
+void proven_net_udp_dscp_fallback_for_test_(bool force) {
+    proven_sys_net_udp_dscp_fallback_for_test_(force);
+}
+
+void proven_net_resolve_mode_for_test_(int mode) {
+    proven_sys_net_resolve_mode_t m = PROVEN_SYS_NET_RESOLVE_REAL;
+    if (mode == PROVEN_NET_RESOLVE_FORCE_NONAME_) m = PROVEN_SYS_NET_RESOLVE_FORCE_NONAME;
+    else if (mode == PROVEN_NET_RESOLVE_FORCE_AGAIN_) m = PROVEN_SYS_NET_RESOLVE_FORCE_AGAIN;
+    proven_sys_net_resolve_mode_for_test_(m);
 }
 
 proven_err_t proven_net_udp_steer_(proven_net_udp_t *udp, proven_size_t n) {
@@ -908,6 +1200,15 @@ proven_err_t proven_net_udp_close(proven_net_udp_t *udp) {
     if (!udp) return PROVEN_ERR_INVALID_ARG;
     if (!udp->internal.open) return PROVEN_OK;
     proven_sys_socket_t s = (proven_sys_socket_t)udp->internal.handle;
+#if defined(_WIN32) || defined(_WIN64)
+    if (udp->internal.qos_handle != 0) {
+        for (proven_size_t i = 0; i < udp->internal.dscp_count; ++i) {
+            proven_sys_net_udp_qwave_remove(s, udp->internal.qos_handle,
+                                            udp->internal.dscp_flows[i].flow_id);
+        }
+        proven_sys_net_udp_qwave_close_handle(udp->internal.qos_handle);
+    }
+#endif
     *udp = (proven_net_udp_t){0};
     return internal_err_from_reason(proven_sys_net_close(s));
 }

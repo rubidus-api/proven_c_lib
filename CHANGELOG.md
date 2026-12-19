@@ -18,6 +18,67 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.144.0] - 2026-12-20
+
+### Added
+
+- `proven_array_pop_sized` in `array.h` (and `xcv_array_pop_sized` in `alias_xcv.h`): pops the
+  last element only when `arr->elem_size == expected_elem_size`, returning `PROVEN_ERR_INVALID_ARG`
+  before mutating length or writing output on mismatch.
+- Local network interface enumeration in `net.h` (RFC-0079 phase 2, D-112, D-114):
+  `proven_net_interfaces`, `proven_net_interfaces_free`, `proven_net_iface_t`, and
+  `PROVEN_NET_IF_UP`, `PROVEN_NET_IF_LOOPBACK`, `PROVEN_NET_IF_BROADCAST`,
+  `PROVEN_NET_IF_MULTICAST`. Enumerates IPv4 and IPv6 addresses with NUL-terminated UTF-8 names
+  (POSIX system name; Windows friendly name truncated at a UTF-8 code-point boundary), interface
+  index, port-zero `addr`/`netmask`/`broadcast`, and IPv6 link-local `scope_id` fallback. Windows
+  loads `iphlpapi.dll` lazily via `LoadLibraryW` (no new consumer link flag) and uses the caller
+  allocator for the adapter buffer.
+- UDP socket options in `net.h` (RFC-0079 phase 1, D-112, D-113, D-114, D-115):
+  `proven_net_udp_open_ex` with `PROVEN_NET_UDP_REUSE_ADDR` (and matching `bound` out-parameter),
+  `proven_net_udp_set_broadcast`, IPv4/IPv6 multicast `proven_net_udp_join_group`,
+  `proven_net_udp_leave_group`, `proven_net_udp_set_multicast_ttl`,
+  `proven_net_udp_set_multicast_loop`, `proven_net_udp_set_multicast_iface`,
+  `proven_net_udp_set_buffers`, `proven_net_udp_set_dscp`, and `proven_net_udp_clear_dscp`.
+  POSIX DSCP uses `IP_TOS` / `IPV6_TCLASS` while preserving ECN bits. Windows loads `qwave.dll`
+  lazily via `LoadLibraryW` (no new consumer link flag) for routable unicast destinations (refusing
+  loopback, broadcast, and multicast with `PROVEN_ERR_UNSUPPORTED`), falls back to the nearest
+  traffic type (`0`, `8`, `40`, `56`, lower on a tie) without elevated rights, and tracks up to
+  `PROVEN_NET_UDP_DSCP_MAX` (32) flows inline inside `proven_net_udp_t` with no heap allocation.
+- `spsc.h` in proven_base (RFC-0079 phase 3, D-112): a fixed-capacity queue one producer thread
+  and one consumer thread share without a lock. `proven_spsc_create` makes it in one allocation
+  (capacity rounded up to a power of two, slots aligned as asked); `push` / `push_n` and `pop` /
+  `pop_n` copy elements in and out, `PROVEN_ERR_BUSY` when full and `PROVEN_ERR_EOF` when empty,
+  never waiting and never allocating; `size_approx` and `capacity` for either thread. The two
+  indexes sit on their own cache lines, published with release and read with acquire. Without
+  lock-free `size_t` atomics (`PROVEN_SPSC_LOCK_FREE` 0) create answers `PROVEN_ERR_UNSUPPORTED`.
+
+### Changed
+
+- `math.h` / `float_math.h` / `float_ops.h` / `complex.h` / `math_config.h`: documented the
+  two-path floating-point exception-flag contract explicitly (the default FPU/instruction path may
+  set hardware `<fenv.h>` exception flags as a side effect without modifying `errno` or rounding
+  mode; the integer-only path under `PROVEN_FLOAT_SOFT=1` / `PROVEN_FLOAT_MATH_SMALL=1` leaves
+  them unchanged; use `float_env.h` for deterministic value-based flags). Added MXCSR and `errno`
+  regression checks to `tests/test_unit_float_math.c`.
+- Public documentation (`README.md`, `README.ko.md`, `TEST.md`, `docs/why-provenance*.md`):
+  synchronized the library count (12 libraries including `proven_fs` and `proven_proc`), public
+  header counts, Argon2id / `proven_proc` / `path.h` scope statements, and `TEST.md` policy links;
+  added unconditional public relative-link and README library-table checks to
+  `scripts/check-docs.py`.
+
+### Fixed
+
+- `PROVEN_ARRAY_POP(arr_ptr, type, out_ptr)` now checks at compile time that `out_ptr` is a
+  writable `type *` or a null pointer constant (evaluating arguments once) and checks at run time
+  that `arr->elem_size == sizeof(type)` via `proven_array_pop_sized` before modifying `len` or
+  writing output.
+- `tests/test_portability_nob_std_probe.c` and `nob.c`: isolated temporary wrapper, log, nested
+  build root (via `mkdtemp`), and PID-scoped standard-probe files so concurrent builds in one
+  checkout do not collide.
+- `tests/test_unit_http_client.c` and `tests/test_unit_net_tcp.c`: injected deterministic
+  `EAI_NONAME` and `EAI_AGAIN` resolver errors through an internal test hook so unit tests do
+  not fail on transient external DNS responses (`PROVEN_ERR_NOT_FOUND` vs `PROVEN_ERR_TIMEOUT`).
+
 ## [0.143.0] - 2026-12-19
 
 ### Added

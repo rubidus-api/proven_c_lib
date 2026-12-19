@@ -16,6 +16,7 @@
 
 #if !defined(PROVEN_FREESTANDING) && !defined(PROVEN_NO_NET)
 
+#include <limits.h>
 #include <string.h>
 
 #if defined(_WIN32) || defined(_WIN64)
@@ -29,6 +30,7 @@
 #include <mswsock.h>
 #include <afunix.h>
 #include <windows.h>
+#include <iphlpapi.h>
 
 typedef SOCKET proven_native_socket_t;
 typedef int proven_native_len_t;
@@ -56,6 +58,95 @@ typedef WSAPOLLFD proven_native_pollfd_t;
 #ifndef UDP_COALESCED_INFO
 #define UDP_COALESCED_INFO 3
 #endif
+/* Minimal qWAVE definitions for lazy LoadLibraryW(L"qwave.dll") loading (D-114 4-a, D-115).
+ * Defined here rather than including <qos2.h> so the build does not depend on _WIN32_WINNT. */
+typedef ULONG proven_qos_flowid_t;
+typedef struct { USHORT MajorVersion; USHORT MinorVersion; } proven_qos_version_t;
+typedef struct {
+    ULONG ConformantDSCPValue;
+    ULONG NonConformantDSCPValue;
+    ULONG ConformantL2Value;
+    ULONG NonConformantL2Value;
+} proven_qos_packet_priority_t;
+enum {
+    PROVEN_QOS_TT_BEST_EFFORT = 0,
+    PROVEN_QOS_TT_BACKGROUND = 1,
+    PROVEN_QOS_TT_AUDIO_VIDEO = 3,
+    PROVEN_QOS_TT_VOICE = 4,
+    PROVEN_QOS_QUERY_PACKET_PRIORITY = 1,
+    PROVEN_QOS_SET_TRAFFIC_TYPE = 0,
+    PROVEN_QOS_SET_OUTGOING_DSCP = 2,
+    PROVEN_QOS_NON_ADAPTIVE_FLOW = 0x00000002
+};
+typedef BOOL (WINAPI *proven_qwave_create_fn)(proven_qos_version_t *, PHANDLE);
+typedef BOOL (WINAPI *proven_qwave_close_fn)(HANDLE);
+typedef BOOL (WINAPI *proven_qwave_add_fn)(HANDLE, SOCKET, PSOCKADDR, int, DWORD, proven_qos_flowid_t *);
+typedef BOOL (WINAPI *proven_qwave_remove_fn)(HANDLE, SOCKET, proven_qos_flowid_t, DWORD);
+typedef BOOL (WINAPI *proven_qwave_set_fn)(HANDLE, proven_qos_flowid_t, int, ULONG, PVOID, DWORD, LPOVERLAPPED);
+typedef BOOL (WINAPI *proven_qwave_query_fn)(HANDLE, proven_qos_flowid_t, int, PULONG, PVOID, DWORD, LPOVERLAPPED);
+
+static INIT_ONCE g_qwave_once = INIT_ONCE_STATIC_INIT;
+static bool g_qwave_loaded;
+static proven_qwave_create_fn g_qwave_create;
+static proven_qwave_close_fn g_qwave_close;
+static proven_qwave_add_fn g_qwave_add;
+static proven_qwave_remove_fn g_qwave_remove;
+static proven_qwave_set_fn g_qwave_set;
+static proven_qwave_query_fn g_qwave_query;
+
+static bool qwave_load_sym(HMODULE dll, const char *name, void *dst) {
+    FARPROC p = GetProcAddress(dll, name);
+    if (!p) return false;
+    memcpy(dst, &p, sizeof p);
+    return true;
+}
+
+static BOOL CALLBACK qwave_load_once(PINIT_ONCE once, PVOID param, PVOID *context) {
+    (void)once; (void)param; (void)context;
+    HMODULE dll = LoadLibraryW(L"qwave.dll");
+    if (!dll) return TRUE;
+    if (qwave_load_sym(dll, "QOSCreateHandle", &g_qwave_create) &&
+        qwave_load_sym(dll, "QOSCloseHandle", &g_qwave_close) &&
+        qwave_load_sym(dll, "QOSAddSocketToFlow", &g_qwave_add) &&
+        qwave_load_sym(dll, "QOSRemoveSocketFromFlow", &g_qwave_remove) &&
+        qwave_load_sym(dll, "QOSSetFlow", &g_qwave_set) &&
+        qwave_load_sym(dll, "QOSQueryFlow", &g_qwave_query)) {
+        g_qwave_loaded = true;
+    } else {
+        FreeLibrary(dll);
+    }
+    return TRUE;
+}
+
+static bool qwave_ready(void) {
+    InitOnceExecuteOnce(&g_qwave_once, qwave_load_once, NULL, NULL);
+    return g_qwave_loaded;
+}
+
+typedef ULONG (WINAPI *proven_gaa_fn)(ULONG, ULONG, PVOID, PIP_ADAPTER_ADDRESSES_LH, PULONG);
+
+static INIT_ONCE g_iphlp_once = INIT_ONCE_STATIC_INIT;
+static bool g_iphlp_loaded;
+static proven_gaa_fn g_gaa_fn;
+
+static BOOL CALLBACK iphlp_load_once(PINIT_ONCE once, PVOID param, PVOID *context) {
+    (void)once; (void)param; (void)context;
+    HMODULE dll = LoadLibraryW(L"iphlpapi.dll");
+    if (!dll) return TRUE;
+    FARPROC p = GetProcAddress(dll, "GetAdaptersAddresses");
+    if (p) {
+        memcpy(&g_gaa_fn, &p, sizeof p);
+        g_iphlp_loaded = true;
+    } else {
+        FreeLibrary(dll);
+    }
+    return TRUE;
+}
+
+static bool iphlp_ready(void) {
+    InitOnceExecuteOnce(&g_iphlp_once, iphlp_load_once, NULL, NULL);
+    return g_iphlp_loaded;
+}
 
 static INIT_ONCE g_net_once = INIT_ONCE_STATIC_INIT;
 static bool g_net_started;
@@ -97,7 +188,8 @@ static proven_sys_net_result_t net_reason(int e) {
         case WSAEAFNOSUPPORT:
         case WSAEPROTONOSUPPORT:
         case WSAESOCKTNOSUPPORT:
-        case WSAEPFNOSUPPORT:     return PROVEN_SYS_NET_UNSUPPORTED;
+        case WSAEPFNOSUPPORT:
+        case WSAENOPROTOOPT:      return PROVEN_SYS_NET_UNSUPPORTED;
         case WSAEACCES:           return PROVEN_SYS_NET_DENIED;
         case WSAEMSGSIZE:         return PROVEN_SYS_NET_TOO_BIG;
         case WSAEMFILE:
@@ -163,6 +255,8 @@ static void native_datagram_options(proven_native_socket_t s) {
 #include <sys/uio.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #if defined(__linux__)
 #include <netinet/udp.h>
 #include <linux/filter.h>
@@ -205,11 +299,15 @@ static proven_sys_net_result_t net_reason(int e) {
 #ifdef ESOCKTNOSUPPORT
         case ESOCKTNOSUPPORT:
 #endif
-                             return PROVEN_SYS_NET_UNSUPPORTED;
+        case ENOPROTOOPT:    return PROVEN_SYS_NET_UNSUPPORTED;
         case EACCES:
         case EPERM:          return PROVEN_SYS_NET_DENIED;
         case ENOENT:
-        case ENOTDIR:        return PROVEN_SYS_NET_NOT_FOUND;
+        case ENOTDIR:
+#ifdef ENODEV
+        case ENODEV:
+#endif
+                             return PROVEN_SYS_NET_NOT_FOUND;
         case EMSGSIZE:       return PROVEN_SYS_NET_TOO_BIG;
         case EMFILE:
         case ENFILE:
@@ -357,7 +455,7 @@ static void from_native(const struct sockaddr_storage *in, proven_native_len_t l
     }
 }
 
-static proven_sys_net_result_t open_bound(const proven_sys_net_addr_t *addr, int type, bool shared, proven_native_socket_t *out) {
+static proven_sys_net_result_t open_bound(const proven_sys_net_addr_t *addr, int type, bool shared, bool reuse_addr, proven_native_socket_t *out) {
     if (!net_ready()) return PROVEN_SYS_NET_ERROR;
     int af = native_family(addr->family);
     struct sockaddr_storage ss;
@@ -372,6 +470,21 @@ static proven_sys_net_result_t open_bound(const proven_sys_net_addr_t *addr, int
     }
     if (type == SOCK_STREAM && af != AF_UNIX) native_listener_options(s);
     if (type == SOCK_DGRAM) native_datagram_options(s);
+    if (reuse_addr) {
+        int on = 1;
+        if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, (proven_native_len_t)sizeof on) != 0) {
+            proven_sys_net_result_t r = net_fail();
+            native_close(s);
+            return r;
+        }
+#if !defined(__linux__) && !defined(_WIN32) && !defined(_WIN64) && defined(SO_REUSEPORT)
+        if (setsockopt(s, SOL_SOCKET, SO_REUSEPORT, (const char *)&on, (proven_native_len_t)sizeof on) != 0) {
+            proven_sys_net_result_t r = net_fail();
+            native_close(s);
+            return r;
+        }
+#endif
+    }
 #if defined(__linux__) && defined(SO_REUSEPORT)
     if (shared) {
         int on = 1;
@@ -404,7 +517,7 @@ static proven_sys_net_result_t open_bound(const proven_sys_net_addr_t *addr, int
 static proven_sys_net_result_t open_listener(const proven_sys_net_addr_t *addr, int backlog, bool shared,
                                             proven_sys_socket_t *out) {
     proven_native_socket_t s = NATIVE_INVALID;
-    proven_sys_net_result_t r = open_bound(addr, SOCK_STREAM, shared, &s);
+    proven_sys_net_result_t r = open_bound(addr, SOCK_STREAM, shared, false, &s);
     if (r != PROVEN_SYS_NET_OK) return r;
     if (listen(s, backlog > 0 ? backlog : SOMAXCONN) != 0) {
         r = net_fail();
@@ -415,12 +528,13 @@ static proven_sys_net_result_t open_listener(const proven_sys_net_addr_t *addr, 
     return PROVEN_SYS_NET_OK;
 }
 
-static proven_sys_net_result_t open_datagram(const proven_sys_net_addr_t *addr, bool shared, proven_sys_socket_t *out) {
+static proven_sys_net_result_t open_datagram(const proven_sys_net_addr_t *addr, bool shared, bool reuse_addr,
+                                            proven_sys_socket_t *out) {
     if (addr->family != PROVEN_SYS_NET_FAMILY_IPV4 && addr->family != PROVEN_SYS_NET_FAMILY_IPV6) {
         return PROVEN_SYS_NET_UNSUPPORTED;
     }
     proven_native_socket_t s = NATIVE_INVALID;
-    proven_sys_net_result_t r = open_bound(addr, SOCK_DGRAM, shared, &s);
+    proven_sys_net_result_t r = open_bound(addr, SOCK_DGRAM, shared, reuse_addr, &s);
     if (r != PROVEN_SYS_NET_OK) return r;
     *out = (proven_sys_socket_t)s;
     return PROVEN_SYS_NET_OK;
@@ -432,12 +546,17 @@ proven_sys_net_result_t proven_sys_net_open_listener(const proven_sys_net_addr_t
 }
 
 proven_sys_net_result_t proven_sys_net_open_datagram(const proven_sys_net_addr_t *addr, proven_sys_socket_t *out) {
-    return open_datagram(addr, false, out);
+    return open_datagram(addr, false, false, out);
+}
+
+proven_sys_net_result_t proven_sys_net_open_datagram_ex(const proven_sys_net_addr_t *addr, bool reuse_addr,
+                                                        proven_sys_socket_t *out) {
+    return open_datagram(addr, false, reuse_addr, out);
 }
 
 proven_sys_net_result_t proven_sys_net_open_shared(const proven_sys_net_addr_t *addr, bool stream, int backlog,
                                                    proven_sys_socket_t *out) {
-    return stream ? open_listener(addr, backlog, true, out) : open_datagram(addr, true, out);
+    return stream ? open_listener(addr, backlog, true, out) : open_datagram(addr, true, false, out);
 }
 
 proven_sys_net_result_t proven_sys_net_udp_steer(proven_sys_socket_t sock, proven_u32 n) {
@@ -861,6 +980,297 @@ static BOOL CALLBACK recvmsg_find(PINIT_ONCE once, PVOID param, PVOID *context) 
 #endif
 
 void proven_sys_net_segments_off_for_test_(bool off) { atomic_store_explicit(&g_segments_off, off, memory_order_relaxed); }
+
+static atomic_bool g_dscp_force_fallback;
+
+void proven_sys_net_udp_dscp_fallback_for_test_(bool force) {
+    atomic_store_explicit(&g_dscp_force_fallback, force, memory_order_relaxed);
+}
+
+proven_sys_net_result_t proven_sys_net_udp_set_broadcast(proven_sys_socket_t sock, bool on) {
+#if defined(_WIN32) || defined(_WIN64)
+    BOOL v = on ? TRUE : FALSE;
+#else
+    int v = on ? 1 : 0;
+#endif
+    return setsockopt((proven_native_socket_t)sock, SOL_SOCKET, SO_BROADCAST,
+                      (const char *)&v, (proven_native_len_t)sizeof v) == 0
+        ? PROVEN_SYS_NET_OK : net_fail();
+}
+
+proven_sys_net_result_t proven_sys_net_udp_multicast_group(proven_sys_socket_t sock, proven_sys_net_family_t family,
+                                                           const proven_sys_net_addr_t *group, proven_u32 iface_index,
+                                                           bool join) {
+    struct group_req req;
+    memset(&req, 0, sizeof req);
+    req.gr_interface = iface_index;
+    proven_sys_net_addr_t g = *group;
+    g.port = 0;
+    g.scope_id = 0;
+    _Static_assert(sizeof(req.gr_group) >= sizeof(struct sockaddr_storage), "group_req.gr_group size");
+    if (to_native(&g, &req.gr_group) == 0) return PROVEN_SYS_NET_ADDR_INVALID;
+    const int level = family == PROVEN_SYS_NET_FAMILY_IPV6 ? IPPROTO_IPV6 : IPPROTO_IP;
+    const int opt = join ? MCAST_JOIN_GROUP : MCAST_LEAVE_GROUP;
+    return setsockopt((proven_native_socket_t)sock, level, opt,
+                      (const char *)&req, (proven_native_len_t)sizeof req) == 0
+        ? PROVEN_SYS_NET_OK : net_fail();
+}
+
+proven_sys_net_result_t proven_sys_net_udp_set_multicast_ttl(proven_sys_socket_t sock, proven_sys_net_family_t family,
+                                                             proven_u8 ttl) {
+    if (family == PROVEN_SYS_NET_FAMILY_IPV6) {
+#if defined(_WIN32) || defined(_WIN64)
+        DWORD v = (DWORD)ttl;
+#else
+        int v = (int)ttl;
+#endif
+        return setsockopt((proven_native_socket_t)sock, IPPROTO_IPV6, IPV6_MULTICAST_HOPS,
+                          (const char *)&v, (proven_native_len_t)sizeof v) == 0
+            ? PROVEN_SYS_NET_OK : net_fail();
+    }
+#if defined(_WIN32) || defined(_WIN64)
+    DWORD v = (DWORD)ttl;
+#elif defined(__linux__)
+    int v = (int)ttl;
+#else
+    unsigned char v = ttl;
+#endif
+    return setsockopt((proven_native_socket_t)sock, IPPROTO_IP, IP_MULTICAST_TTL,
+                      (const char *)&v, (proven_native_len_t)sizeof v) == 0
+        ? PROVEN_SYS_NET_OK : net_fail();
+}
+
+proven_sys_net_result_t proven_sys_net_udp_set_multicast_loop(proven_sys_socket_t sock, proven_sys_net_family_t family,
+                                                              bool on) {
+    if (family == PROVEN_SYS_NET_FAMILY_IPV6) {
+#if defined(_WIN32) || defined(_WIN64)
+        DWORD v = on ? 1u : 0u;
+#else
+        unsigned int v = on ? 1u : 0u;
+#endif
+        return setsockopt((proven_native_socket_t)sock, IPPROTO_IPV6, IPV6_MULTICAST_LOOP,
+                          (const char *)&v, (proven_native_len_t)sizeof v) == 0
+            ? PROVEN_SYS_NET_OK : net_fail();
+    }
+#if defined(_WIN32) || defined(_WIN64)
+    DWORD v = on ? 1u : 0u;
+#elif defined(__linux__)
+    int v = on ? 1 : 0;
+#else
+    unsigned char v = on ? 1u : 0u;
+#endif
+    return setsockopt((proven_native_socket_t)sock, IPPROTO_IP, IP_MULTICAST_LOOP,
+                      (const char *)&v, (proven_native_len_t)sizeof v) == 0
+        ? PROVEN_SYS_NET_OK : net_fail();
+}
+
+proven_sys_net_result_t proven_sys_net_udp_set_multicast_iface(proven_sys_socket_t sock, proven_sys_net_family_t family,
+                                                               proven_u32 iface_index) {
+    if (family == PROVEN_SYS_NET_FAMILY_IPV6) {
+#if defined(_WIN32) || defined(_WIN64)
+        DWORD idx = iface_index;
+#else
+        unsigned int idx = iface_index;
+#endif
+        return setsockopt((proven_native_socket_t)sock, IPPROTO_IPV6, IPV6_MULTICAST_IF,
+                          (const char *)&idx, (proven_native_len_t)sizeof idx) == 0
+            ? PROVEN_SYS_NET_OK : net_fail();
+    }
+#if defined(__linux__)
+    struct ip_mreqn m;
+    memset(&m, 0, sizeof m);
+    m.imr_ifindex = (int)iface_index;
+    return setsockopt((proven_native_socket_t)sock, IPPROTO_IP, IP_MULTICAST_IF,
+                      &m, (socklen_t)sizeof m) == 0
+        ? PROVEN_SYS_NET_OK : net_fail();
+#elif defined(_WIN32) || defined(_WIN64)
+    /* Windows takes an interface index in network byte order (0.0.0.x). */
+    DWORD idx = htonl(iface_index);
+    return setsockopt((proven_native_socket_t)sock, IPPROTO_IP, IP_MULTICAST_IF,
+                      (const char *)&idx, (int)sizeof idx) == 0
+        ? PROVEN_SYS_NET_OK : net_fail();
+#else
+    struct in_addr addr;
+    memset(&addr, 0, sizeof addr);
+    if (iface_index != 0) {
+        char ifname[IF_NAMESIZE];
+        if (!if_indextoname(iface_index, ifname)) return PROVEN_SYS_NET_NOT_FOUND;
+        struct ifaddrs *list = NULL;
+        if (getifaddrs(&list) != 0) return net_fail();
+        bool found = false;
+        for (struct ifaddrs *it = list; it; it = it->ifa_next) {
+            if (!it->ifa_name || !it->ifa_addr || it->ifa_addr->sa_family != AF_INET) continue;
+            if (strcmp(it->ifa_name, ifname) == 0) {
+                addr = ((const struct sockaddr_in *)it->ifa_addr)->sin_addr;
+                found = true;
+                break;
+            }
+        }
+        freeifaddrs(list);
+        if (!found) return PROVEN_SYS_NET_NOT_FOUND;
+    }
+    return setsockopt((proven_native_socket_t)sock, IPPROTO_IP, IP_MULTICAST_IF,
+                      &addr, (socklen_t)sizeof addr) == 0
+        ? PROVEN_SYS_NET_OK : net_fail();
+#endif
+}
+
+proven_sys_net_result_t proven_sys_net_udp_set_buffers(proven_sys_socket_t sock, proven_size_t send, proven_size_t recv,
+                                                       proven_size_t *got_send, proven_size_t *got_recv) {
+    if (got_send) *got_send = 0;
+    if (got_recv) *got_recv = 0;
+    if (send > (proven_size_t)INT_MAX || recv > (proven_size_t)INT_MAX) return PROVEN_SYS_NET_ADDR_INVALID;
+    proven_native_socket_t ns = (proven_native_socket_t)sock;
+    if (send > 0) {
+        int v = (int)send;
+        if (setsockopt(ns, SOL_SOCKET, SO_SNDBUF, (const char *)&v, (proven_native_len_t)sizeof v) != 0) return net_fail();
+    }
+    if (recv > 0) {
+        int v = (int)recv;
+        if (setsockopt(ns, SOL_SOCKET, SO_RCVBUF, (const char *)&v, (proven_native_len_t)sizeof v) != 0) return net_fail();
+    }
+    if (got_send) {
+        int v = 0;
+        proven_native_len_t len = (proven_native_len_t)sizeof v;
+        if (getsockopt(ns, SOL_SOCKET, SO_SNDBUF, (char *)&v, &len) != 0) return net_fail();
+        *got_send = v > 0 ? (proven_size_t)v : 0;
+    }
+    if (got_recv) {
+        int v = 0;
+        proven_native_len_t len = (proven_native_len_t)sizeof v;
+        if (getsockopt(ns, SOL_SOCKET, SO_RCVBUF, (char *)&v, &len) != 0) return net_fail();
+        *got_recv = v > 0 ? (proven_size_t)v : 0;
+    }
+    return PROVEN_SYS_NET_OK;
+}
+
+proven_sys_net_result_t proven_sys_net_udp_set_dscp_posix(proven_sys_socket_t sock, proven_sys_net_family_t family,
+                                                          proven_u8 dscp, proven_u8 *got) {
+    if (got) *got = 0;
+#if defined(_WIN32) || defined(_WIN64)
+    (void)sock; (void)family; (void)dscp;
+    return PROVEN_SYS_NET_UNSUPPORTED;
+#else
+    const int level = family == PROVEN_SYS_NET_FAMILY_IPV6 ? IPPROTO_IPV6 : IPPROTO_IP;
+    const int opt = family == PROVEN_SYS_NET_FAMILY_IPV6 ? IPV6_TCLASS : IP_TOS;
+    int cur = 0;
+    socklen_t len = (socklen_t)sizeof cur;
+    int ecn = 0;
+    if (getsockopt((proven_native_socket_t)sock, level, opt, &cur, &len) == 0) ecn = cur & 3;
+    int val = ((int)dscp << 2) | ecn;
+    if (setsockopt((proven_native_socket_t)sock, level, opt, &val, (socklen_t)sizeof val) != 0) return net_fail();
+    if (got) *got = dscp;
+    return PROVEN_SYS_NET_OK;
+#endif
+}
+
+#if defined(_WIN32) || defined(_WIN64)
+/* D-113 / D-115: nearest traffic type (0, 8, 40, 56; tie -> lower). */
+static int qwave_fallback_tt(proven_u8 dscp, proven_u8 *out_mark) {
+    if (dscp <= 4)  { *out_mark = 0;  return PROVEN_QOS_TT_BEST_EFFORT; }
+    if (dscp <= 24) { *out_mark = 8;  return PROVEN_QOS_TT_BACKGROUND; }
+    if (dscp <= 48) { *out_mark = 40; return PROVEN_QOS_TT_AUDIO_VIDEO; }
+    *out_mark = 56;
+    return PROVEN_QOS_TT_VOICE;
+}
+
+static proven_u8 qwave_query_dscp(HANDLE qh, proven_qos_flowid_t fid, proven_u8 fallback) {
+    proven_qos_packet_priority_t prio;
+    memset(&prio, 0, sizeof prio);
+    ULONG sz = (ULONG)sizeof prio;
+    if (g_qwave_query(qh, fid, PROVEN_QOS_QUERY_PACKET_PRIORITY, &sz, &prio, 0, NULL)) {
+        return (proven_u8)(prio.ConformantDSCPValue & 63u);
+    }
+    return fallback;
+}
+
+proven_sys_net_result_t proven_sys_net_udp_qwave_set(proven_sys_socket_t sock, proven_uintptr_t *qos_handle,
+                                                     const proven_sys_net_addr_t *dest, proven_u8 dscp,
+                                                     proven_u32 *flow_id, bool is_existing, proven_u8 *got) {
+    if (got) *got = 0;
+    if (!qwave_ready()) return PROVEN_SYS_NET_UNSUPPORTED;
+    struct sockaddr_storage ss;
+    if (to_native(dest, &ss) == 0) return PROVEN_SYS_NET_ADDR_INVALID;
+    HANDLE qh = (HANDLE)*qos_handle;
+    if (!qh) {
+        proven_qos_version_t ver = { 1, 0 };
+        if (!g_qwave_create(&ver, &qh) || !qh) {
+            DWORD e = GetLastError();
+            if (e == ERROR_ACCESS_DENIED || e == ERROR_SERVICE_DEPENDENCY_FAIL) return PROVEN_SYS_NET_DENIED;
+            return PROVEN_SYS_NET_ERROR;
+        }
+        *qos_handle = (proven_uintptr_t)qh;
+    }
+
+    proven_u8 fb_mark = 0;
+    int tt = qwave_fallback_tt(dscp, &fb_mark);
+    const bool force_fb = atomic_load_explicit(&g_dscp_force_fallback, memory_order_relaxed);
+    DWORD dscp_val = (DWORD)dscp;
+
+    if (!is_existing) {
+        proven_qos_flowid_t fid = 0;
+        if (!g_qwave_add(qh, (SOCKET)sock, (PSOCKADDR)&ss, tt, PROVEN_QOS_NON_ADAPTIVE_FLOW, &fid)) {
+            DWORD e = GetLastError();
+            if (e == ERROR_NOT_FOUND) return PROVEN_SYS_NET_UNSUPPORTED;
+            if (e == ERROR_ACCESS_DENIED) return PROVEN_SYS_NET_DENIED;
+            return PROVEN_SYS_NET_ERROR;
+        }
+        bool arbitrary_ok = false;
+        if (!force_fb) {
+            if (g_qwave_set(qh, fid, PROVEN_QOS_SET_OUTGOING_DSCP, (ULONG)sizeof dscp_val, &dscp_val, 0, NULL)) {
+                arbitrary_ok = true;
+            } else if (GetLastError() != ERROR_ACCESS_DENIED) {
+                (void)g_qwave_remove(qh, (SOCKET)sock, fid, 0);
+                return PROVEN_SYS_NET_ERROR;
+            }
+        }
+        *flow_id = (proven_u32)fid;
+        if (got) *got = qwave_query_dscp(qh, fid, arbitrary_ok ? dscp : fb_mark);
+        return PROVEN_SYS_NET_OK;
+    }
+
+    proven_qos_flowid_t fid = (proven_qos_flowid_t)*flow_id;
+    if (force_fb) {
+        /* Recreate flow so a previously set arbitrary DSCP (elevated process) is cleared. */
+        (void)g_qwave_remove(qh, (SOCKET)sock, fid, 0);
+        *flow_id = 0;
+        proven_qos_flowid_t fid2 = 0;
+        if (!g_qwave_add(qh, (SOCKET)sock, (PSOCKADDR)&ss, tt, PROVEN_QOS_NON_ADAPTIVE_FLOW, &fid2)) {
+            DWORD e = GetLastError();
+            if (e == ERROR_NOT_FOUND) return PROVEN_SYS_NET_UNSUPPORTED;
+            if (e == ERROR_ACCESS_DENIED) return PROVEN_SYS_NET_DENIED;
+            return PROVEN_SYS_NET_ERROR;
+        }
+        *flow_id = (proven_u32)fid2;
+        if (got) *got = qwave_query_dscp(qh, fid2, fb_mark);
+        return PROVEN_SYS_NET_OK;
+    }
+    if (g_qwave_set(qh, fid, PROVEN_QOS_SET_OUTGOING_DSCP, (ULONG)sizeof dscp_val, &dscp_val, 0, NULL)) {
+        if (got) *got = qwave_query_dscp(qh, fid, dscp);
+        return PROVEN_SYS_NET_OK;
+    }
+    if (GetLastError() == ERROR_ACCESS_DENIED) {
+        if (!g_qwave_set(qh, fid, PROVEN_QOS_SET_TRAFFIC_TYPE, (ULONG)sizeof tt, &tt, 0, NULL)) {
+            return PROVEN_SYS_NET_ERROR;
+        }
+        if (got) *got = qwave_query_dscp(qh, fid, fb_mark);
+        return PROVEN_SYS_NET_OK;
+    }
+    return PROVEN_SYS_NET_ERROR;
+}
+
+void proven_sys_net_udp_qwave_remove(proven_sys_socket_t sock, proven_uintptr_t qos_handle, proven_u32 flow_id) {
+    if (qos_handle && flow_id && qwave_ready()) {
+        (void)g_qwave_remove((HANDLE)qos_handle, (SOCKET)sock, (proven_qos_flowid_t)flow_id, 0);
+    }
+}
+
+void proven_sys_net_udp_qwave_close_handle(proven_uintptr_t qos_handle) {
+    if (qos_handle && qwave_ready()) {
+        (void)g_qwave_close((HANDLE)qos_handle);
+    }
+}
+#endif
 
 #if defined(__linux__) || defined(_WIN32) || defined(_WIN64)
 /* ECN on sends (RFC-0035): a control message per send. A system that refuses it - before it has
@@ -1311,6 +1721,12 @@ proven_sys_net_result_t proven_sys_net_wait(proven_sys_net_wait_t *items, proven
     return PROVEN_SYS_NET_OK;
 }
 
+static _Atomic int g_resolve_mode_for_test;
+
+void proven_sys_net_resolve_mode_for_test_(proven_sys_net_resolve_mode_t mode) {
+    atomic_store_explicit(&g_resolve_mode_for_test, (int)mode, memory_order_release);
+}
+
 proven_sys_net_result_t proven_sys_net_resolve(const char *host, proven_u16 port,
                                                proven_sys_net_addr_t *out, proven_size_t cap,
                                                proven_size_t *count) {
@@ -1321,7 +1737,15 @@ proven_sys_net_result_t proven_sys_net_resolve(const char *host, proven_u16 port
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     struct addrinfo *list = NULL;
-    int rc = getaddrinfo(host, NULL, &hints, &list);
+    int mode = atomic_load_explicit(&g_resolve_mode_for_test, memory_order_acquire);
+    int rc = 0;
+    if (mode == PROVEN_SYS_NET_RESOLVE_FORCE_NONAME) {
+        rc = EAI_NONAME;
+    } else if (mode == PROVEN_SYS_NET_RESOLVE_FORCE_AGAIN) {
+        rc = EAI_AGAIN;
+    } else {
+        rc = getaddrinfo(host, NULL, &hints, &list);
+    }
     if (rc != 0) {
         if (list) freeaddrinfo(list);
         switch (rc) {
@@ -1347,6 +1771,234 @@ proven_sys_net_result_t proven_sys_net_resolve(const char *host, proven_u16 port
     }
     freeaddrinfo(list);
     return *count > 0 ? PROVEN_SYS_NET_OK : PROVEN_SYS_NET_NOT_FOUND;
+}
+
+static void copy_utf8_trunc(char dst[64], const char *src) {
+    if (!src) { dst[0] = '\0'; return; }
+    const unsigned char *s = (const unsigned char *)src;
+    proven_size_t pos = 0;
+    while (s[pos] != '\0') {
+        unsigned char c = s[pos];
+        proven_size_t step = 1;
+        if (c >= 0xF0u) step = 4;
+        else if (c >= 0xE0u) step = 3;
+        else if (c >= 0xC0u) step = 2;
+        if (step > 1) {
+            bool valid = true;
+            for (proven_size_t k = 1; k < step; ++k) {
+                if ((s[pos + k] & 0xC0u) != 0x80u) { valid = false; break; }
+            }
+            if (!valid) step = 1;
+        }
+        if (pos + step > 63u) break;
+        pos += step;
+    }
+    if (pos > 0) memcpy(dst, src, pos);
+    dst[pos] = '\0';
+}
+
+static bool is_ipv6_link_local(const proven_u8 ip[16]) {
+    return ip[0] == 0xFEu && (ip[1] & 0xC0u) == 0x80u;
+}
+
+#if defined(_WIN32) || defined(_WIN64)
+static void prefix_to_netmask(proven_sys_net_family_t family, unsigned prefix, proven_sys_net_addr_t *out) {
+    memset(out, 0, sizeof *out);
+    unsigned total_bits = (family == PROVEN_SYS_NET_FAMILY_IPV4) ? 32u :
+                          (family == PROVEN_SYS_NET_FAMILY_IPV6) ? 128u : 0u;
+    if (total_bits == 0 || prefix > total_bits) return;
+    out->family = family;
+    unsigned bytes = total_bits / 8u;
+    for (unsigned i = 0; i < bytes; ++i) {
+        if (prefix >= 8u) {
+            out->ip[i] = 0xFFu;
+            prefix -= 8u;
+        } else if (prefix > 0u) {
+            out->ip[i] = (proven_u8)(0xFFu << (8u - prefix));
+            prefix = 0u;
+        } else {
+            out->ip[i] = 0u;
+        }
+    }
+}
+#endif
+
+static void compute_v4_broadcast(const proven_sys_net_addr_t *addr, const proven_sys_net_addr_t *mask,
+                                 proven_sys_net_addr_t *out) {
+    memset(out, 0, sizeof *out);
+    if (addr->family != PROVEN_SYS_NET_FAMILY_IPV4 || mask->family != PROVEN_SYS_NET_FAMILY_IPV4) return;
+    out->family = PROVEN_SYS_NET_FAMILY_IPV4;
+    for (int i = 0; i < 4; ++i) {
+        out->ip[i] = (proven_u8)(addr->ip[i] | (proven_u8)(~mask->ip[i]));
+    }
+}
+
+proven_sys_net_result_t proven_sys_net_interfaces(proven_allocator_t alloc,
+                                                  proven_sys_net_iface_cb cb, void *ctx) {
+    if (!cb || !proven_alloc_is_valid(alloc)) return PROVEN_SYS_NET_ADDR_INVALID;
+#if defined(_WIN32) || defined(_WIN64)
+    if (!iphlp_ready()) return PROVEN_SYS_NET_UNSUPPORTED;
+    const ULONG gaa_flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
+                            GAA_FLAG_SKIP_DNS_SERVER | GAA_FLAG_INCLUDE_PREFIX;
+    const proven_size_t max_buf = (proven_size_t)64u * 1024u * 1024u;
+    proven_size_t buf_size = 16384u;
+    void *buf = NULL;
+    ULONG rc = ERROR_BUFFER_OVERFLOW;
+
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (buf_size > max_buf) {
+            if (buf) alloc.free_fn(alloc.ctx, buf);
+            return PROVEN_SYS_NET_NOMEM;
+        }
+        proven_result_mem_mut_t m = alloc.alloc_fn(alloc.ctx, buf_size, 16u);
+        if (!proven_is_ok(m.err)) {
+            if (buf) alloc.free_fn(alloc.ctx, buf);
+            return PROVEN_SYS_NET_NOMEM;
+        }
+        if (buf) alloc.free_fn(alloc.ctx, buf);
+        buf = m.value.ptr;
+
+        ULONG len = (ULONG)buf_size;
+        rc = g_gaa_fn(AF_UNSPEC, gaa_flags, NULL, (PIP_ADAPTER_ADDRESSES_LH)buf, &len);
+        if (rc != ERROR_BUFFER_OVERFLOW) break;
+        buf_size = ((proven_size_t)len > buf_size) ? (proven_size_t)len : (buf_size * 2u);
+    }
+
+    if (rc == ERROR_NO_DATA) {
+        if (buf) alloc.free_fn(alloc.ctx, buf);
+        return PROVEN_SYS_NET_OK;
+    }
+    if (rc != ERROR_SUCCESS) {
+        if (buf) alloc.free_fn(alloc.ctx, buf);
+        return PROVEN_SYS_NET_ERROR;
+    }
+
+    for (PIP_ADAPTER_ADDRESSES_LH a = (PIP_ADAPTER_ADDRESSES_LH)buf; a; a = a->Next) {
+        char name_utf8[512];
+        const char *name_src = a->AdapterName ? a->AdapterName : "";
+        if (a->FriendlyName && a->FriendlyName[0] != L'\0') {
+            int n = WideCharToMultiByte(CP_UTF8, 0, a->FriendlyName, -1,
+                                        name_utf8, (int)sizeof name_utf8, NULL, NULL);
+            if (n > 0) name_src = name_utf8;
+        }
+
+        proven_u32 base_flags = 0;
+        if (a->OperStatus == IfOperStatusUp) base_flags |= PROVEN_SYS_NET_IF_UP;
+        if (a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) base_flags |= PROVEN_SYS_NET_IF_LOOPBACK;
+        if (!(a->Flags & IP_ADAPTER_NO_MULTICAST)) base_flags |= PROVEN_SYS_NET_IF_MULTICAST;
+        bool allow_bcast = (a->IfType != IF_TYPE_SOFTWARE_LOOPBACK &&
+                            a->IfType != IF_TYPE_PPP &&
+                            a->IfType != IF_TYPE_TUNNEL);
+
+        for (PIP_ADAPTER_UNICAST_ADDRESS_LH u = a->FirstUnicastAddress; u; u = u->Next) {
+            if (!u->Address.lpSockaddr) continue;
+            int af = u->Address.lpSockaddr->sa_family;
+            if (af != AF_INET && af != AF_INET6) continue;
+
+            proven_sys_net_iface_t item;
+            memset(&item, 0, sizeof item);
+            copy_utf8_trunc(item.name, name_src);
+            item.flags = base_flags;
+
+            struct sockaddr_storage ss;
+            memset(&ss, 0, sizeof ss);
+            proven_size_t copy_len = (proven_size_t)u->Address.iSockaddrLength;
+            if (copy_len > sizeof ss) copy_len = sizeof ss;
+            memcpy(&ss, u->Address.lpSockaddr, copy_len);
+            from_native(&ss, (proven_native_len_t)copy_len, &item.addr);
+            item.addr.port = 0;
+
+            if (af == AF_INET) {
+                item.index = (proven_u32)a->IfIndex;
+                if (allow_bcast) item.flags |= PROVEN_SYS_NET_IF_BROADCAST;
+                prefix_to_netmask(PROVEN_SYS_NET_FAMILY_IPV4, (unsigned)u->OnLinkPrefixLength, &item.netmask);
+                if (item.flags & PROVEN_SYS_NET_IF_BROADCAST) {
+                    compute_v4_broadcast(&item.addr, &item.netmask, &item.broadcast);
+                }
+            } else {
+                item.index = a->Ipv6IfIndex ? (proven_u32)a->Ipv6IfIndex : (proven_u32)a->IfIndex;
+                if (is_ipv6_link_local(item.addr.ip) && item.addr.scope_id == 0) {
+                    item.addr.scope_id = item.index;
+                }
+                prefix_to_netmask(PROVEN_SYS_NET_FAMILY_IPV6, (unsigned)u->OnLinkPrefixLength, &item.netmask);
+            }
+
+            if (!cb(ctx, &item)) {
+                alloc.free_fn(alloc.ctx, buf);
+                return PROVEN_SYS_NET_OK;
+            }
+        }
+    }
+
+    if (buf) alloc.free_fn(alloc.ctx, buf);
+    return PROVEN_SYS_NET_OK;
+#else
+    (void)alloc;
+    struct ifaddrs *list = NULL;
+    if (getifaddrs(&list) != 0) return net_fail();
+
+    for (struct ifaddrs *ifa = list; ifa; ifa = ifa->ifa_next) {
+        if (!ifa->ifa_addr) continue;
+        int af = ifa->ifa_addr->sa_family;
+        if (af != AF_INET && af != AF_INET6) continue;
+
+        proven_sys_net_iface_t item;
+        memset(&item, 0, sizeof item);
+        copy_utf8_trunc(item.name, ifa->ifa_name);
+        item.index = (proven_u32)if_nametoindex(ifa->ifa_name);
+
+        struct sockaddr_storage ss;
+        memset(&ss, 0, sizeof ss);
+        proven_size_t addr_len = (af == AF_INET) ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
+        memcpy(&ss, ifa->ifa_addr, addr_len);
+        from_native(&ss, (proven_native_len_t)addr_len, &item.addr);
+        item.addr.port = 0;
+
+        if (af == AF_INET6 && is_ipv6_link_local(item.addr.ip) && item.addr.scope_id == 0) {
+            item.addr.scope_id = item.index;
+        }
+
+        if (ifa->ifa_netmask &&
+            (ifa->ifa_netmask->sa_family == af || ifa->ifa_netmask->sa_family == AF_UNSPEC)) {
+            struct sockaddr_storage nm;
+            memset(&nm, 0, sizeof nm);
+            memcpy(&nm, ifa->ifa_netmask, addr_len);
+            nm.ss_family = (sa_family_t)af;
+            from_native(&nm, (proven_native_len_t)addr_len, &item.netmask);
+            item.netmask.port = 0;
+            item.netmask.scope_id = 0;
+        }
+
+        if (ifa->ifa_flags & IFF_UP) item.flags |= PROVEN_SYS_NET_IF_UP;
+        if (ifa->ifa_flags & IFF_LOOPBACK) item.flags |= PROVEN_SYS_NET_IF_LOOPBACK;
+        if (ifa->ifa_flags & IFF_MULTICAST) item.flags |= PROVEN_SYS_NET_IF_MULTICAST;
+        if (af == AF_INET && (ifa->ifa_flags & IFF_BROADCAST) && !(ifa->ifa_flags & IFF_LOOPBACK)) {
+            item.flags |= PROVEN_SYS_NET_IF_BROADCAST;
+            bool got_bcast = false;
+            if (ifa->ifa_broadaddr && ifa->ifa_broadaddr->sa_family == AF_INET) {
+                struct sockaddr_storage bc;
+                memset(&bc, 0, sizeof bc);
+                memcpy(&bc, ifa->ifa_broadaddr, sizeof(struct sockaddr_in));
+                from_native(&bc, (proven_native_len_t)sizeof(struct sockaddr_in), &item.broadcast);
+                item.broadcast.port = 0;
+                if (item.broadcast.ip[0] || item.broadcast.ip[1] ||
+                    item.broadcast.ip[2] || item.broadcast.ip[3]) {
+                    got_bcast = true;
+                } else {
+                    memset(&item.broadcast, 0, sizeof item.broadcast);
+                }
+            }
+            if (!got_bcast) {
+                compute_v4_broadcast(&item.addr, &item.netmask, &item.broadcast);
+            }
+        }
+
+        if (!cb(ctx, &item)) break;
+    }
+
+    freeifaddrs(list);
+    return PROVEN_SYS_NET_OK;
+#endif
 }
 
 // -----------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven.h"
 #include "proven_test.h"
+#include "../net/src/proven_internal_net.h"
 #include <string.h>
 #if !defined(_WIN32) && !defined(_WIN64)
 #include <sys/resource.h>
@@ -354,7 +355,17 @@ int main(void) {
     {
         proven_net_addr_t found[8];
         proven_size_t n = 0;
-        proven_err_t err = proven_net_resolve(PROVEN_LIT("localhost"), 8080, found, 8, &n);
+        proven_net_resolve_mode_for_test_(PROVEN_NET_RESOLVE_FORCE_NONAME_);
+        proven_err_t err = proven_net_resolve(PROVEN_LIT("no-such-host.invalid"), 80, found, 8, &n);
+        PROVEN_TEST_ASSERT(err == PROVEN_ERR_NOT_FOUND && n == 0,
+            "injected EAI_NONAME maps to PROVEN_ERR_NOT_FOUND and yields nothing", "");
+        proven_net_resolve_mode_for_test_(PROVEN_NET_RESOLVE_FORCE_AGAIN_);
+        err = proven_net_resolve(PROVEN_LIT("no-such-host.invalid"), 80, found, 8, &n);
+        PROVEN_TEST_ASSERT(err == PROVEN_ERR_TIMEOUT && n == 0,
+            "injected EAI_AGAIN maps to PROVEN_ERR_TIMEOUT and yields nothing", "");
+        proven_net_resolve_mode_for_test_(PROVEN_NET_RESOLVE_REAL_);
+
+        err = proven_net_resolve(PROVEN_LIT("localhost"), 8080, found, 8, &n);
         PROVEN_TEST_ASSERT(err == PROVEN_OK && n >= 1, "localhost resolves to at least one address", "");
         bool all_loopback = true, ports = true;
         for (proven_size_t i = 0; i < n; ++i) {
