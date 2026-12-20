@@ -227,6 +227,21 @@ static void on_request(void *ctx, proven_http_stream_t *s, const proven_http_req
         if (req->method != PROVEN_HTTP_POST) (void)proven_http_stream_respond(s, 405, NULL, 0, (proven_mem_view_t){ NULL, 0 });
     } else if (path_is(req, "/sink")) {
         a->sink = true;
+    } else if (path_is(req, "/limit-4")) {
+        if (proven_http_stream_set_body_limit(s, 100000) != PROVEN_ERR_INVALID_ARG) {
+            (void)proven_http_stream_respond(s, 500, NULL, 0, (proven_mem_view_t){ (const proven_byte_t *)"bad", 3 });
+            return;
+        }
+        if (proven_http_stream_set_body_limit(s, 4) == PROVEN_OK) a->sink = true;
+    } else if (path_is(req, "/limit-4-custom")) {
+        if (proven_http_stream_set_body_limit(s, 4) == PROVEN_ERR_OUT_OF_BOUNDS) {
+            if (proven_http_stream_begin(s, 413, NULL, 0, 6) == PROVEN_OK) {
+                (void)proven_http_stream_write(s, (proven_mem_view_t){ (const proven_byte_t *)"custom", 6 });
+                (void)proven_http_stream_end(s);
+            }
+            return;
+        }
+        a->sink = true;
     } else if (path_is(req, "/ws")) {
         /* An upgrade to WebSocket, asked of a stream that may be HTTP/2: it must be refused
          * without mistaking the stream for a connection. */
@@ -1093,6 +1108,20 @@ int main(void) {
                                         H("a", "1"), H("b", "2"), H("c", "3"), H("d", "4"), H("e", "5"), H("f", "6"), H("g", "7"), H("i", "8") };
         PROVEN_TEST_ASSERT(proven_h2_conn_submit_request(c.e, many, 12, true, &id) == PROVEN_OK && cl_wait(&c, id, 5000) && cl_res(&c, id)->status == 431 && atomic_load(&g_requests) == before,
             "more fields than the server's array holds is 431, never copied past it", "");
+        /* Per-stream body limit on HTTP/2 (RFC-0082 P-7). */
+        proven_http_header_t h2_lim_cl[] = { H(":method", "POST"), H(":scheme", "http"), H(":authority", "127.0.0.1"), H(":path", "/limit-4"), H("content-length", "5") };
+        PROVEN_TEST_ASSERT(proven_h2_conn_submit_request(c.e, h2_lim_cl, 5, false, &id) == PROVEN_OK && cl_wait(&c, id, 5000) && cl_res(&c, id)->status == 413,
+            "H2 per-stream limit rejects announced Content-Length > limit with 413", "");
+        id = cl_ask(&c, "POST", "/limit-4", false);
+        cl_body(&c, id, 5, true);
+        PROVEN_TEST_ASSERT(cl_wait(&c, id, 5000) && cl_res(&c, id)->status == 413,
+            "H2 per-stream limit rejects streaming DATA > limit with 413", "");
+        proven_http_header_t h2_lim_cust[] = { H(":method", "POST"), H(":scheme", "http"), H(":authority", "127.0.0.1"), H(":path", "/limit-4-custom"), H("content-length", "5") };
+        PROVEN_TEST_ASSERT(proven_h2_conn_submit_request(c.e, h2_lim_cust, 5, false, &id) == PROVEN_OK, "submit custom 413 request", "");
+        cl_body(&c, id, 5, true);
+        PROVEN_TEST_ASSERT(cl_wait(&c, id, 5000) && cl_res(&c, id)->status == 413 && !cl_res(&c, id)->reset &&
+            cl_res(&c, id)->got == 6 && memcmp(cl_res(&c, id)->first, "custom", 6) == 0,
+            "H2 custom 413 response survives incoming DATA without being reset", "");
         PROVEN_TEST_ASSERT(proven_h2_conn_submit_request(c.e, many, 11, true, &id) == PROVEN_OK && cl_wait(&c, id, 5000) && cl_res(&c, id)->status == 200,
             "one fewer - the array exactly full, with the Host field the server adds - is served", "");
         proven_http_header_t two[] = { H(":method", "GET"), H(":scheme", "http"), H(":authority", "127.0.0.1"), H(":path", "/hello"), H("host", "elsewhere.example") };

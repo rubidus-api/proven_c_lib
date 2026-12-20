@@ -572,6 +572,7 @@ static void ev_process(proven_http_stream_t *c) {
             c->keep = proven_http_request_keep_alive(&req);
             c->compress_coding = (proven_u8)proven_http_compress_choose_(s->headers, req.header_count, s->cfg.compress_zstd);
             c->compress_asked = false;
+            c->body_over_limit = false;
             c->expect_continue = req.version_minor >= 1 && !no_body && proven_http_header_has_token(s->headers, req.header_count, PROVEN_LIT("Expect"), PROVEN_LIT("100-continue"));
             c->h.state = no_body ? EV_RESPOND : EV_BODY;
             c->head_started = false;
@@ -582,6 +583,10 @@ static void ev_process(proven_http_stream_t *c) {
             s->cfg.on.on_request(s->cfg.ctx, c, &req);
             proven_http_event_request_end_(s);
             if (c->dead) break;
+            if (c->body_over_limit) {
+                if (!c->response_begun) { ev_reject(c, 413, PROVEN_ERR_OUT_OF_BOUNDS); break; }
+                c->h.state = EV_RESPOND;
+            }
             if (c->h.state == EV_BODY && c->expect_continue && !c->response_begun) {
                 static const char go_on[] = "HTTP/1.1 100 Continue\r\n\r\n";
                 c->expect_continue = false;
@@ -601,6 +606,10 @@ static void ev_process(proven_http_stream_t *c) {
         if (done) c->h.state = EV_RESPOND;
         if ((payload.size > 0 || done) && s->cfg.on.on_body) s->cfg.on.on_body(s->cfg.ctx, c, payload, done);
         if (c->dead) break;
+        if (c->body_over_limit) {
+            if (!c->response_begun) { ev_reject(c, 413, PROVEN_ERR_OUT_OF_BOUNDS); break; }
+            c->h.state = EV_RESPOND;
+        }
         ev_progress(c);
         if (c->dead) break;
         if (used == 0 && !done) break;            /* it needs more than is here */
@@ -1304,6 +1313,24 @@ void proven_http_stream_compress(proven_http_stream_t *c) {
     if (c && PROVEN_HTTP_EVENT_IS_H3_(c)) { proven_http_event_h3_compress_(c); return; }
 #endif
     if (c && !c->dead && c->active && !c->response_begun) c->compress_asked = true;
+}
+
+proven_err_t proven_http_stream_set_body_limit(proven_http_stream_t *c, proven_u64 max_body_bytes) {
+    EV_GONE(c, PROVEN_ERR_INVALID_STATE);
+    if (!c) return PROVEN_ERR_INVALID_ARG;
+    if (PROVEN_HTTP_EVENT_IS_H2_(c)) return proven_http_event_h2_set_body_limit_(c, max_body_bytes);
+#if !defined(PROVEN_NO_HTTP3)
+    if (PROVEN_HTTP_EVENT_IS_H3_(c)) return proven_http_event_h3_set_body_limit_(c, max_body_bytes);
+#endif
+    if (c->dead || !c->active) return PROVEN_ERR_INVALID_STATE;
+    if (max_body_bytes > c->h.server->cfg.max_body_bytes) return PROVEN_ERR_INVALID_ARG;
+    proven_err_t e = proven_http_body_set_limit(&c->body, max_body_bytes);
+    if (e == PROVEN_ERR_OUT_OF_BOUNDS) {
+        c->body_over_limit = true;
+        c->expect_continue = false;
+        c->keep = false;
+    }
+    return e;
 }
 
 proven_err_t proven_http_stream_begin(proven_http_stream_t *c, proven_u16 status,

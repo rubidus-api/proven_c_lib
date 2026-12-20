@@ -119,6 +119,33 @@ proven_err_t proven_time_rfc3339_format(proven_time_t t, int offset_min, int dig
 proven_err_t proven_time_rfc3339_parse(proven_u8str_view_t text, proven_time_t *out, int *offset_min);
 
 /**
+ * @brief Local UTC offset in minutes east of UTC at instant `t` (DST applied).
+ *
+ * Matches the range and sign convention of proven_time_rfc3339_format (-1439 to 1439;
+ * positive east of UTC). Historical sub-minute LMT offsets are truncated to whole minutes.
+ *
+ * On POSIX, this calls localtime_r / gmtime_r; mutating TZ concurrently from another thread
+ * remains unsafe under POSIX.
+ *
+ * @return PROVEN_OK; PROVEN_ERR_INVALID_ARG if `out` is NULL;
+ *         PROVEN_ERR_UNSUPPORTED in freestanding builds or if the OS rejects `t`.
+ *         `*out` is unchanged on error.
+ */
+[[nodiscard]]
+proven_err_t proven_time_local_offset_min(proven_time_t t, int *out);
+
+/**
+ * @brief Convert UTC timestamp `t` to broken-down local wall-clock time (DST applied).
+ *
+ * @param offset_min  Optional out-parameter (may be NULL): local offset in minutes east of UTC.
+ * @return PROVEN_OK; PROVEN_ERR_INVALID_ARG if `out` is NULL;
+ *         PROVEN_ERR_UNSUPPORTED in freestanding builds or if the OS rejects `t`.
+ *         Outputs are unchanged on error.
+ */
+[[nodiscard]]
+proven_err_t proven_time_to_local_datetime(proven_time_t t, proven_datetime_t *out, int *offset_min);
+
+/**
  * @brief Get the current local time as broken-down structure.
  */
 [[nodiscard]]

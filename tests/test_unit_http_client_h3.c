@@ -98,6 +98,22 @@ static bool body_is(proven_http_client_response_t *r, const proven_byte_t *want,
     return ok;
 }
 
+typedef struct {
+    int calls;
+    proven_u16 port;
+    proven_time_t last_rem_ms;
+} h3_test_resolver_t;
+
+static proven_err_t h3_resolve_cb(void *ctx, proven_u8str_view_t host, proven_u16 port,
+                                  proven_net_deadline_t until, proven_net_addr_t *out,
+                                  proven_size_t cap, proven_size_t *count) {
+    h3_test_resolver_t *r = ctx;
+    r->calls++;
+    r->port = port;
+    r->last_rem_ms = (until - proven_time_monotonic_now()) / 1000000;
+    return proven_net_resolve(host, port, out, cap, count);
+}
+
 int main(void) {
     PROVEN_TEST_SUITE("the blocking HTTP client, speaking HTTP/3",
         "The blocking client asked for HTTP/3 (RFC-0034) against the event-driven server over real UDP: what it is refused for, requests and bodies both ways, redirects within the origin and out of it, a challenge, cookies, decoding, a kept connection and one remade after the server let it go, io_timeout_ms.",
@@ -259,6 +275,20 @@ int main(void) {
         PROVEN_TEST_ASSERT(proven_http_client_send(cl, &q, &r) == PROVEN_ERR_TIMEOUT, "an answer that does not come: PROVEN_ERR_TIMEOUT", "");
         const proven_time_t took = (proven_time_monotonic_now() - t0) / 1000000;
         PROVEN_TEST_ASSERT(took >= 300 && took < 1000 + 300 + 2000, "after io_timeout_ms, within connect_timeout_ms and io_timeout_ms (the head's wait covers a connection to be made)", "");
+        proven_http_client_finish(&r);
+        proven_http_client_destroy(cl);
+
+        /* HTTP/3 custom resolve callback (RFC-0082 P-4). */
+        h3_test_resolver_t hrs = {0};
+        proven_http_client_config_t hrc = cc;
+        hrc.resolve_timeout_ms = 2200;
+        hrc.resolve = h3_resolve_cb;
+        hrc.resolve_ctx = &hrs;
+        PROVEN_TEST_ASSERT(proven_http_client_create(&hrc, &cl) == PROVEN_OK, "H3 client with custom resolver", "");
+        q.url = URL("/hello");
+        PROVEN_TEST_ASSERT(proven_http_client_send(cl, &q, &r) == PROVEN_OK && r.status == 200 &&
+                           hrs.calls == 1 && hrs.port == g_port && hrs.last_rem_ms > 500 && hrs.last_rem_ms <= 2300,
+                           "H3 request invoked custom resolver with resolve_timeout_ms", "");
         proven_http_client_finish(&r);
         proven_http_client_destroy(cl);
     }

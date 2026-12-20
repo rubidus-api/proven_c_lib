@@ -150,6 +150,21 @@ static void on_request(void *ctx, proven_http_stream_t *s, const proven_http_req
         }
     } else if (path_is(req, "/sink")) {
         a->sink = true;
+    } else if (path_is(req, "/limit-4")) {
+        if (proven_http_stream_set_body_limit(s, 200000) != PROVEN_ERR_INVALID_ARG) {
+            (void)proven_http_stream_respond(s, 500, NULL, 0, (proven_mem_view_t){ (const proven_byte_t *)"bad", 3 });
+            return;
+        }
+        if (proven_http_stream_set_body_limit(s, 4) == PROVEN_OK) a->sink = true;
+    } else if (path_is(req, "/limit-4-custom")) {
+        if (proven_http_stream_set_body_limit(s, 4) == PROVEN_ERR_OUT_OF_BOUNDS) {
+            if (proven_http_stream_begin(s, 413, NULL, 0, 6) == PROVEN_OK) {
+                (void)proven_http_stream_write(s, (proven_mem_view_t){ (const proven_byte_t *)"custom", 6 });
+                (void)proven_http_stream_end(s);
+            }
+            return;
+        }
+        a->sink = true;
 
     } else if (path_is(req, "/ws")) {
         proven_ws_event_config_t wcfg = { .on = { .on_message = ws_never } };
@@ -979,11 +994,19 @@ int main(void) {
         const int fields = cl_request(c, "GET", "/hello", 0, many, 8, true);
         const int said = cl_request(c, "POST", "/sink", 200000, NULL, 0, true);
         const int unsaid = cl_request(c, "POST", "/sink", 200000, NULL, 0, false);
+        const int lim_said = cl_request(c, "POST", "/limit-4", 5, NULL, 0, true);
+        const int lim_unsaid = cl_request(c, "POST", "/limit-4", 5, NULL, 0, false);
+        const int lim_custom = cl_request(c, "POST", "/limit-4-custom", 5, NULL, 0, true);
         const int fine = cl_request(c, "GET", "/hello", 0, NULL, 0, true);
         PROVEN_TEST_ASSERT(cl_wait(c, 0, c->n, 10000), "every request ends", "");
         PROVEN_TEST_ASSERT(c->r[fields].status == 431, "nine fields, with Host, where eight are taken: 431", "");
         PROVEN_TEST_ASSERT(c->r[said].status == 413, "a length above max_body_bytes: 413", "");
         PROVEN_TEST_ASSERT(c->r[unsaid].status == 413 || c->r[unsaid].reset, "a body of unsaid length that grows past it: 413, and the stream ended", "");
+        PROVEN_TEST_ASSERT(c->r[lim_said].status == 413, "H3 per-stream limit rejects Content-Length > limit with 413", "");
+        PROVEN_TEST_ASSERT(c->r[lim_unsaid].status == 413 || c->r[lim_unsaid].reset, "H3 per-stream limit rejects DATA > limit with 413", "");
+        PROVEN_TEST_ASSERT(c->r[lim_custom].status == 413 && !c->r[lim_custom].reset &&
+            c->r[lim_custom].got == 6 && memcmp(c->r[lim_custom].first, "custom", 6) == 0,
+            "H3 custom 413 response survives incoming DATA without being reset", "");
         PROVEN_TEST_ASSERT(c->r[fine].status == 200, "and the connection goes on", "");
         PROVEN_TEST_ASSERT(connections() == 1, "one QUIC connection is counted", "");
         PROVEN_TEST_ASSERT(cl_open(c2, port), "a second client", "");

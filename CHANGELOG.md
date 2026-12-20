@@ -18,6 +18,30 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.145.0] - 2026-12-21
+
+### Added
+
+- Local time zone conversion in `time.h` (RFC-0082 phase 1, D-116):
+  `proven_time_local_offset_min` and `proven_time_to_local_datetime` (plus `xcv_` aliases).
+  Uses `gmtime_r`/`localtime_r` on POSIX (with `time_t` range check and civil-minute offset)
+  and `GetTimeZoneInformationForYear`/`SystemTimeToTzSpecificLocalTime` on Windows (full
+  1677-2262 range, DST applied). Freestanding builds return `PROVEN_ERR_UNSUPPORTED`.
+- Stable sorting in `algorithm.h` (RFC-0082 phase 2, D-116): `proven_compare_ctx_fn_t`,
+  `proven_sort_stable` (raw byte view, scratch aligned to `alignof(max_align_t)`), and
+  `proven_array_sort_stable` (preserving `proven_array_t` alignment), plus `xcv_` aliases.
+  Uses iterative bottom-up merge sort with `n <= 32` stack insertion sort, requires a valid
+  `scratch_alloc`, and leaves the input buffer untouched on `PROVEN_ERR_NOMEM`.
+- Custom resolver callback and deadline in `http_client.h` (RFC-0082 phase 3, D-116):
+  `proven_http_resolve_fn`, `resolve_timeout_ms`, `resolve`, and `resolve_ctx` on
+  `proven_http_client_config_t` (applied to HTTP/1.1 origins, proxies, and HTTP/3; no hidden
+  threads; `connect_timeout_ms` starts after resolution succeeds).
+- Per-exchange and per-stream request body limits (RFC-0082 phase 4, D-116):
+  `proven_http_body_set_limit` (`http.h`), `proven_http_exchange_set_body_limit`
+  (`http_server.h`), and `proven_http_stream_set_body_limit` (`http_event.h`, HTTP/1.1,
+  HTTP/2, and HTTP/3). Tightens (never raises above `cfg.max_body_bytes`), suppresses
+  `100 Continue`, and auto-answers 413 if the handler returns without sending a response.
+
 ## [0.144.0] - 2026-12-20
 
 ### Added

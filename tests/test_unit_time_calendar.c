@@ -1,9 +1,17 @@
 /* SPDX-License-Identifier: MIT */
+#if !defined(_WIN32) && !defined(_WIN64)
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#endif
 #include "proven.h"
 #include "proven_test.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32) && !defined(_WIN64)
+#include <time.h>
+#endif
 
 /* RFC-0059: a date to a time, checked arithmetic, RFC 3339. */
 
@@ -204,6 +212,102 @@ int main(void) {
                            proven_time_rfc3339_parse((proven_u8str_view_t){ 0 }, &t, NULL) == PROVEN_ERR_INVALID_FORMAT, "NULL", "");
     }
 
-    PROVEN_TEST_PASS("dates, sums and RFC 3339 answer exactly or refuse.");
+    PROVEN_TEST_SECTION("local time zone", "DST-aware UTC offset and UTC-to-local conversion (RFC-0082 P-3).", "proven_time_local_offset_min and proven_time_to_local_datetime.");
+    {
+        int off = 777;
+        proven_datetime_t dt = { .year = 1234 };
+        PROVEN_TEST_ASSERT(proven_time_local_offset_min(0, NULL) == PROVEN_ERR_INVALID_ARG, "offset NULL out", "");
+        PROVEN_TEST_ASSERT(proven_time_to_local_datetime(0, NULL, &off) == PROVEN_ERR_INVALID_ARG && off == 777, "local datetime NULL out", "");
+
+        proven_time_t now = proven_time_now();
+        int off1 = 9999, off2 = -9999;
+        proven_datetime_t ldt = {0};
+        PROVEN_TEST_ASSERT(proven_time_to_local_datetime(now, &ldt, &off1) == PROVEN_OK &&
+                           proven_time_local_offset_min(now, &off2) == PROVEN_OK &&
+                           off1 == off2 && off1 >= -1439 && off1 <= 1439,
+                           "now local datetime and offset agree and are in range", "");
+        proven_time_t local_as_utc = 0;
+        proven_err_t fe = proven_time_from_datetime(&ldt, &local_as_utc);
+        proven_time_t now_ms = (now >= 0 ? now / 1000000 : (now - 999999) / 1000000) * 1000000;
+        PROVEN_TEST_ASSERT(fe == PROVEN_OK && local_as_utc == now_ms + (proven_time_t)off1 * 60 * S,
+                           "local datetime equals UTC plus offset", "");
+        proven_datetime_t ldt2 = {0};
+        PROVEN_TEST_ASSERT(proven_time_to_local_datetime(now, &ldt2, NULL) == PROVEN_OK &&
+                           ldt2.year == ldt.year && ldt2.month == ldt.month && ldt2.day == ldt.day &&
+                           ldt2.hour == ldt.hour && ldt2.min == ldt.min && ldt2.sec == ldt.sec &&
+                           ldt2.ms == ldt.ms && ldt2.weekday == ldt.weekday,
+                           "offset_min NULL is allowed", "");
+
+        /* Pre-epoch millisecond floor division (portable across POSIX and Windows). */
+        proven_time_t t_pre = 0;
+        int pre_off = 0;
+        proven_datetime_t pre_dt = {0};
+        proven_time_t pre_as_utc = 0;
+        PROVEN_TEST_ASSERT(proven_time_rfc3339_parse(sv("1969-12-31T23:59:59.500Z"), &t_pre, NULL) == PROVEN_OK &&
+                           proven_time_to_local_datetime(t_pre, &pre_dt, &pre_off) == PROVEN_OK &&
+                           pre_dt.ms == 500 &&
+                           proven_time_from_datetime(&pre_dt, &pre_as_utc) == PROVEN_OK &&
+                           pre_as_utc == t_pre + (proven_time_t)pre_off * 60 * S,
+                           "pre-epoch timestamp keeps ms=500 and matches UTC plus offset", "");
+
+#if !defined(_WIN32) && !defined(_WIN64)
+        const char *orig_tz = getenv("TZ");
+        char saved_tz[256];
+        bool had_tz = (orig_tz != NULL);
+        if (had_tz) {
+            size_t n = strlen(orig_tz);
+            if (n >= sizeof saved_tz) n = sizeof saved_tz - 1;
+            memcpy(saved_tz, orig_tz, n);
+            saved_tz[n] = '\0';
+        }
+
+        /* UTC */
+        setenv("TZ", "UTC", 1); tzset();
+        PROVEN_TEST_ASSERT(proven_time_local_offset_min(0, &off) == PROVEN_OK && off == 0, "UTC offset is 0", "");
+
+        /* Asia/Seoul (+09:00, no DST) */
+        setenv("TZ", "Asia/Seoul", 1); tzset();
+        proven_time_t t_kst = 0;
+        PROVEN_TEST_ASSERT(proven_time_rfc3339_parse(sv("2026-01-15T12:00:00Z"), &t_kst, NULL) == PROVEN_OK, "parse KST test instant", "");
+        PROVEN_TEST_ASSERT(proven_time_to_local_datetime(t_kst, &ldt, &off) == PROVEN_OK &&
+                           off == 540 && ldt.year == 2026 && ldt.month == 1 && ldt.day == 15 &&
+                           ldt.hour == 21 && ldt.min == 0 && ldt.sec == 0,
+                           "Asia/Seoul is +540 (21:00)", "");
+
+        /* America/New_York (EST -300 in winter, EDT -240 in summer, plus DST transition boundaries) */
+        setenv("TZ", "America/New_York", 1); tzset();
+        proven_time_t t_win = 0, t_sum = 0, t_sp0 = 0, t_sp1 = 0, t_fa0 = 0, t_fa1 = 0;
+        PROVEN_TEST_ASSERT(proven_time_rfc3339_parse(sv("2026-01-15T12:00:00Z"), &t_win, NULL) == PROVEN_OK &&
+                           proven_time_rfc3339_parse(sv("2026-07-15T12:00:00Z"), &t_sum, NULL) == PROVEN_OK &&
+                           proven_time_rfc3339_parse(sv("2026-03-08T06:59:59Z"), &t_sp0, NULL) == PROVEN_OK &&
+                           proven_time_rfc3339_parse(sv("2026-03-08T07:00:00Z"), &t_sp1, NULL) == PROVEN_OK &&
+                           proven_time_rfc3339_parse(sv("2026-11-01T05:59:59Z"), &t_fa0, NULL) == PROVEN_OK &&
+                           proven_time_rfc3339_parse(sv("2026-11-01T06:00:00Z"), &t_fa1, NULL) == PROVEN_OK,
+                           "parse New York instants", "");
+        PROVEN_TEST_ASSERT(proven_time_to_local_datetime(t_win, &ldt, &off) == PROVEN_OK &&
+                           off == -300 && ldt.hour == 7 && ldt.min == 0 && ldt.day == 15,
+                           "America/New_York winter is EST (-300, 07:00)", "");
+        PROVEN_TEST_ASSERT(proven_time_to_local_datetime(t_sum, &ldt, &off) == PROVEN_OK &&
+                           off == -240 && ldt.hour == 8 && ldt.min == 0 && ldt.day == 15,
+                           "America/New_York summer is EDT (-240, 08:00)", "");
+        PROVEN_TEST_ASSERT(proven_time_local_offset_min(t_sp0, &off) == PROVEN_OK && off == -300 &&
+                           proven_time_local_offset_min(t_sp1, &off) == PROVEN_OK && off == -240,
+                           "America/New_York spring-forward boundary switches -300 to -240", "");
+        PROVEN_TEST_ASSERT(proven_time_local_offset_min(t_fa0, &off) == PROVEN_OK && off == -240 &&
+                           proven_time_local_offset_min(t_fa1, &off) == PROVEN_OK && off == -300,
+                           "America/New_York fall-back boundary switches -240 to -300", "");
+        PROVEN_TEST_ASSERT(proven_time_to_local_datetime(t_pre, &ldt, &off) == PROVEN_OK &&
+                           off == -300 && ldt.year == 1969 && ldt.month == 12 && ldt.day == 31 &&
+                           ldt.hour == 18 && ldt.min == 59 && ldt.sec == 59 && ldt.ms == 500,
+                           "pre-epoch negative timestamp floor-divides ms cleanly", "");
+
+        if (had_tz) setenv("TZ", saved_tz, 1);
+        else unsetenv("TZ");
+        tzset();
+#endif
+        (void)dt;
+    }
+
+    PROVEN_TEST_PASS("dates, sums, local time zone and RFC 3339 answer exactly or refuse.");
     return 0;
 }

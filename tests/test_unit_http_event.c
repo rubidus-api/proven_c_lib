@@ -132,6 +132,16 @@ static void on_request(void *ctx, proven_http_stream_t *s, const proven_http_req
         (void)proven_http_stream_begin(s, 200, NULL, 0, 10);
         (void)proven_http_stream_write(s, mv("abc"));
         atomic_store(&g_last_error, (int)proven_http_stream_end(s));
+    } else if (strcmp(a->path, "/limit-4") == 0) {
+        proven_err_t over = proven_http_stream_set_body_limit(s, 3 * 1024 * 1024);
+        if (over != PROVEN_ERR_INVALID_ARG) {
+            (void)proven_http_stream_respond(s, 500, NULL, 0, mv("bad-over"));
+            return;
+        }
+        proven_err_t le = proven_http_stream_set_body_limit(s, 4);
+        atomic_store(&g_last_error, (int)le);
+        /* Leave unanswered when over limit so server sends 413 without 100 Continue. */
+        if (le == PROVEN_OK) strcpy(a->path, "/upload");
     } else if (strcmp(a->path, "/upload") != 0 && strcmp(a->path, "/upload-slow") != 0) {
         (void)proven_http_stream_respond(s, 404, NULL, 0, mv("not here"));
     }
@@ -427,6 +437,26 @@ static void cases(bool tls) {
     expected++;
     PROVEN_TEST_ASSERT(strstr(text, "HTTP/1.1 400") && settled(expected) && atomic_load(&g_done_err) == err_before + 1 && atomic_load(&g_last_error) == PROVEN_ERR_INVALID_FORMAT,
         "it is answered 400, and on_done says PROVEN_ERR_INVALID_FORMAT", how);
+    raw_close(&raw);
+
+    /* Per-stream body limit on HTTP/1.1 (RFC-0082 P-7). */
+    PROVEN_TEST_ASSERT(raw_open(&raw, tls, at.port) &&
+                       raw_send(&raw, "POST /limit-4 HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n"),
+                       "H1 request above per-stream limit", how);
+    raw_read(&raw, text, sizeof text, 10000, &end);
+    expected++;
+    PROVEN_TEST_ASSERT(strstr(text, "HTTP/1.1 413") && !strstr(text, "100 Continue") && settled(expected) &&
+                       atomic_load(&g_last_error) == (int)PROVEN_ERR_OUT_OF_BOUNDS,
+                       "H1 per-stream limit suppresses 100 Continue and returns 413", how);
+    raw_close(&raw);
+
+    PROVEN_TEST_ASSERT(raw_open(&raw, tls, at.port) &&
+                       raw_send(&raw, "POST /limit-4 HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"),
+                       "H1 chunked request above per-stream limit", how);
+    raw_read(&raw, text, sizeof text, 10000, &end);
+    expected++;
+    PROVEN_TEST_ASSERT(strstr(text, "HTTP/1.1 413") && settled(expected),
+                       "H1 chunked per-stream limit returns 413", how);
     raw_close(&raw);
 
     /* A handler that ends short of what it promised: the connection is cut, not completed. */

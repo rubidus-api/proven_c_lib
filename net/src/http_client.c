@@ -442,22 +442,18 @@ static proven_err_t cl_http_tunnel(proven_http_client_t *c, proven_transport_t t
     return PROVEN_ERR_PERMISSION;
 }
 
-/* Connect a socket to host:port, trying each address the name has until one answers. */
-static proven_err_t cl_dial(proven_http_client_t *c, proven_u8str_view_t host, proven_u16 port, proven_net_deadline_t until, proven_net_conn_t *out) {
-    proven_net_addr_t addrs[CL_MAX_ADDRS];
-    proven_size_t count = 0;
-    (void)c;
-    proven_err_t e = proven_net_resolve(host, port, addrs, CL_MAX_ADDRS, &count);
-    if (e != PROVEN_OK) return e;
-    proven_err_t last = PROVEN_ERR_NOT_FOUND;
-    for (proven_size_t i = 0; i < count; ++i) {
-        last = proven_net_connect(addrs[i], until, out);
-        if (last == PROVEN_OK) {
-            (void)proven_net_conn_set_nodelay(out, true);
-            return PROVEN_OK;
+static proven_err_t cl_resolve(const proven_http_client_t *c, proven_u8str_view_t host, proven_u16 port,
+                               proven_net_addr_t *out, proven_size_t cap, proven_size_t *count) {
+    if (c->cfg.resolve) {
+        const proven_u32 ms = c->cfg.resolve_timeout_ms ? c->cfg.resolve_timeout_ms : c->cfg.connect_timeout_ms;
+        proven_err_t e = c->cfg.resolve(c->cfg.resolve_ctx, host, port, proven_net_deadline_in(ms), out, cap, count);
+        if (e == PROVEN_OK) {
+            if (!count || *count == 0) return PROVEN_ERR_NOT_FOUND;
+            if (*count > cap) *count = cap;
         }
+        return e;
     }
-    return last;
+    return proven_net_resolve(host, port, out, cap, count);
 }
 
 /* Find an idle connection for this URL or make one. */
@@ -520,15 +516,25 @@ static proven_err_t cl_connect(proven_http_client_t *c, const proven_url_t *u, b
     for (proven_size_t i = 0; i < kl; ++i) conn->key[i] = key[i];
     conn->key_len = kl;
 
-    proven_net_deadline_t until = proven_net_deadline_in(c->cfg.connect_timeout_ms);
+    /* Resolve before starting the connect deadline so connect_timeout_ms applies independently. */
+    proven_net_addr_t addrs[CL_MAX_ADDRS];
+    proven_size_t addr_count = 0;
     proven_err_t e;
     const bool via_proxy = c->has_proxy && !cl_no_proxy(c, u->host);
-    if (via_proxy) {
-        proven_u16 pport = c->proxy.has_port ? c->proxy.port : (c->proxy_socks ? 1080 : 8080);
-        e = cl_dial(c, c->proxy.host, pport, until, &conn->sock);
-    } else {
-        e = cl_dial(c, u->host, port, until, &conn->sock);
+    const proven_u16 dial_port = via_proxy ? (c->proxy.has_port ? c->proxy.port : (c->proxy_socks ? 1080 : 8080)) : port;
+    const proven_u8str_view_t dial_host = via_proxy ? c->proxy.host : u->host;
+    e = cl_resolve(c, dial_host, dial_port, addrs, CL_MAX_ADDRS, &addr_count);
+    if (e != PROVEN_OK) { cl_free(c->cfg.alloc, conn); return e; }
+    proven_net_deadline_t until = proven_net_deadline_in(c->cfg.connect_timeout_ms);
+    proven_err_t last = PROVEN_ERR_NOT_FOUND;
+    for (proven_size_t i = 0; i < addr_count; ++i) {
+        last = proven_net_connect(addrs[i], until, &conn->sock);
+        if (last == PROVEN_OK) {
+            (void)proven_net_conn_set_nodelay(&conn->sock, true);
+            break;
+        }
     }
+    e = last;
     if (e != PROVEN_OK) { cl_free(c->cfg.alloc, conn); return e; }
     conn->transport = proven_net_conn_transport(&conn->sock);
 
@@ -1034,7 +1040,7 @@ static proven_err_t cl_exchange_h3(proven_cl_call_t *call, const proven_http_cli
     /* Where: the event client takes an address. */
     proven_net_addr_t addrs[CL_MAX_ADDRS];
     proven_size_t count = 0;
-    e = proven_net_resolve(u->host, proven_url_effective_port(u), addrs, CL_MAX_ADDRS, &count);
+    e = cl_resolve(c, u->host, proven_url_effective_port(u), addrs, CL_MAX_ADDRS, &count);
     if (e != PROVEN_OK) return e;
     if (count == 0) return PROVEN_ERR_NOT_FOUND;
 

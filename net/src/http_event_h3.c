@@ -54,6 +54,8 @@ typedef struct h3s {
     proven_http_compressor_t_ *zip;
     proven_u64 response_left;          /* body bytes still promised; LENGTH_UNKNOWN when not counted */
     proven_u64 body_seen;
+    proven_u64 max_body_bytes;
+    proven_u64 content_length;
     proven_time_t body_due;            /* when a request whose body is owed has been silent too long; 0: nothing is owed, or the handler paused it */
     proven_u64 id;
     proven_http_method_t method;
@@ -62,6 +64,8 @@ typedef struct h3s {
     bool want_writable, compress_asked;
     proven_u8 compress_coding;
     bool in_done;                      /* the request's end has arrived */
+    bool has_length;
+    bool body_over_limit;
     bool early;                        /* handed to the handler before the handshake was complete: early data (RFC-0021) */
     bool end_asked;                    /* the end goes when `out` has drained */
     bool engine_done;                  /* the engine has this side's end already, or the stream is gone from it */
@@ -604,6 +608,10 @@ static void d_request(h3d_t *d, const proven_h3_event_t *ev) {
     s->response_left = PROVEN_HTTP_EVENT_LENGTH_UNKNOWN;
     s->compress_coding = (proven_u8)proven_http_compress_choose_(sv->headers, n, sv->cfg.compress_zstd);
     s->in_done = ev->end_stream;
+    s->max_body_bytes = sv->cfg.max_body_bytes;
+    s->has_length = has_length;
+    s->content_length = length;
+    s->body_over_limit = false;
     s->early = early;
     s_expect_body(s);
     s->active = true;
@@ -619,6 +627,15 @@ static void d_request(h3d_t *d, const proven_h3_event_t *ev) {
     sv->cfg.on.on_request(sv->cfg.ctx, (proven_http_stream_t *)(void *)s, &req);
     proven_http_event_request_end_(sv);
     d->calls--;
+    if (!s->dead && !d->dead && s->body_over_limit) {
+        if (!s->response_begun) {
+            proven_http_header_t h[1] = { { .name = PROVEN_LIT(":status"), .value = PROVEN_LIT("413") } };
+            if (proven_h3_submit_response(d->h3, s->id, h, 1, true) == PROVEN_OK) s->engine_done = true;
+            s_reset(s, PROVEN_H3_REQUEST_CANCELLED, PROVEN_ERR_OUT_OF_BOUNDS);
+        }
+        s_leave(s);
+        return;
+    }
     if (!s->dead && !d->dead && expects && !s->response_begun) {
         proven_http_header_t go_on[1] = { { .name = PROVEN_LIT(":status"), .value = PROVEN_LIT("100") } };
         (void)proven_h3_submit_response(d->h3, s->id, go_on, 1, false);
@@ -628,8 +645,12 @@ static void d_request(h3d_t *d, const proven_h3_event_t *ev) {
 
 static void d_body(h3d_t *d, proven_h3s_t *s, proven_mem_view_t piece, bool last) {
     proven_http_event_server_t *sv = d->server;
+    if (s->body_over_limit) {
+        if (last) s->in_done = true;
+        return;
+    }
     s->body_seen += piece.size;
-    if (s->body_seen > sv->cfg.max_body_bytes) {
+    if (s->body_seen > s->max_body_bytes) {
         if (!s->response_begun) {
             /* A complete answer to an unfinished request tells the client to stop sending. */
             proven_http_header_t h[1] = { { .name = PROVEN_LIT(":status"), .value = PROVEN_LIT("413") } };
@@ -644,6 +665,11 @@ static void d_body(h3d_t *d, proven_h3s_t *s, proven_mem_view_t piece, bool last
     s_enter(s);
     d->calls++;
     sv->cfg.on.on_body(sv->cfg.ctx, (proven_http_stream_t *)(void *)s, piece, last);
+    if (!s->dead && !d->dead && s->body_over_limit && !s->response_begun) {
+        proven_http_header_t h[1] = { { .name = PROVEN_LIT(":status"), .value = PROVEN_LIT("413") } };
+        if (proven_h3_submit_response(d->h3, s->id, h, 1, true) == PROVEN_OK) s->engine_done = true;
+        s_reset(s, PROVEN_H3_REQUEST_CANCELLED, PROVEN_ERR_OUT_OF_BOUNDS);
+    }
     d->calls--;
     s_leave(s);
 }
@@ -1139,6 +1165,21 @@ static bool call_end(proven_h3s_t *s) {
 void proven_http_event_h3_compress_(proven_http_stream_t *stream) {
     proven_h3s_t *s = h3s_of(stream);
     if (!s->dead && s->active && !s->response_begun) s->compress_asked = true;
+}
+
+proven_err_t proven_http_event_h3_set_body_limit_(proven_http_stream_t *stream, proven_u64 max_body_bytes) {
+    proven_h3s_t *s = h3s_of(stream);
+    if (s->dead || !s->active) return PROVEN_ERR_INVALID_STATE;
+    if (max_body_bytes > s->h.server->cfg.max_body_bytes || max_body_bytes > s->max_body_bytes) {
+        return PROVEN_ERR_INVALID_ARG;
+    }
+    s->max_body_bytes = max_body_bytes;
+    if ((s->has_length && s->content_length > max_body_bytes) || s->body_seen > max_body_bytes) {
+        s->body_over_limit = true;
+        s->body_due = 0;
+        return PROVEN_ERR_OUT_OF_BOUNDS;
+    }
+    return PROVEN_OK;
 }
 
 static bool h3_is_driver_header(proven_u8str_view_t name) {

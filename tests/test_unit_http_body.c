@@ -668,6 +668,41 @@ int main(void) {
             "so is the \"never expires\" date servers really send - told apart from a malformed one", "");
     }
 
+    PROVEN_TEST_SECTION("lowering the body limit mid-stream (RFC-0082 P-7)",
+        "proven_http_body_set_limit: rejects NULL and raising; rejects fixed-length below Content-Length; rejects mid-chunk lowering when remaining bytes would exceed the new limit; enforces tightened limit on subsequent chunks.",
+        "Check proven_http_body_set_limit in net/src/http.c.");
+    {
+        proven_http_body_t b;
+        proven_size_t used = 0;
+        proven_mem_view_t payload;
+        bool done = false;
+
+        PROVEN_TEST_ASSERT(proven_http_body_set_limit(NULL, 10) == PROVEN_ERR_INVALID_ARG, "NULL body refused", "");
+        PROVEN_TEST_ASSERT(proven_http_body_init(&b, (proven_http_framing_t){ .kind = PROVEN_HTTP_BODY_LENGTH, .length = 10 }, 20) == PROVEN_OK &&
+                           proven_http_body_set_limit(&b, 21) == PROVEN_ERR_INVALID_ARG &&
+                           proven_http_body_set_limit(&b, 9) == PROVEN_ERR_OUT_OF_BOUNDS &&
+                           proven_http_body_feed(&b, mv("0123456789"), &used, &payload, &done) == PROVEN_ERR_INVALID_STATE,
+            "raising limit is INVALID_ARG; lowering below Content-Length fails decoder immediately", "");
+
+        /* Mid-chunk lowering: 4 received, 6 remaining in current chunk -> limit 8 fails immediately. */
+        PROVEN_TEST_ASSERT(proven_http_body_init(&b, (proven_http_framing_t){ .kind = PROVEN_HTTP_BODY_CHUNKED }, 20) == PROVEN_OK &&
+                           proven_http_body_feed(&b, mv("a\r\n0123"), &used, &payload, &done) == PROVEN_OK &&
+                           proven_http_body_received(&b) == 4 && !done &&
+                           proven_http_body_set_limit(&b, 8) == PROVEN_ERR_OUT_OF_BOUNDS &&
+                           proven_http_body_feed(&b, mv("456789\r\n0\r\n\r\n"), &used, &payload, &done) == PROVEN_ERR_INVALID_STATE,
+            "mid-chunk lowering below total + remaining fails immediately without underflow", "");
+
+        /* Fresh decoder: 2 received, 2 remaining -> lowering to 5 allows finishing chunk, refuses next chunk of 2. */
+        PROVEN_TEST_ASSERT(proven_http_body_init(&b, (proven_http_framing_t){ .kind = PROVEN_HTTP_BODY_CHUNKED }, 20) == PROVEN_OK &&
+                           proven_http_body_feed(&b, mv("4\r\n01"), &used, &payload, &done) == PROVEN_OK &&
+                           proven_http_body_received(&b) == 2 && !done &&
+                           proven_http_body_set_limit(&b, 5) == PROVEN_OK &&
+                           proven_http_body_feed(&b, mv("23"), &used, &payload, &done) == PROVEN_OK &&
+                           proven_http_body_received(&b) == 4 &&
+                           proven_http_body_feed(&b, mv("\r\n2\r\n45\r\n0\r\n\r\n"), &used, &payload, &done) == PROVEN_ERR_OUT_OF_BOUNDS,
+            "tightened chunked limit permits current chunk within limit and rejects next chunk past it", "");
+    }
+
     PROVEN_TEST_PASS("framing, bodies, writers and dates behave as specified.");
     return 0;
 }

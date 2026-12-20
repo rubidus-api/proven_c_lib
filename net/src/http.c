@@ -597,6 +597,19 @@ static proven_err_t http_body_fail(proven_http_body_t *body, proven_err_t e) {
     return e;
 }
 
+proven_err_t proven_http_body_set_limit(proven_http_body_t *body, proven_u64 max_body_bytes) {
+    if (!body || max_body_bytes > body->max_body) return PROVEN_ERR_INVALID_ARG;
+    if (body->state == HTTP_B_FAILED) return PROVEN_ERR_INVALID_STATE;
+    body->max_body = max_body_bytes;
+    if (body->total > max_body_bytes) return http_body_fail(body, PROVEN_ERR_OUT_OF_BOUNDS);
+    if ((body->kind == PROVEN_HTTP_BODY_LENGTH ||
+         (body->kind == PROVEN_HTTP_BODY_CHUNKED && body->state == HTTP_B_DATA)) &&
+        body->remaining > max_body_bytes - body->total) {
+        return http_body_fail(body, PROVEN_ERR_OUT_OF_BOUNDS);
+    }
+    return PROVEN_OK;
+}
+
 proven_err_t proven_http_body_feed(proven_http_body_t *body, proven_mem_view_t in,
                                    proven_size_t *consumed, proven_mem_view_t *payload, bool *done) {
     if (consumed) *consumed = 0;

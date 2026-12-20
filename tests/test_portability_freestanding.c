@@ -11,6 +11,7 @@
 #include "proven/scan.h"
 #include "proven/algorithm.h"
 #include "proven/align.h"
+#include "proven/time.h"
 #include "proven_test.h"
 
 // libc results are bypassed for core logic, but output used for report.
@@ -38,6 +39,11 @@ static int test_compare(const void *a, const void *b) {
     int v1 = *(const int*)a; // Works well with proven_i32
     int v2 = *(const int*)b;
     return (v1 > v2) - (v1 < v2);
+}
+
+static int test_compare_ctx(const void *a, const void *b, void *ctx) {
+    (void)ctx;
+    return test_compare(a, b);
 }
 
 typedef struct my_node {
@@ -70,6 +76,16 @@ int main(void) {
     void *found = proven_array_binary_search(&arr, &key, test_compare);
     PROVEN_TEST_ASSERT(found != (void*)0, "Binary search found key", "Algorithm binary_search should find existing item");
     PROVEN_TEST_ASSERT(*(proven_i32*)found == 12, "Binary search correct value", "Returned pointer should point to the searched key");
+
+    // 1.1 Stable sort and local time zone freestanding contracts (RFC-0082)
+    proven_i32 vals[4] = { 3, 1, 2, 1 };
+    PROVEN_TEST_ASSERT(proven_sort_stable((proven_mem_mut_t){ .ptr = (proven_byte_t *)vals, .size = sizeof(vals) }, sizeof(proven_i32), test_compare_ctx, (void *)0, alloc) == PROVEN_OK,
+                       "proven_sort_stable works in freestanding", "");
+    PROVEN_TEST_ASSERT(vals[0] == 1 && vals[1] == 1 && vals[2] == 2 && vals[3] == 3,
+                       "proven_sort_stable sorted order in freestanding", "");
+    int tz_off = 123;
+    PROVEN_TEST_ASSERT(proven_time_local_offset_min(0, &tz_off) == PROVEN_ERR_UNSUPPORTED && tz_off == 123,
+                       "proven_time_local_offset_min returns UNSUPPORTED in freestanding", "");
 
     // 2. List
     PROVEN_TEST_INFO("Testing Intrusive List...");

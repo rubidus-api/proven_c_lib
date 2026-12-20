@@ -223,6 +223,21 @@ bool proven_http_exchange_early(const proven_http_exchange_t *exchange);
 proven_result_size_t proven_http_exchange_read(proven_http_exchange_t *exchange, proven_mem_mut_t dest);
 
 /**
+ * @brief Lower the request body byte limit for this exchange only.
+ *
+ * Must be <= the server's configured `max_body_bytes` (returns PROVEN_ERR_INVALID_ARG otherwise).
+ * If the request already declared a Content-Length or delivered bytes above `max_body_bytes`,
+ * marks the exchange with PROVEN_ERR_OUT_OF_BOUNDS and closes the connection after responding
+ * (without sending `100 Continue`). If the handler returns without sending a response, the
+ * server responds with 413 automatically.
+ *
+ * For chunked requests, the tighter limit is enforced on every subsequent
+ * proven_http_exchange_read.
+ */
+[[nodiscard]]
+proven_err_t proven_http_exchange_set_body_limit(proven_http_exchange_t *exchange, proven_u64 max_body_bytes);
+
+/**
  * @brief Ask that the connection close after this exchange finishes.
  *
  * When called before the response begins, the response head carries `Connection: close`.

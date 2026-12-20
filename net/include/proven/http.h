@@ -295,6 +295,20 @@ typedef struct {
 proven_err_t proven_http_body_init(proven_http_body_t *body, proven_http_framing_t framing, proven_u64 max_body_bytes);
 
 /**
+ * @brief Lower (never raise) the maximum body bytes accepted by an initialized decoder.
+ *
+ * Checks the declared Content-Length (for fixed-length framing) and bytes received so far
+ * immediately; if either exceeds `max_body_bytes`, marks the decoder failed and returns
+ * PROVEN_ERR_OUT_OF_BOUNDS.
+ *
+ * @return PROVEN_OK; PROVEN_ERR_INVALID_ARG if `body` is NULL or `max_body_bytes` exceeds the
+ *         current limit; PROVEN_ERR_INVALID_STATE if the decoder already failed;
+ *         PROVEN_ERR_OUT_OF_BOUNDS if the body already exceeds `max_body_bytes`.
+ */
+[[nodiscard]]
+proven_err_t proven_http_body_set_limit(proven_http_body_t *body, proven_u64 max_body_bytes);
+
+/**
  * @brief Feed the decoder bytes that followed the head, and get body bytes back.
  *
  * Consumes some prefix of `in` - `*consumed` says how much - and sets `*payload` to the body

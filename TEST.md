@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.144.0)
+# proven Test Matrix (v0.145.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -349,6 +349,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 ```
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
+
+v0.145.0, 2026-12-21: the full suite on the release's code (0c733fb1, its last commit before the version commit) - x86-64 493 PASS, 0 FAIL, 11 SKIP (no timeout, no nocode); i686 492 PASS, 1 FAIL, 11 SKIP on the initial pass (`en/ex_06_proc` hit its 5 s read deadline under VM load while `ko/ex_06_proc` and `test_unit_proc` passed; `en/ex_06_proc` passed 5/5 on rerun); `test_unit_time_calendar`, `test_unit_algorithm`, `test_unit_http_body`, `test_unit_http_client`, `test_unit_http_client_h3`, `test_unit_http_server`, `test_unit_http_event`, `test_unit_http_event_h2`, `test_unit_http_event_h3` and the updated examples among them.
 
 v0.144.0, 2026-12-20: the full suite on the release's code (219c8d30, its last commit before the version commit) - PASS: x86-64 493 PASS and i686 493 PASS, 0 FAIL, 11 SKIP each, no timeout and none without an exit code; `test_unit_spsc`, `test_unit_net_udp_opts`, `test_unit_net_interfaces`, `test_unit_array`, `test_unit_float_math`, `test_unit_http_client`, `test_unit_net_tcp` and the `ex_09_net_udp_opts` and `ex_09_net_interfaces` examples among them.
 

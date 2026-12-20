@@ -612,6 +612,7 @@
 #define xcv_array_remove_at proven_array_remove_at
 #define xcv_array_reserve proven_array_reserve
 #define xcv_array_sort proven_array_sort
+#define xcv_array_sort_stable proven_array_sort_stable
 #define xcv_array_swap_remove proven_array_swap_remove
 #define xcv_array_t proven_array_t
 #define xcv_array_truncate proven_array_truncate
@@ -703,6 +704,7 @@
 #define xcv_collate proven_collate
 #define xcv_collate_key proven_collate_key
 #define xcv_collator_init proven_collator_init
+#define xcv_compare_ctx_fn_t proven_compare_ctx_fn_t
 #define xcv_compare_fn_t proven_compare_fn_t
 #define xcv_console proven_console
 #define xcv_console_attach proven_console_attach
@@ -1108,6 +1110,7 @@
 #define xcv_http_body_end proven_http_body_end
 #define xcv_http_body_feed proven_http_body_feed
 #define xcv_http_body_init proven_http_body_init
+#define xcv_http_body_set_limit proven_http_body_set_limit
 #define xcv_http_body_keep_trailers proven_http_body_keep_trailers
 #define xcv_http_body_kind_t proven_http_body_kind_t
 #define xcv_http_body_received proven_http_body_received
@@ -1192,6 +1195,7 @@
 #define xcv_http_exchange_flush proven_http_exchange_flush
 #define xcv_http_exchange_peer proven_http_exchange_peer
 #define xcv_http_exchange_read proven_http_exchange_read
+#define xcv_http_exchange_set_body_limit proven_http_exchange_set_body_limit
 #define xcv_http_exchange_request proven_http_exchange_request
 #define xcv_http_exchange_respond proven_http_exchange_respond
 #define xcv_http_exchange_t proven_http_exchange_t
@@ -1247,6 +1251,7 @@
 #define xcv_http_stream_begin proven_http_stream_begin
 #define xcv_http_stream_buffered proven_http_stream_buffered
 #define xcv_http_stream_compress proven_http_stream_compress
+#define xcv_http_stream_set_body_limit proven_http_stream_set_body_limit
 #define xcv_http_stream_early proven_http_stream_early
 #define xcv_http_stream_end proven_http_stream_end
 #define xcv_http_stream_end_trailers proven_http_stream_end_trailers
@@ -1667,6 +1672,7 @@
 #define xcv_sha512_update proven_sha512_update
 #define xcv_sign_scheme_t proven_sign_scheme_t
 #define xcv_size_t proven_size_t
+#define xcv_sort_stable proven_sort_stable
 #define xcv_spsc_capacity proven_spsc_capacity
 #define xcv_spsc_create proven_spsc_create
 #define xcv_spsc_destroy proven_spsc_destroy
@@ -1717,6 +1723,7 @@
 #define xcv_time_breakdown proven_time_breakdown
 #define xcv_time_diff proven_time_diff
 #define xcv_time_from_datetime proven_time_from_datetime
+#define xcv_time_local_offset_min proven_time_local_offset_min
 #define xcv_time_locale_en proven_time_locale_en
 #define xcv_time_locale_t proven_time_locale_t
 #define xcv_time_monotonic_now proven_time_monotonic_now
@@ -1727,6 +1734,7 @@
 #define xcv_time_rfc3339_parse proven_time_rfc3339_parse
 #define xcv_time_sleep proven_time_sleep
 #define xcv_time_t proven_time_t
+#define xcv_time_to_local_datetime proven_time_to_local_datetime
 #define xcv_time_u16_fmt proven_time_u16_fmt
 #define xcv_time_u8_fmt proven_time_u8_fmt
 #define xcv_tls_alert_received proven_tls_alert_received

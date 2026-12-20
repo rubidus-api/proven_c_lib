@@ -237,6 +237,19 @@ void proven_http_exchange_close(proven_http_exchange_t *exchange) {
     if (exchange) exchange->conn.close_after = true;
 }
 
+proven_err_t proven_http_exchange_set_body_limit(proven_http_exchange_t *exchange, proven_u64 max_body_bytes) {
+    if (!exchange) return PROVEN_ERR_INVALID_ARG;
+    proven_sv_conn_t *c = &exchange->conn;
+    if (max_body_bytes > c->server->cfg.max_body_bytes) return PROVEN_ERR_INVALID_ARG;
+    proven_err_t e = proven_http_body_set_limit(&c->body, max_body_bytes);
+    if (e == PROVEN_ERR_OUT_OF_BOUNDS) {
+        c->body_error = PROVEN_ERR_OUT_OF_BOUNDS;
+        c->close_after = true;
+        c->expect_continue = false;
+    }
+    return e;
+}
+
 void proven_http_exchange_compress(proven_http_exchange_t *exchange) {
     if (exchange && !exchange->conn.response_begun) exchange->conn.compress_asked = true;
 }

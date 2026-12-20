@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** — **Proven C library v0.144.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.144.0/proven_c_lib-v0.144.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.144.0/proven_c_lib-manual-v0.144.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.144.0/proven_c_lib-manual-v0.144.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.144.0/proven_c_lib-manual-v0.144.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.144.0/proven_c_lib-manual-v0.144.0-ko-html.zip)
+[한국어](README.ko.md) | **English** — **Proven C library v0.145.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.145.0/proven_c_lib-v0.145.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.145.0/proven_c_lib-manual-v0.145.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.145.0/proven_c_lib-manual-v0.145.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.145.0/proven_c_lib-manual-v0.145.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.145.0/proven_c_lib-manual-v0.145.0-ko-html.zip)
 
 # Proven C library
 
@@ -16,7 +16,7 @@ Proven C began in order to bring three ideas in from the bottom up - allocators 
 
 > A twelve-library C23 stack rebuilding the C library from the bottom up - built on one rule: **memory should know where it came from.**
 
-- Version: proven_c_lib-v0.144.0 | Standard: C23 | License: MIT | No dependencies beyond the C library
+- Version: proven_c_lib-v0.145.0 | Standard: C23 | License: MIT | No dependencies beyond the C library
 - Versions are semantic (`MAJOR.MINOR.PATCH` from v0.0.1, 2026-09-04); earlier `v26.MM.DDx` releases stay as published.
 
 ---
@@ -59,7 +59,7 @@ What the signatures tell you before you read a single implementation file:
 
 - **Explicit ownership:** `alloc` is passed in (swap `proven_heap_allocator()` for an arena or pool over a static buffer without rewriting callers).
 - **Length-carried text & typed formatting:** `PROVEN_LIT` builds a pointer+length view at compile time; `PROVEN_ARG` picks each argument's type with `_Generic` instead of trusting a `%s` or `%d`.
-- **Errors as values with `[[nodiscard]]`:** fallible calls return `proven_result_*_t` or `proven_err_t`, never `errno` or silent truncation; public headers carry 1,214 `[[nodiscard]]` annotations.
+- **Errors as values with `[[nodiscard]]`:** fallible calls return `proven_result_*_t` or `proven_err_t`, never `errno` or silent truncation; public headers carry 1,221 `[[nodiscard]]` annotations.
 - **Refuse rather than truncate, fail atomically:** inputs that do not fit fail cleanly, and documented grow operations leave the old value intact on error.
 
 Why the project is named after **pointer provenance** (with runnable `-O1` vs `-O2` miscompilation examples and a comparison with Pascal, C++, Rust, and Zig): **[Why provenance matters](docs/why-provenance.md)**.
@@ -69,7 +69,7 @@ Why the project is named after **pointer provenance** (with runnable `-O1` vs `-
 ## Why it pays off in practice
 
 - **Security by default:** bounded views and copies (`PROVEN_ERR_OUT_OF_BOUNDS`), `_Generic` formatting (`-DPROVEN_FMT_CHECK_ARGS`), checked size arithmetic (`PROVEN_CKD_*`), SipHash maps under a per-process random key against HashDoS, introsort against quadratic sort DoS, caller-bounded decoders, `proven_mem_equal_ct`, and `proven_mem_wipe`.
-- **Bugs caught at compile or test time:** 1,214 `[[nodiscard]]` checks block ignored errors; `PROVEN_ALLOC_CHECK` traps wrong-allocator frees, double-frees, and leaks at the call site with zero release cost; `PROVEN_HARDENED` traps pool and map misuse, and `PROVEN_HTTP_STREAM_CHECKS` a stream used after its `on_done`; an injected allocator can fail the N-th allocation, so tests walk every out-of-memory point.
+- **Bugs caught at compile or test time:** 1,221 `[[nodiscard]]` checks block ignored errors; `PROVEN_ALLOC_CHECK` traps wrong-allocator frees, double-frees, and leaks at the call site with zero release cost; `PROVEN_HARDENED` traps pool and map misuse, and `PROVEN_HTTP_STREAM_CHECKS` a stream used after its `on_done`; an injected allocator can fail the N-th allocation, so tests walk every out-of-memory point.
 - **Explicit error flow without `errno`:** every fallible function returns `proven_err_t` or `proven_result_*_t`, `proven_err_name()`/`_message()` return static strings without allocation, reallocations stay failure-atomic, and `PROVEN_ERR_RESERVED_END` (`0x1000`) lets your app add domain error codes without remapping.
 - **Predictable resource lifetimes:** swap `heap` for an `arena` (`proven_arena_reset()` drops an entire request or parse pass at once, eliminating per-object leak classes), use `proven_u8str_borrow()` to format into a stack buffer without allocating, and shut down with no hidden globals or background threads left behind.
 

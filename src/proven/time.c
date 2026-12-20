@@ -208,6 +208,49 @@ proven_err_t proven_time_rfc3339_parse(proven_u8str_view_t text, proven_time_t *
     return PROVEN_OK;
 }
 
+proven_err_t proven_time_to_local_datetime(proven_time_t t, proven_datetime_t *out, int *offset_min) {
+    if (!out) return PROVEN_ERR_INVALID_ARG;
+    proven_i64 sec = t / TIME_SEC;
+    proven_i64 ns = t % TIME_SEC;
+    if (ns < 0) {
+        ns += TIME_SEC;
+        sec -= 1;
+    }
+    proven_sys_datetime_t sdt;
+    int off = 0;
+    if (proven_sys_time_utc_to_local((long long)sec, (int)(ns / 1000000), &sdt, &off) != 0) {
+        return PROVEN_ERR_UNSUPPORTED;
+    }
+    proven_datetime_t dt;
+    dt.year = (proven_i32)sdt.year;
+    dt.month = (proven_u8)sdt.month;
+    dt.day = (proven_u8)sdt.day;
+    dt.hour = (proven_u8)sdt.hour;
+    dt.min = (proven_u8)sdt.min;
+    dt.sec = (proven_u8)sdt.sec;
+    dt.ms = (proven_u32)sdt.ms;
+    dt.weekday = calc_weekday(dt.year, dt.month, dt.day);
+    *out = dt;
+    if (offset_min) *offset_min = off;
+    return PROVEN_OK;
+}
+
+proven_err_t proven_time_local_offset_min(proven_time_t t, int *out) {
+    if (!out) return PROVEN_ERR_INVALID_ARG;
+    proven_i64 sec = t / TIME_SEC;
+    proven_i64 ns = t % TIME_SEC;
+    if (ns < 0) {
+        ns += TIME_SEC;
+        sec -= 1;
+    }
+    int off = 0;
+    if (proven_sys_time_utc_to_local((long long)sec, (int)(ns / 1000000), (void *)0, &off) != 0) {
+        return PROVEN_ERR_UNSUPPORTED;
+    }
+    *out = off;
+    return PROVEN_OK;
+}
+
 proven_datetime_t proven_time_now_datetime(void) {
     proven_sys_datetime_t sdt;
     proven_sys_time_now_local(&sdt);

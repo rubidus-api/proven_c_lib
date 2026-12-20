@@ -317,6 +317,19 @@ proven_err_t proven_http_event_server_shutdown(proven_http_event_server_t *serve
  */
 void proven_http_stream_compress(proven_http_stream_t *stream);
 
+/**
+ * @brief Lower the request body byte limit for this stream only (HTTP/1.1, HTTP/2, HTTP/3).
+ *
+ * Must be <= the server's configured `max_body_bytes` (returns PROVEN_ERR_INVALID_ARG otherwise).
+ * If the request already declared a Content-Length or delivered bytes above `max_body_bytes`,
+ * suppresses `100 Continue` and returns PROVEN_ERR_OUT_OF_BOUNDS; if the handler sends no
+ * response before returning, the server answers 413 and ends the stream.
+ *
+ * For unannounced/chunked bodies, the tighter limit is enforced as bytes arrive.
+ */
+[[nodiscard]]
+proven_err_t proven_http_stream_set_body_limit(proven_http_stream_t *stream, proven_u64 max_body_bytes);
+
 /** @brief The length to give proven_http_stream_begin when it is not known in advance. */
 #define PROVEN_HTTP_EVENT_LENGTH_UNKNOWN UINT64_MAX
 

@@ -88,6 +88,27 @@ static void handler(void *ctx, proven_http_exchange_t *x) {
         proven_http_exchange_close(x);
     } else if (target_is(r, "/drain-200")) {
         (void)proven_http_exchange_respond(x, 200, NULL, 0, mv("ok"));
+    } else if (target_is(r, "/limit-auto")) {
+        if (proven_http_exchange_set_body_limit(x, 65537) != PROVEN_ERR_INVALID_ARG) atomic_fetch_add(&g_arg_refused, 1);
+        proven_err_t le = proven_http_exchange_set_body_limit(x, 4);
+        atomic_store(&g_body_error, (int)le);
+        if (le != PROVEN_OK) return;
+        proven_byte_t buf[32];
+        for (;;) {
+            proven_result_size_t got = proven_http_exchange_read(x, (proven_mem_mut_t){ .ptr = buf, .size = sizeof buf });
+            if (got.err == PROVEN_ERR_EOF) break;
+            if (got.err != PROVEN_OK) { atomic_store(&g_body_error, (int)got.err); return; }
+        }
+        (void)proven_http_exchange_respond(x, 200, NULL, 0, mv("ok"));
+    } else if (target_is(r, "/limit-zero")) {
+        if (proven_http_exchange_set_body_limit(x, 0) != PROVEN_OK) return;
+        (void)proven_http_exchange_respond(x, 200, NULL, 0, mv("empty"));
+    } else if (target_is(r, "/limit-custom")) {
+        if (proven_http_exchange_set_body_limit(x, 4) == PROVEN_ERR_OUT_OF_BOUNDS) {
+            (void)proven_http_exchange_respond(x, 413, NULL, 0, mv("tiny-only"));
+            return;
+        }
+        (void)proven_http_exchange_respond(x, 200, NULL, 0, mv("ok"));
     } else if (target_is(r, "/badheader")) {
         proven_http_header_t own = { sv("content-length"), sv("3") };
         proven_http_header_t inj = { sv("X-A"), sv("b\r\nSet-Cookie: x=1") };
@@ -510,6 +531,43 @@ static void run_cases(proven_job_sys_t *jobs) {
         client_open(&cb, at);
         client_send(&cb, "POST /echo HTTP/1.1\r\nHost: t\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\n");
         PROVEN_TEST_ASSERT(client_reply(&cb, PROVEN_HTTP_POST, &rp) && rp.status == 400, "malformed chunk framing is 400", "");
+        (void)proven_net_close(&cb.conn);
+
+        /* Per-exchange body limit (RFC-0082 P-7). */
+        int bad_before = atomic_load(&g_arg_refused);
+        atomic_store(&g_body_error, 0);
+        client_open(&cb, at);
+        client_send(&cb, "POST /limit-auto HTTP/1.1\r\nHost: t\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n");
+        PROVEN_TEST_ASSERT(client_reply(&cb, PROVEN_HTTP_POST, &rp) && rp.status == 413 && rp.close &&
+                           atomic_load(&g_arg_refused) == bad_before &&
+                           atomic_load(&g_body_error) == (int)PROVEN_ERR_OUT_OF_BOUNDS,
+                           "per-exchange limit > server max refused INVALID_ARG; Content-Length > limit auto-413 without 100-continue", "");
+        (void)proven_net_close(&cb.conn);
+
+        client_open(&cb, at);
+        client_send(&cb, "POST /limit-custom HTTP/1.1\r\nHost: t\r\nContent-Length: 5\r\n\r\n");
+        PROVEN_TEST_ASSERT(client_reply(&cb, PROVEN_HTTP_POST, &rp) && rp.status == 413 && rp.close &&
+                           rp.body_len == 9 && memcmp(rp.body, "tiny-only", 9) == 0,
+                           "handler can send custom 413 body after set_body_limit returns OUT_OF_BOUNDS", "");
+        (void)proven_net_close(&cb.conn);
+
+        atomic_store(&g_body_error, 0);
+        client_open(&cb, at);
+        client_send(&cb, "POST /limit-auto HTTP/1.1\r\nHost: t\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n");
+        PROVEN_TEST_ASSERT(client_reply(&cb, PROVEN_HTTP_POST, &rp) && rp.status == 413 &&
+                           atomic_load(&g_body_error) == (int)PROVEN_ERR_OUT_OF_BOUNDS,
+                           "chunked body exceeding per-exchange limit fails read with OUT_OF_BOUNDS and returns 413", "");
+        (void)proven_net_close(&cb.conn);
+
+        client_open(&cb, at);
+        client_send(&cb, "POST /limit-zero HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n");
+        PROVEN_TEST_ASSERT(client_reply(&cb, PROVEN_HTTP_POST, &rp) && rp.status == 200, "limit 0 allows empty body", "");
+        client_send(&cb, "POST /echo HTTP/1.1\r\nHost: t\r\nContent-Length: 6\r\n\r\n123456");
+        PROVEN_TEST_ASSERT(client_reply(&cb, PROVEN_HTTP_POST, &rp) && rp.status == 200 &&
+                           rp.body_len == 6 && memcmp(rp.body, "123456", 6) == 0,
+                           "keep-alive next request keeps server default max_body_bytes", "");
+        client_send(&cb, "POST /limit-zero HTTP/1.1\r\nHost: t\r\nContent-Length: 1\r\n\r\nx");
+        PROVEN_TEST_ASSERT(client_reply(&cb, PROVEN_HTTP_POST, &rp) && rp.status == 413, "limit 0 rejects 1-byte body", "");
         (void)proven_net_close(&cb.conn);
 
         client_send(&ca, "GET /hello HTTP/1.1\r\nHost: t\r\n\r\n");

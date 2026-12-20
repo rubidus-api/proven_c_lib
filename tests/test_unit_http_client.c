@@ -634,6 +634,32 @@ static proven_err_t passthrough_tls(void *ctx, proven_transport_t plain, proven_
     return PROVEN_OK;
 }
 
+typedef struct {
+    int calls;
+    char host[128];
+    proven_u16 port;
+    proven_err_t ret;
+    bool return_empty;
+    proven_net_addr_t target;
+    proven_time_t last_rem_ms;
+} test_resolver_t;
+
+static proven_err_t test_resolve_cb(void *ctx, proven_u8str_view_t host, proven_u16 port,
+                                    proven_net_deadline_t until, proven_net_addr_t *out,
+                                    proven_size_t cap, proven_size_t *count) {
+    test_resolver_t *r = ctx;
+    r->calls++;
+    snprintf(r->host, sizeof r->host, "%.*s", (int)(host.size < 127 ? host.size : 127), (const char *)host.ptr);
+    r->port = port;
+    r->last_rem_ms = (until - proven_time_monotonic_now()) / 1000000;
+    if (r->ret != PROVEN_OK) { *count = 0; return r->ret; }
+    if (r->return_empty || cap == 0) { *count = 0; return PROVEN_OK; }
+    out[0] = r->target;
+    out[0].port = port;
+    *count = 1;
+    return PROVEN_OK;
+}
+
 int main(void) {
     PROVEN_TEST_SUITE("http: the client",
         "Requests out, responses in, against this library's server and against scripted peers on loopback.",
@@ -770,6 +796,50 @@ int main(void) {
         PROVEN_TEST_ASSERT(fetch(client, sv("http://no-such-host.invalid/"), &e) == 0 && e == PROVEN_ERR_TIMEOUT,
                            "resolver EAI_AGAIN maps to PROVEN_ERR_TIMEOUT", "");
         proven_net_resolve_mode_for_test_(PROVEN_NET_RESOLVE_REAL_);
+
+        /* Custom resolve callback + resolve_timeout_ms (RFC-0082 P-4). */
+        test_resolver_t rs = {
+            .ret = PROVEN_OK,
+            .target = proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0),
+        };
+        proven_http_client_config_t rcfg = cfg;
+        rcfg.max_idle_connections = 0;
+        rcfg.resolve_timeout_ms = 2500;
+        rcfg.resolve = test_resolve_cb;
+        rcfg.resolve_ctx = &rs;
+        proven_http_client_t *rc = NULL;
+        PROVEN_TEST_ASSERT(proven_http_client_create(&rcfg, &rc) == PROVEN_OK, "client with custom resolver created", "");
+        char fake_url[128];
+        snprintf(fake_url, sizeof fake_url, "http://custom-resolve.invalid:%u/hello", (unsigned)o.port);
+        PROVEN_TEST_ASSERT(fetch(rc, sv(fake_url), &e) == 200 && e == PROVEN_OK, "custom resolver routed fake host to loopback", "");
+        PROVEN_TEST_ASSERT(rs.calls == 1 && strcmp(rs.host, "custom-resolve.invalid") == 0 && rs.port == o.port,
+                           "resolver received host and port", "");
+        PROVEN_TEST_ASSERT(rs.last_rem_ms > 500 && rs.last_rem_ms <= 2600,
+                           "resolver deadline reflects resolve_timeout_ms", "");
+        rs.ret = PROVEN_ERR_TIMEOUT;
+        PROVEN_TEST_ASSERT(fetch(rc, sv(fake_url), &e) == 0 && e == PROVEN_ERR_TIMEOUT,
+                           "resolver PROVEN_ERR_TIMEOUT propagates", "");
+        rs.ret = PROVEN_ERR_NOT_FOUND;
+        PROVEN_TEST_ASSERT(fetch(rc, sv(fake_url), &e) == 0 && e == PROVEN_ERR_NOT_FOUND,
+                           "resolver PROVEN_ERR_NOT_FOUND propagates", "");
+        rs.ret = PROVEN_OK;
+        rs.return_empty = true;
+        PROVEN_TEST_ASSERT(fetch(rc, sv(fake_url), &e) == 0 && e == PROVEN_ERR_NOT_FOUND,
+                           "resolver empty success maps to PROVEN_ERR_NOT_FOUND", "");
+        proven_http_client_destroy(rc);
+
+        /* resolve_timeout_ms == 0 falls back to connect_timeout_ms; proxy host uses resolver. */
+        memset(&rs, 0, sizeof rs);
+        rs.ret = PROVEN_ERR_TIMEOUT;
+        rcfg.resolve_timeout_ms = 0;
+        rcfg.connect_timeout_ms = 1200;
+        rcfg.proxy = sv("http://proxy-resolve.invalid:8080");
+        PROVEN_TEST_ASSERT(proven_http_client_create(&rcfg, &rc) == PROVEN_OK, "client with proxy and fallback timeout created", "");
+        PROVEN_TEST_ASSERT(fetch(rc, sv("http://origin.invalid/"), &e) == 0 && e == PROVEN_ERR_TIMEOUT &&
+                           rs.calls == 1 && strcmp(rs.host, "proxy-resolve.invalid") == 0 && rs.port == 8080 &&
+                           rs.last_rem_ms > 200 && rs.last_rem_ms <= 1300,
+                           "proxy host resolves through callback using connect_timeout_ms fallback", "");
+        proven_http_client_destroy(rc);
     }
 
     // ---------------------------------------------------------------

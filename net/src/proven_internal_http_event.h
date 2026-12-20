@@ -165,6 +165,7 @@ struct proven_http_stream {
      * ended among the plaintext the TLS engine counted says so: proven_tls_read_counts_). */
     bool early_req : 1;
     bool deferred : 1;                 /* input left for after another connection's on_request (proven_http_event_request_end_) */
+    bool body_over_limit : 1;          /* proven_http_stream_set_body_limit refused the request body */
 };
 
 /* One listener, allocated on its own: after stop_listening its accept may still be answered
@@ -252,6 +253,8 @@ void proven_http_event_request_end_(proven_http_event_server_t *server);
 /* What the public proven_http_stream_* functions do for a stream whose head says EV_KIND_H2.
  * `stream` is such a stream, in the public type's clothes. */
 void proven_http_event_h2_compress_(proven_http_stream_t *stream);
+[[nodiscard]]
+proven_err_t proven_http_event_h2_set_body_limit_(proven_http_stream_t *stream, proven_u64 max_body_bytes);
 [[nodiscard]]
 proven_err_t proven_http_event_h2_begin_(proven_http_stream_t *stream, proven_u16 status, const proven_http_header_t *headers, proven_size_t header_count, proven_u64 content_length);
 [[nodiscard]]
@@ -365,6 +368,8 @@ proven_size_t proven_http_event_alt_svc_(const proven_http_event_server_t *serve
                                          proven_size_t header_count, proven_byte_t out[16]);
 
 void proven_http_event_h3_compress_(proven_http_stream_t *stream);
+[[nodiscard]]
+proven_err_t proven_http_event_h3_set_body_limit_(proven_http_stream_t *stream, proven_u64 max_body_bytes);
 [[nodiscard]]
 proven_err_t proven_http_event_h3_begin_(proven_http_stream_t *stream, proven_u16 status, const proven_http_header_t *headers, proven_size_t header_count, proven_u64 content_length);
 [[nodiscard]]

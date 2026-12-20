@@ -63,6 +63,16 @@ typedef proven_err_t (*proven_http_tls_wrap_fn)(void *ctx, proven_transport_t pl
                                                 proven_net_deadline_t until, proven_transport_t *out);
 
 /**
+ * @brief Resolve `host:port` into up to `cap` addresses before `until`.
+ *
+ * Mirrors proven_net_resolve with a caller context and a monotonic deadline. Return
+ * PROVEN_ERR_TIMEOUT when `until` expires, PROVEN_ERR_NOT_FOUND when the name has no address.
+ */
+typedef proven_err_t (*proven_http_resolve_fn)(void *ctx, proven_u8str_view_t host, proven_u16 port,
+                                               proven_net_deadline_t until, proven_net_addr_t *out,
+                                               proven_size_t cap, proven_size_t *count);
+
+/**
  * @brief How a client behaves. Zero-initialise it, set `alloc`, and set what you need: every
  *        zero field has the default written beside it. The strings are copied by
  *        proven_http_client_create and need not outlive it.
@@ -89,6 +99,9 @@ typedef struct {
     bool http3;                             /**< true: a request that sets `http3` goes over HTTP/3 (RFC-0034; see the file's notes). Needs `tls`. In a build with PROVEN_NO_HTTP3, PROVEN_ERR_UNSUPPORTED */
     const proven_tls_config_t *tls;         /**< with `http3`: the TLS configuration of the QUIC connections, which must offer `h3` (and may offer `h2`, unused here). Must outlive the client. `tls_wrap` stays what HTTP/1.1 uses */
     bool http3_fallback;                    /**< with `http3`: a request whose QUIC connection does not come up goes over TCP instead, as http_event_client.h's `http3_fallback` says - there in HTTP/1.1 or HTTP/2 through the TLS configuration above. false: no fallback */
+    proven_u32 resolve_timeout_ms;          /**< limit passed as `until` to `resolve`; 0: uses `connect_timeout_ms` (30 s if both 0) */
+    proven_http_resolve_fn resolve;         /**< custom resolver with deadline support (called for HTTP/1.1 origins, proxies, and HTTP/3); NULL: proven_net_resolve (blocking, no deadline) */
+    void *resolve_ctx;                      /**< passed to `resolve` */
 } proven_http_client_config_t;
 
 /** @brief A client. Opaque; made by proven_http_client_create. */
