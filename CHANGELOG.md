@@ -18,6 +18,18 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.147.0] - 2026-12-21
+
+### Added
+
+- Streaming AEAD in `crypto/include/proven/aead_stream.h` (RFC-0069, D-51, D-54): incremental
+  and one-shot authenticated encryption for messages of any length over Google Tink
+  `AES256-GCM-HKDF-SHA256` (40-byte header, configurable ciphertext segment size 4 KiB to
+  16 MiB, default 64 KiB, up to 2^32 segments) and `age-encryption.org/v1` STREAM payload
+  (ChaCha20-Poly1305, 16-byte nonce header, fixed 64 KiB chunks, 16- or 32-byte key, empty
+  AAD). Pure computation, freestanding, constant-time tag checks, zeroed output on failure,
+  and full prefix wipe on `open_all` failure (plus `xcv_` aliases).
+
 ## [0.146.0] - 2026-12-21
 
 ### Added

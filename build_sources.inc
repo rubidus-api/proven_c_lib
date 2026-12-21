@@ -56,6 +56,7 @@ PROVEN_BUILD_SOURCE("crypto/src/sign.c", PROVEN_SOURCE_FREESTANDING)   /* sign.h
 PROVEN_BUILD_SOURCE("crypto/src/aes.c", PROVEN_SOURCE_FREESTANDING)   /* aes.h: CBC and PKCS #7 padding */
 PROVEN_BUILD_SOURCE("crypto/src/pkcs12.c", PROVEN_SOURCE_FREESTANDING)   /* pkcs12.h: PKCS #12 stores read and written */
 PROVEN_BUILD_SOURCE("crypto/src/aead.c", PROVEN_SOURCE_FREESTANDING)   /* aead.h: AES-GCM, ChaCha20-Poly1305, raw ChaCha20 and AES */
+PROVEN_BUILD_SOURCE("crypto/src/aead_stream.c", PROVEN_SOURCE_FREESTANDING)   /* aead_stream.h: Tink AES-GCM-HKDF and age STREAM */
 PROVEN_BUILD_SOURCE("crypto/src/kex.c", PROVEN_SOURCE_FREESTANDING)   /* kex.h: X25519, ECDH */
 PROVEN_BUILD_SOURCE("crypto/src/dh.c", PROVEN_SOURCE_FREESTANDING)   /* kex.h: finite-field DH over six known groups */
 PROVEN_BUILD_SOURCE("net/src/tls_keys.c", PROVEN_SOURCE_FREESTANDING)

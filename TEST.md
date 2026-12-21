@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.146.0)
+# proven Test Matrix (v0.147.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 179 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 180 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -350,6 +350,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
+v0.147.0, 2026-12-21: partial run on the release's code (57464a65, its last commit before the version commit; no platform-layer changes, DECISIONS D-64) - x86-64 and i686 cross-builds (512 targets each, system DLLs only) and native Windows execution of `tests/test_unit_aead_stream` and `en/ex_13_aead_stream` all PASS on both word sizes (4/4).
+
 v0.146.0, 2026-12-21: the full suite on the release's code (69e5cf82, its last commit before the version commit) - x86-64 497 PASS, 0 FAIL, 11 SKIP, 0 timeout, 1 NOCODE (`tests/test_unit_memory_views`, whose stdout ended with `[PROVEN][TEST][PASS] All Phase 1 Tests Passed Successfully!` and empty stderr); i686 498 PASS, 0 FAIL, 11 SKIP, 0 timeout, 0 nocode; `test_unit_fs_watch`, `en/ex_05_fs_watch`, `ko/ex_05_fs_watch`, `en/ex_15_fs_watch`, `ko/ex_15_fs_watch`, `test_unit_loop_ops`, `test_unit_fs_ops`, `test_contract_protected_destination` and `test_regression_fs_refusal_codes` all PASS on both word sizes.
 
 v0.145.0, 2026-12-21: the full suite on the release's code (0c733fb1, its last commit before the version commit) - x86-64 493 PASS, 0 FAIL, 11 SKIP (no timeout, no nocode); i686 492 PASS, 1 FAIL, 11 SKIP on the initial pass (`en/ex_06_proc` hit its 5 s read deadline under VM load while `ko/ex_06_proc` and `test_unit_proc` passed; `en/ex_06_proc` passed 5/5 on rerun); `test_unit_time_calendar`, `test_unit_algorithm`, `test_unit_http_body`, `test_unit_http_client`, `test_unit_http_client_h3`, `test_unit_http_server`, `test_unit_http_event`, `test_unit_http_event_h2`, `test_unit_http_event_h3` and the updated examples among them.
@@ -369,7 +371,7 @@ Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before
 ## Test catalog
 
 
-The hosted full run builds and executes 243 registered tests - 243 executables in all. The manual's 256 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 256 test files: the 242 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 244 registered tests - 244 executables in all. The manual's 258 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 257 test files: the 244 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -703,6 +705,10 @@ Sub-checks:
 ### `tests/test_unit_aead_kex` - aead.h, kex.h: the crypto the network library uses
 
 Intent: run the published AEAD, AES, X25519 and Ed25519 vectors through the public functions with their errors, agree ECDH and finite-field DH keys both ways, check ECDSA from a scalar against a key's own signature, and the hashes' compression functions against the hashes.
+
+### `tests/test_unit_aead_stream` - aead_stream.h: streaming AEAD (Tink AES-GCM-HKDF and age STREAM)
+
+Intent: verify Tink AES256-GCM-HKDF-SHA256 and age v1 STREAM (16- and 32-byte keys) against deterministic known-answer vectors checked independently against OpenSSL/cryptography, incremental and one-shot equivalence, exact in-place mode, partial-overlap refusal, STREAM attack rejection (bit flips, swap, drop, duplicate, truncation, moved last flag, empty trailing segment, wrong key/AAD/header), output zeroing and `open_all` full prefix wipe, 2^32 segment counter limit, and the argument/state/bounds matrix.
 
 Sub-checks:
 
