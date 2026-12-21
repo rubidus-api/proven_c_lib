@@ -370,6 +370,7 @@ typedef struct { proven_u64 w; } proven_sys_net_ov_t;   /* io_uring: the kind, a
  *  operation goes on and reports again (a multishot receive's report that is not its last). */
 typedef struct {
     proven_sys_net_ov_t *ov;
+    proven_uintptr_t key;
     proven_u32 bytes;
     bool failed;
     bool more;
@@ -390,6 +391,8 @@ void proven_sys_net_port_close(proven_uintptr_t port);
  *  once is not reported. Not for datagram sockets: there a receive cut short finishes at once
  *  with an error and is reported all the same. */
 proven_sys_net_result_t proven_sys_net_port_bind(proven_uintptr_t port, proven_sys_socket_t sock, bool allow_skip, bool *skip);
+/** Bind an arbitrary OS handle (e.g. directory handle on Windows) to the port with a non-zero completion key. */
+proven_sys_net_result_t proven_sys_net_port_bind_key(proven_uintptr_t port, proven_uintptr_t handle, proven_uintptr_t key);
 /** A report with no operation, from any thread: the loop's waker. */
 proven_sys_net_result_t proven_sys_net_port_post(proven_uintptr_t port);
 /** Wait up to `timeout_ms` (negative: no limit) and take at most `cap` reports; OK with

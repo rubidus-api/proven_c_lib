@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.145.0)
+# proven Test Matrix (v0.146.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 178 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 179 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -350,6 +350,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
+v0.146.0, 2026-12-21: the full suite on the release's code (69e5cf82, its last commit before the version commit) - x86-64 497 PASS, 0 FAIL, 11 SKIP, 0 timeout, 1 NOCODE (`tests/test_unit_memory_views`, whose stdout ended with `[PROVEN][TEST][PASS] All Phase 1 Tests Passed Successfully!` and empty stderr); i686 498 PASS, 0 FAIL, 11 SKIP, 0 timeout, 0 nocode; `test_unit_fs_watch`, `en/ex_05_fs_watch`, `ko/ex_05_fs_watch`, `en/ex_15_fs_watch`, `ko/ex_15_fs_watch`, `test_unit_loop_ops`, `test_unit_fs_ops`, `test_contract_protected_destination` and `test_regression_fs_refusal_codes` all PASS on both word sizes.
+
 v0.145.0, 2026-12-21: the full suite on the release's code (0c733fb1, its last commit before the version commit) - x86-64 493 PASS, 0 FAIL, 11 SKIP (no timeout, no nocode); i686 492 PASS, 1 FAIL, 11 SKIP on the initial pass (`en/ex_06_proc` hit its 5 s read deadline under VM load while `ko/ex_06_proc` and `test_unit_proc` passed; `en/ex_06_proc` passed 5/5 on rerun); `test_unit_time_calendar`, `test_unit_algorithm`, `test_unit_http_body`, `test_unit_http_client`, `test_unit_http_client_h3`, `test_unit_http_server`, `test_unit_http_event`, `test_unit_http_event_h2`, `test_unit_http_event_h3` and the updated examples among them.
 
 v0.144.0, 2026-12-20: the full suite on the release's code (219c8d30, its last commit before the version commit) - PASS: x86-64 493 PASS and i686 493 PASS, 0 FAIL, 11 SKIP each, no timeout and none without an exit code; `test_unit_spsc`, `test_unit_net_udp_opts`, `test_unit_net_interfaces`, `test_unit_array`, `test_unit_float_math`, `test_unit_http_client`, `test_unit_net_tcp` and the `ex_09_net_udp_opts` and `ex_09_net_interfaces` examples among them.
@@ -367,7 +369,7 @@ Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before
 ## Test catalog
 
 
-The hosted full run builds and executes 242 registered tests - 242 executables in all. The manual's 252 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 255 test files: the 241 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 243 registered tests - 243 executables in all. The manual's 256 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 256 test files: the 242 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -3247,6 +3249,12 @@ Failure tip: inspect `fs/src/fs_ops.c` and `fs/include/proven/fs_ops.h`. Link ch
 Intent: verify the freedesktop.org home trash under a temporary `XDG_DATA_HOME` - the `.trashinfo` written first, `Path=` absolute and escaped as in URLs, `DeletionDate=` in local time, a second item of one name kept apart, `proven_fs_trash_many`, `proven_fs_trash_each` (going on past a missing item, each item's result, the receipt), `proven_fs_scope_trash` (and its refusals without `DELETE` or outside the scope); the trash at a mount point through `/dev/shm` where it is another file system and holds no trash yet - `$topdir/.Trash-$uid` made owner-only with `Path=` relative to `$topdir`, a trashed directory's `directorysizes` line (its on-disk size and its `.trashinfo`'s time), a `.Trash-$uid` others may enter refused with the item kept, an administrator's sticky `.Trash` taking it in `$uid`, and a `.Trash` without the sticky bit or that is a link passed over for `.Trash-$uid`; and `PROVEN_ERR_UNSUPPORTED` with the item left in place with no usable home. On Windows the Recycle Bin of a fixed drive and none for a share - through `IFileOperation`, a file and a folder with a file recycled, a missing name `PROVEN_ERR_NOT_FOUND`, a file recycled from a thread already in a multithreaded apartment; `proven_fs_trash_each` in batched shell runs (a missing item, one inside an earlier folder - kept out of that folder's run - and a repeat `PROVEN_ERR_NOT_FOUND`, a file held open refused and kept with the next one recycled); a path past `MAX_PATH` (by its 8.3 form) and one whose 8.3 form is past it too (by the staging rename), a name ending in a dot and one ending in a space recycled; the scoped form on that deepest path `PROVEN_ERR_UNSUPPORTED` with the item kept; and an alternate data stream `PROVEN_ERR_UNSUPPORTED`. Not covered here: the refusal of a delete for good (it needs the Recycle Bin turned off or too small, a system setting the test does not change; checked by hand, see the Windows run notes), and a failed rename back after a staged recycle.
 
 Failure tip: inspect `fs/src/fs_trash.c` and `proven_sys_fs_trash_path` / `proven_sys_fs_trash_paths`. The POSIX run never touches the real home trash; the mount-point checks create and remove `/dev/shm/.Trash` and `/dev/shm/.Trash-$uid` and are skipped when either is already there.
+
+### `tests/test_unit_fs_watch` - directory change watching and loop integration
+
+Intent: verify RFC-0070 P3 (D-117) - argument validation, `CREATED`/`MODIFIED`/`RENAMED`/`REMOVED`/`ATTRIBUTES` (Linux; Windows reports attribute changes as `MODIFIED`), root-relative `/` paths, subtree watching without following directory symlinks, directory rename prefix updates, forced `OVERFLOW` (Linux `max_watches` refusal and new-subdir `OVERFLOW`; Windows small-buffer burst), standalone `proven_fs_watch_wait`, OOM fault injection across every allocation point, and `proven_loop_fs_watch_attach`/`close` across available backends (epoll, `io_uring`, IOCP) including open-to-attach retention, double-attach `PROVEN_ERR_BUSY`, close from inside `ready`, and loop destroy drain.
+
+Failure tip: inspect `fs/src/fs_watch.c`, `fs/platform/proven_sys_fs_watch.c`, `net/src/loop_fs_watch.c`, and `net/src/loop.c`.
 
 ### `tests/test_unit_fs_faults` - proven_fs under a refusing allocator
 

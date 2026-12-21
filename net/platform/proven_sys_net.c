@@ -2289,6 +2289,13 @@ proven_sys_net_result_t proven_sys_net_port_bind(proven_uintptr_t port, proven_s
     return PROVEN_SYS_NET_OK;
 }
 
+proven_sys_net_result_t proven_sys_net_port_bind_key(proven_uintptr_t port, proven_uintptr_t handle, proven_uintptr_t key) {
+    if (!CreateIoCompletionPort((HANDLE)handle, (HANDLE)port, (ULONG_PTR)key, 0)) {
+        return PROVEN_SYS_NET_ERROR;
+    }
+    return PROVEN_SYS_NET_OK;
+}
+
 proven_sys_net_result_t proven_sys_net_port_post(proven_uintptr_t port) {
     return PostQueuedCompletionStatus((HANDLE)port, 0, 0, NULL) ? PROVEN_SYS_NET_OK : PROVEN_SYS_NET_LIMIT;
 }
@@ -2307,6 +2314,7 @@ proven_sys_net_result_t proven_sys_net_port_wait(proven_uintptr_t port, proven_s
     for (ULONG i = 0; i < n; ++i) {
         OVERLAPPED *o = got[i].lpOverlapped;
         out[i].ov = (proven_sys_net_ov_t *)(void *)o;
+        out[i].key = (proven_uintptr_t)got[i].lpCompletionKey;
         out[i].bytes = (proven_u32)got[i].dwNumberOfBytesTransferred;
         /* `Internal` is the request's status once it has completed (an NTSTATUS: negative is a
          * failure, a datagram cut short among them). */
@@ -2943,6 +2951,11 @@ proven_sys_net_result_t proven_sys_net_port_bind(proven_uintptr_t port, proven_s
      * with the skip mode (proven_sys_net_ov_send). */
     *skip = allow_skip;
     return PROVEN_SYS_NET_OK;
+}
+
+proven_sys_net_result_t proven_sys_net_port_bind_key(proven_uintptr_t port, proven_uintptr_t handle, proven_uintptr_t key) {
+    (void)port; (void)handle; (void)key;
+    return PROVEN_SYS_NET_UNSUPPORTED;
 }
 
 proven_sys_net_result_t proven_sys_net_port_post(proven_uintptr_t port) {

@@ -18,6 +18,29 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.146.0] - 2026-12-21
+
+### Added
+
+- Directory change watching in `fs/include/proven/fs_watch.h` and event-loop integration in
+  `net/include/proven/loop_fs_watch.h` (RFC-0070 P3, D-117):
+  `proven_fs_watch_open`, `proven_fs_watch_open_ex` (`subtree`, `buffer_bytes` default 65536 /
+  min 256, `max_watches`), `proven_fs_watch_next` (borrowed root-relative `/` UTF-8 views),
+  `proven_fs_watch_wait` (standalone, including `PROVEN_NO_NET`), `proven_fs_watch_close`,
+  `proven_loop_fs_watch_attach`, and `proven_loop_fs_watch_close` (plus `xcv_` aliases).
+  Linux uses `inotify` (one watch per subdir without following symlinks; `IN_MODIFY` ->
+  `MODIFIED`, `IN_ATTRIB` -> `ATTRIBUTES`; `OVERFLOW` queued on new subdirs) with `SELECTOR`
+  (epoll/poll) and `URING` (`IORING_OP_POLL_ADD`). Windows uses `ReadDirectoryChangesW` (armed
+  in `open`, bound natively to the loop's IOCP with `CancelIoEx` drain before `closed`; content,
+  size, attribute, and security changes report `MODIFIED`). Other targets return
+  `PROVEN_ERR_UNSUPPORTED`.
+
+### Fixed
+
+- `proven_fs_rename` on Windows now passes `FILE_FLAG_BACKUP_SEMANTICS` when opening the source
+  in `posix_rename_w` (`FileRenameInfoEx`), so renaming directories succeeds on Windows as on
+  POSIX instead of failing with `ERROR_ACCESS_DENIED`.
+
 ## [0.145.0] - 2026-12-21
 
 ### Added

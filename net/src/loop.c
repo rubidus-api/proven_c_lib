@@ -98,6 +98,7 @@
 #define KIND_ACCEPT 2
 #define KIND_UDP 3
 #define KIND_CHUNK 4        /* a chunk's send, on a completion port */
+#define KIND_FS_WATCH 5     /* an external directory watch (loop_fs_watch.c) */
 
 /* A socket's state. */
 #define S_NONE 0
@@ -230,6 +231,18 @@ typedef struct loop_udp {
 #endif
 } loop_udp_t;
 
+typedef struct loop_watch {
+    loop_node_t node;
+#if LOOP_HAS_CP
+    proven_sys_net_ov_t ov;
+#endif
+    proven_uintptr_t handle;
+    const proven_loop_watch_ops_t *ops;
+    void *ctx;
+} loop_watch_t;
+
+_Static_assert(sizeof(loop_watch_t) <= sizeof(proven_loop_watch_t), "proven_loop_watch_t holds loop_watch_t");
+_Static_assert(_Alignof(loop_watch_t) <= _Alignof(proven_loop_watch_t), "and is aligned for it");
 _Static_assert(sizeof(loop_udp_t) <= sizeof(proven_loop_udp_t), "proven_loop_udp_t holds the loop's UDP socket");
 _Static_assert(_Alignof(loop_udp_t) <= _Alignof(proven_loop_udp_t), "and is aligned for it");
 _Static_assert(sizeof(loop_sock_t) <= sizeof(proven_loop_sock_t), "proven_loop_sock_t holds the loop's socket");
@@ -239,7 +252,8 @@ _Static_assert(_Alignof(loop_acc_t) <= _Alignof(proven_loop_accept_t), "and is a
 _Static_assert(PROVEN_LOOP_CHUNK_ >= 16384 + 5 + 16 + 1, "a chunk holds a whole TLS record");
 #if LOOP_HAS_CP
 #define LOOP_OV_AT offsetof(loop_sock_t, ov)
-_Static_assert(offsetof(loop_acc_t, ov) == LOOP_OV_AT && offsetof(loop_udp_t, ov) == LOOP_OV_AT && offsetof(loop_chunk_t, ov) == LOOP_OV_AT,
+_Static_assert(offsetof(loop_acc_t, ov) == LOOP_OV_AT && offsetof(loop_udp_t, ov) == LOOP_OV_AT &&
+               offsetof(loop_chunk_t, ov) == LOOP_OV_AT && offsetof(loop_watch_t, ov) == LOOP_OV_AT,
                "every OVERLAPPED is at the same place after its node");
 _Static_assert((int)PROVEN_NET_FAMILY_IPV4 == (int)PROVEN_SYS_NET_FAMILY_IPV4 && (int)PROVEN_NET_FAMILY_IPV6 == (int)PROVEN_SYS_NET_FAMILY_IPV6 &&
                (int)PROVEN_NET_FAMILY_UNIX == (int)PROVEN_SYS_NET_FAMILY_UNIX, "a listener's family is the platform's");
@@ -442,6 +456,10 @@ static void loop_sel_last(proven_loop_t *l) {
             loop_udp_t *u = (loop_udp_t *)n;
             u->node.state = S_NONE;
             if (u->fns->closed) u->fns->closed(u->ctx);
+        } else if (n->kind == KIND_FS_WATCH && (n->done & D_CLOSED) && n->state == S_CLOSING) {
+            loop_watch_t *fw = (loop_watch_t *)n;
+            fw->node.state = S_NONE;
+            if (fw->ops->closed) fw->ops->closed(fw->ctx);
         } else if (n->kind == KIND_ACCEPT && (n->done & D_ACCEPT) && n->err == (proven_u16)PROVEN_ERR_CANCELLED) {
             loop_acc_t *acc = (loop_acc_t *)n;
             acc->node.flags &= (proven_u8)~F_RECV;
@@ -753,6 +771,8 @@ static void udp_deliver(proven_loop_t *l, loop_udp_t *u);
  * LOOP_DONE_PASSES passes: so many connections waiting, or datagrams, are taken in one go as
  * a drain of a ready socket would, and the selector is still looked at between goes. */
 #define LOOP_DONE_PASSES 64
+static void watch_deliver(proven_loop_t *l, loop_watch_t *fw);
+
 static void loop_run_done(proven_loop_t *l) {
     for (int pass = 0; pass < LOOP_DONE_PASSES && l->done_first; ++pass) {
         loop_node_t *n = l->done_first;
@@ -763,10 +783,70 @@ static void loop_run_done(proven_loop_t *l) {
             if (n->kind == KIND_SOCK) sock_deliver(l, (loop_sock_t *)n);
             else if (n->kind == KIND_ACCEPT && (n->done & D_ACCEPT)) acc_deliver(l, (loop_acc_t *)n);
             else if (n->kind == KIND_UDP) udp_deliver(l, (loop_udp_t *)n);
+            else if (n->kind == KIND_FS_WATCH) watch_deliver(l, (loop_watch_t *)n);
             n = next;
         }
     }
 }
+
+#if LOOP_HAS_CP
+static void ov_held(proven_loop_t *l, loop_node_t *n, proven_u8 flag);
+#endif
+
+static void watch_rearm_after_ready(proven_loop_t *l, loop_watch_t *fw) {
+    if (fw->node.state != S_OPEN) return;
+    if (fw->ops->has_buffered && fw->ops->has_buffered(fw->ctx)) {
+#if LOOP_HAS_SEL
+        if (!LOOP_CP(l) && (fw->node.flags & F_REG)) node_unwatch(l, &fw->node, fw->handle);
+#endif
+        node_queue(l, &fw->node, D_RECEIVED);
+        return;
+    }
+#if LOOP_HAS_CP
+    if (LOOP_CP(l)) {
+        if (fw->node.flags & F_OVR) return;
+#if LOOP_IOCP
+        int ar = fw->ops->win_arm ? fw->ops->win_arm(fw->ctx) : -1;
+        if (ar == 1) ov_held(l, &fw->node, F_OVR);
+        else if (ar == 0) node_queue(l, &fw->node, D_RECEIVED);
+#else
+        proven_u32 bytes = 0;
+        proven_sys_net_result_t r = proven_sys_net_ov_recv(l->port, (proven_sys_socket_t)fw->handle,
+                                                           &fw->ov, (void *)0, 0, false, &bytes);
+        if (r == PROVEN_SYS_NET_IN_PROGRESS) ov_held(l, &fw->node, F_OVR);
+#endif
+        return;
+    }
+#endif
+#if LOOP_HAS_SEL
+    (void)node_watch(l, &fw->node, fw->handle, PROVEN_NET_READABLE);
+#endif
+}
+
+static void watch_deliver(proven_loop_t *l, loop_watch_t *fw) {
+    proven_u8 bits = fw->node.done;
+    fw->node.done = 0;
+    if ((bits & D_RECEIVED) && fw->node.state == S_OPEN) {
+        if (fw->ops->ready) fw->ops->ready(fw->ctx);
+        watch_rearm_after_ready(l, fw);
+    }
+    if ((bits & D_CLOSED) && fw->node.state == S_CLOSING && !(fw->node.flags & F_OVR)) {
+        fw->node.state = S_NONE;
+#if LOOP_HAS_CP
+        if (LOOP_CP(l)) node_unlink(l, &fw->node);
+#endif
+        if (fw->ops->closed) fw->ops->closed(fw->ctx);
+    }
+}
+
+#if LOOP_HAS_SEL
+static void watch_event(proven_loop_t *l, loop_watch_t *fw, proven_u8 got) {
+    (void)got;
+    if (fw->node.state != S_OPEN) return;
+    if (fw->ops->ready) fw->ops->ready(fw->ctx);
+    watch_rearm_after_ready(l, fw);
+}
+#endif
 
 
 static void udp_received(proven_loop_t *l, loop_udp_t *u, proven_err_t err, proven_size_t n, proven_size_t seg, proven_u8 ecn) {
@@ -1494,6 +1574,17 @@ static void acc_ov_done(proven_loop_t *l, loop_acc_t *a, const proven_sys_net_do
 
 /* What the port reports. */
 static void loop_report(proven_loop_t *l, const proven_sys_net_done_t *d) {
+    if (d->key != 0) {
+        loop_node_t *n = (loop_node_t *)(void *)d->key;
+        if (n->kind == KIND_FS_WATCH) {
+            loop_watch_t *fw = (loop_watch_t *)n;
+            ov_back(l, n, F_OVR);
+            if (fw->ops->win_complete) fw->ops->win_complete(fw->ctx, d->bytes, d->failed);
+            if (n->state == S_CLOSING) node_queue(l, n, D_CLOSED);
+            else if (n->state == S_OPEN) node_queue(l, n, D_RECEIVED);
+        }
+        return;
+    }
     if (!d->ov) { atomic_store(&l->woken, false); return; }       /* the waker: the posts are looked at after this batch */
     loop_node_t *n = node_of_ov(d->ov);
     switch (n->kind) {
@@ -1506,6 +1597,14 @@ static void loop_report(proven_loop_t *l, const proven_sys_net_done_t *d) {
     case KIND_CHUNK: sock_send_done(l, (loop_chunk_t *)n, d); break;
     case KIND_ACCEPT: acc_ov_done(l, (loop_acc_t *)n, d); break;
     case KIND_UDP: udp_ov_done(l, (loop_udp_t *)n, d); break;
+    case KIND_FS_WATCH: {
+        loop_watch_t *fw = (loop_watch_t *)n;
+        ov_back(l, n, F_OVR);
+        if (n->state == S_CLOSING) node_queue(l, n, D_CLOSED);
+        else if (n->state == S_OPEN) node_queue(l, n, D_RECEIVED);
+        (void)fw;
+        break;
+    }
     default: break;
     }
 }
@@ -1517,7 +1616,7 @@ static void loop_report(proven_loop_t *l, const proven_sys_net_done_t *d) {
 /* Whether a node that has ended is owed a last answer at destroy (a closed socket's `closed`, a
  * cancelled accept's PROVEN_ERR_CANCELLED); an accept taken and never delivered is closed. */
 static bool node_owed(loop_node_t *n) {
-    if (n->kind == KIND_SOCK || n->kind == KIND_UDP) return n->state == S_CLOSING;
+    if (n->kind == KIND_SOCK || n->kind == KIND_UDP || n->kind == KIND_FS_WATCH) return n->state == S_CLOSING;
     if (n->kind != KIND_ACCEPT) return false;
     loop_acc_t *a = (loop_acc_t *)n;
     const bool owed = (n->flags & F_CANCEL) || ((n->done & D_ACCEPT) && n->err == (proven_u16)PROVEN_ERR_CANCELLED);
@@ -1536,6 +1635,10 @@ static void node_last_answer(loop_node_t *n) {
         loop_udp_t *u = (loop_udp_t *)n;
         u->node.state = S_NONE;
         if (u->fns->closed) u->fns->closed(u->ctx);
+    } else if (n->kind == KIND_FS_WATCH) {
+        loop_watch_t *fw = (loop_watch_t *)n;
+        fw->node.state = S_NONE;
+        if (fw->ops->closed) fw->ops->closed(fw->ctx);
     } else {
         loop_acc_t *a = (loop_acc_t *)n;
         proven_net_conn_t none = { 0 };
@@ -1545,6 +1648,15 @@ static void node_last_answer(loop_node_t *n) {
 
 /* A report taken at destroy: the operation is no longer the system's; an accepted socket is closed. */
 static loop_node_t *drain_report(proven_loop_t *l, const proven_sys_net_done_t *d) {
+    if (d->key != 0) {
+        loop_node_t *n = (loop_node_t *)(void *)d->key;
+        if (n->kind == KIND_FS_WATCH) {
+            loop_watch_t *fw = (loop_watch_t *)n;
+            ov_back(l, n, F_OVR);
+            if (fw->ops->win_complete) fw->ops->win_complete(fw->ctx, d->bytes, d->failed);
+        }
+        return n;
+    }
     loop_node_t *n = node_of_ov(d->ov);
     if (n->kind == KIND_CHUNK) { n = &((loop_chunk_t *)n)->owner->node; ov_back(l, n, F_OVS); return n; }
     if (d->more) return n;                        /* a multishot receive's: its last report is still to come */
@@ -1568,6 +1680,7 @@ static void loop_drain(proven_loop_t *l) {
         if (n->kind == KIND_SOCK && n->state != S_CLOSING) proven_sys_net_ov_cancel(l->port, sock_handle((loop_sock_t *)n), (void *)0);
         else if (n->kind == KIND_ACCEPT && !(n->flags & F_CANCEL)) proven_sys_net_ov_cancel(l->port, (proven_sys_socket_t)((loop_acc_t *)n)->handle, &((loop_acc_t *)n)->ov);
         else if (n->kind == KIND_UDP && n->state != S_CLOSING) proven_sys_net_ov_cancel(l->port, (proven_sys_socket_t)((loop_udp_t *)n)->udp->internal.handle, &((loop_udp_t *)n)->ov);
+        else if (n->kind == KIND_FS_WATCH && n->state != S_CLOSING && ((loop_watch_t *)n)->ops->win_cancel) ((loop_watch_t *)n)->ops->win_cancel(((loop_watch_t *)n)->ctx);
     }
 #else
     if (l->in_flight > 0) proven_sys_net_port_cancel_all(l->port);
@@ -1577,7 +1690,7 @@ static void loop_drain(proven_loop_t *l) {
         proven_size_t count = 0;
         if (proven_sys_net_port_wait(l->port, l->cp_batch, LOOP_EVENTS, 100, &count) != PROVEN_SYS_NET_OK) break;
         for (proven_size_t i = 0; i < count; ++i) {
-            if (!l->cp_batch[i].ov) continue;
+            if (!l->cp_batch[i].ov && l->cp_batch[i].key == 0) continue;
             loop_node_t *n = drain_report(l, &l->cp_batch[i]);
 #if !LOOP_IOCP
             /* No list of every node here: one that has just ended and is owed an answer joins
@@ -2297,6 +2410,7 @@ proven_err_t proven_loop_poll(proven_loop_t *l, proven_net_deadline_t until) {
             case KIND_SOCK: sock_event(l, (loop_sock_t *)ev.tag, ev.got); break;
             case KIND_ACCEPT: acc_event(l, (loop_acc_t *)ev.tag, ev.got); break;
             case KIND_UDP: udp_event(l, (loop_udp_t *)ev.tag, ev.got); break;
+            case KIND_FS_WATCH: watch_event(l, (loop_watch_t *)ev.tag, ev.got); break;
             default: break;
             }
         }
@@ -2312,6 +2426,111 @@ proven_err_t proven_loop_poll(proven_loop_t *l, proven_net_deadline_t until) {
     loop_run_after(l);
     loop_run_done(l);
     return PROVEN_OK;
+}
+
+proven_err_t proven_loop_watch_attach_fd_(proven_loop_t *l, proven_loop_watch_t *slot, int fd,
+                                          const proven_loop_watch_ops_t *ops, void *ctx) {
+    if (!l || !slot || fd < 0 || !ops) return PROVEN_ERR_INVALID_ARG;
+    loop_watch_t *fw = (loop_watch_t *)(void *)slot;
+    for (proven_size_t i = 0; i < sizeof *fw; ++i) ((proven_byte_t *)fw)[i] = 0;
+    fw->node.kind = KIND_FS_WATCH;
+    fw->node.state = S_OPEN;
+    fw->handle = (proven_uintptr_t)fd;
+    fw->ops = ops;
+    fw->ctx = ctx;
+#if LOOP_HAS_CP
+    if (LOOP_CP(l)) {
+#if LOOP_IOCP
+        fw->node.state = S_NONE;
+        return PROVEN_ERR_UNSUPPORTED;
+#else
+        if (ops->has_buffered && ops->has_buffered(ctx)) {
+            node_queue(l, &fw->node, D_RECEIVED);
+            return PROVEN_OK;
+        }
+        proven_u32 bytes = 0;
+        proven_sys_net_result_t r = proven_sys_net_ov_recv(l->port, (proven_sys_socket_t)fw->handle,
+                                                           &fw->ov, (void *)0, 0, false, &bytes);
+        if (r != PROVEN_SYS_NET_IN_PROGRESS) {
+            fw->node.state = S_NONE;
+            return proven_net_err_from_sys_(r);
+        }
+        ov_held(l, &fw->node, F_OVR);
+        return PROVEN_OK;
+#endif
+    }
+#endif
+#if LOOP_HAS_SEL
+    if (ops->has_buffered && ops->has_buffered(ctx)) {
+        node_queue(l, &fw->node, D_RECEIVED);
+        return PROVEN_OK;
+    }
+    proven_err_t e = node_watch(l, &fw->node, fw->handle, PROVEN_NET_READABLE);
+    if (e != PROVEN_OK) { fw->node.state = S_NONE; return e; }
+    return PROVEN_OK;
+#else
+    fw->node.state = S_NONE;
+    return PROVEN_ERR_UNSUPPORTED;
+#endif
+}
+
+proven_err_t proven_loop_watch_attach_iocp_(proven_loop_t *l, proven_loop_watch_t *slot, proven_uintptr_t handle,
+                                            const proven_loop_watch_ops_t *ops, void *ctx) {
+#if LOOP_IOCP
+    if (!l || !slot || !handle || !ops || !ops->win_arm || !ops->win_complete || !ops->win_cancel) return PROVEN_ERR_INVALID_ARG;
+    loop_watch_t *fw = (loop_watch_t *)(void *)slot;
+    for (proven_size_t i = 0; i < sizeof *fw; ++i) ((proven_byte_t *)fw)[i] = 0;
+    fw->node.kind = KIND_FS_WATCH;
+    fw->node.state = S_OPEN;
+    fw->handle = handle;
+    fw->ops = ops;
+    fw->ctx = ctx;
+    proven_sys_net_result_t br = proven_sys_net_port_bind_key(l->port, handle, (proven_uintptr_t)&fw->node);
+    if (br != PROVEN_SYS_NET_OK) {
+        fw->node.state = S_NONE;
+        return proven_net_err_from_sys_(br);
+    }
+    node_link(l, &fw->node);
+    int ar = ops->win_arm(ctx);
+    if (ar < 0) {
+        node_unlink(l, &fw->node);
+        fw->node.state = S_NONE;
+        return PROVEN_ERR_IO;
+    }
+    if (ar == 1) ov_held(l, &fw->node, F_OVR);
+    else node_queue(l, &fw->node, D_RECEIVED);
+    return PROVEN_OK;
+#else
+    (void)l; (void)slot; (void)handle; (void)ops; (void)ctx;
+    return PROVEN_ERR_UNSUPPORTED;
+#endif
+}
+
+void proven_loop_watch_close_(proven_loop_t *l, proven_loop_watch_t *slot) {
+    if (!l || !slot) return;
+    loop_watch_t *fw = (loop_watch_t *)(void *)slot;
+    if (fw->node.kind != KIND_FS_WATCH || fw->node.state != S_OPEN) return;
+    fw->node.state = S_CLOSING;
+    fw->node.done &= (proven_u8)~D_RECEIVED;
+#if LOOP_HAS_CP
+    if (LOOP_CP(l)) {
+        if (fw->node.flags & F_OVR) {
+            fw->node.flags |= F_CANCEL;
+#if LOOP_IOCP
+            if (fw->ops->win_cancel) fw->ops->win_cancel(fw->ctx);
+#else
+            proven_sys_net_ov_cancel(l->port, (proven_sys_socket_t)fw->handle, &fw->ov);
+#endif
+        } else {
+            node_queue(l, &fw->node, D_CLOSED);
+        }
+        return;
+    }
+#endif
+#if LOOP_HAS_SEL
+    node_unwatch(l, &fw->node, fw->handle);
+    node_queue(l, &fw->node, D_CLOSED);
+#endif
 }
 
 proven_err_t proven_loop_run(proven_loop_t *l) {

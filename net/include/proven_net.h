@@ -30,6 +30,9 @@
 #include "proven/http_server.h"
 #include "proven/ws_conn.h"
 #include "proven/loop.h"
+#if defined(__has_include) && __has_include("proven/fs_watch.h")
+#include "proven/loop_fs_watch.h"
+#endif
 #include "proven/stop.h"
 #include "proven/http_event.h"
 #include "proven/ws_event.h"

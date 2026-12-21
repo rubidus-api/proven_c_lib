@@ -117,4 +117,24 @@ void proven_loop_flush_(proven_loop_t *loop, proven_loop_sock_t *sock);
  * 0 on any other backend or with no pool. */
 proven_size_t proven_loop_ring_held_(const proven_loop_t *loop);
 
+/* Internal: external directory watch attached to a loop (loop_fs_watch.c, RFC-0070 P3 / D-117). */
+typedef struct proven_loop_watch_ops {
+    bool (*has_buffered)(void *ctx);
+    void (*ready)(void *ctx);
+    void (*closed)(void *ctx);
+    int (*win_arm)(void *ctx);                                     /* Windows IOCP: 1 posted, 0 ready now, -1 error */
+    void (*win_complete)(void *ctx, proven_u32 bytes, bool failed);
+    void (*win_cancel)(void *ctx);
+} proven_loop_watch_ops_t;
+
+typedef struct proven_loop_watch {
+    proven_u64 internal_[16];
+} proven_loop_watch_t;
+
+proven_err_t proven_loop_watch_attach_fd_(proven_loop_t *loop, proven_loop_watch_t *slot, int fd,
+                                          const proven_loop_watch_ops_t *ops, void *ctx);
+proven_err_t proven_loop_watch_attach_iocp_(proven_loop_t *loop, proven_loop_watch_t *slot, proven_uintptr_t handle,
+                                            const proven_loop_watch_ops_t *ops, void *ctx);
+void proven_loop_watch_close_(proven_loop_t *loop, proven_loop_watch_t *slot);
+
 #endif /* PROVEN_INTERNAL_LOOP_H */

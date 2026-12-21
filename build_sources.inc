@@ -71,6 +71,7 @@ PROVEN_BUILD_SOURCE("net/src/h3_conn.c", PROVEN_SOURCE_FREESTANDING)   /* an HTT
 PROVEN_BUILD_SOURCE("crypto/src/cert_issue.c", PROVEN_SOURCE_FREESTANDING)   /* certificates and keys written, for tests (proven_internal_cert_issue.h) */
 PROVEN_BUILD_SOURCE("net/src/tls_transport.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the engine over a transport */
 PROVEN_BUILD_SOURCE("net/src/loop.c", PROVEN_SOURCE_HOSTED_ONLY)   /* an event loop over the selector */
+PROVEN_BUILD_SOURCE("net/src/loop_fs_watch.c", PROVEN_SOURCE_HOSTED_ONLY)   /* directory watches on the event loop (RFC-0070 P3) */
 PROVEN_BUILD_SOURCE("net/src/stop.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("net/src/http_event.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the event-driven HTTP server */
 PROVEN_BUILD_SOURCE("net/src/http_event_h2.c", PROVEN_SOURCE_HOSTED_ONLY)   /* HTTP/2 in the event-driven server: the driver of proven_h2_conn_t */
@@ -105,6 +106,7 @@ PROVEN_BUILD_SOURCE("fs/src/fs_scope.c", PROVEN_SOURCE_HOSTED_ONLY)   /* path al
 PROVEN_BUILD_SOURCE("fs/src/fs_walk.c", PROVEN_SOURCE_HOSTED_ONLY)   /* bulk listing, discovery, and usage */
 PROVEN_BUILD_SOURCE("fs/src/fs_ops.c", PROVEN_SOURCE_HOSTED_ONLY)   /* copy, move, replace keeping, remove tree, receipts */
 PROVEN_BUILD_SOURCE("fs/src/fs_trash.c", PROVEN_SOURCE_HOSTED_ONLY)   /* OS trash (own TU, D-101 Q5-a) */
+PROVEN_BUILD_SOURCE("fs/src/fs_watch.c", PROVEN_SOURCE_HOSTED_ONLY)   /* directory watch (RFC-0070 P3, D-117) */
 PROVEN_BUILD_SOURCE("proc/src/proc.c", PROVEN_SOURCE_HOSTED_ONLY)   /* child processes (proven_proc, RFC-0080) */
 PROVEN_BUILD_SOURCE("io/src/io_format.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("io/src/io_print.c", PROVEN_SOURCE_HOSTED_ONLY)
@@ -613,6 +615,7 @@ PROVEN_BUILD_SOURCE("regex/src/regex_back.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("src/proven/panic.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("platform/proven_sys_mem.c", PROVEN_SOURCE_HOSTED_ONLY)   /* the freestanding build uses the inline fallbacks */
 PROVEN_BUILD_SOURCE("fs/platform/proven_sys_fs.c", PROVEN_SOURCE_HOSTED_ONLY)
+PROVEN_BUILD_SOURCE("fs/platform/proven_sys_fs_watch.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("proc/platform/proven_sys_proc.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("platform/proven_sys_time.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("net/platform/proven_sys_net.c", PROVEN_SOURCE_HOSTED_ONLY)

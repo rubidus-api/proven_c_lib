@@ -605,7 +605,8 @@ static DWORD posix_rename_w(const wchar_t *wsrc, const wchar_t *wdest) {
     DWORD e = 0;
     HANDLE h = CreateFileW(wsrc, DELETE | SYNCHRONIZE,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+                           NULL, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         e = GetLastError();
     } else {

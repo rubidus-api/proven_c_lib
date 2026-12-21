@@ -14,6 +14,7 @@
 #include "proven/fs_scope.h"
 #include "proven/fs_walk.h"
 #include "proven/fs_ops.h"
+#include "proven/fs_watch.h"
 #endif
 
 #endif /* PROVEN_FS_UMBRELLA_H */
