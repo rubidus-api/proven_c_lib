@@ -51,7 +51,7 @@ int main(void) {
         o = proven_float_format_options_scientific();
         o.precision = 0;
         o.alternate = true;
-        char sci[7] = "......!";
+        char sci[7] = { '.', '.', '.', '.', '.', '.', '!' };
         PROVEN_TEST_ASSERT(proven_float_format_f64_policy(sci, 6, 1.0, PROVEN_FLOAT_FORMAT_POLICY_DEFAULT, o, &n) == PROVEN_OK &&
                            n == 6 && memcmp(sci, "1.e+00!", 7) == 0, "alternate exponent moves only digits", "");
     }

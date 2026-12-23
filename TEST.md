@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.147.0)
+# proven Test Matrix (v0.148.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -349,6 +349,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 ```
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
+
+v0.148.0, 2026-12-24: the full suite on the release's code (9fb6c13a; after it only the version, documents and one test's string initializer changed) - 514 targets on each word size, tests and manual examples: x86-64 503 PASS, i686 503 PASS, none failed; 11 on each are for other systems and say SKIP. `tests/test_unit_memory_views` on x86-64 ended the first time without an exit code to read, and passed three times when run again.
 
 v0.147.0, 2026-12-21: partial run on the release's code (57464a65, its last commit before the version commit; no platform-layer changes, DECISIONS D-64) - x86-64 and i686 cross-builds (512 targets each, system DLLs only) and native Windows execution of `tests/test_unit_aead_stream` and `en/ex_13_aead_stream` all PASS on both word sizes (4/4).
 

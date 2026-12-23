@@ -18,6 +18,8 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.148.0] - 2026-12-24
+
 ### Added
 
 - `sha3.h` (proven_crypto): SHA3-224, SHA3-256, SHA3-384 and SHA3-512 (FIPS 202), one-shot
