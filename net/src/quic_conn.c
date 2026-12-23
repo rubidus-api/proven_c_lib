@@ -3014,6 +3014,7 @@ void proven_quic_conn_stats(const proven_quic_conn_t *c, proven_quic_stats_t *s)
     s->ecn_state = c->ecn_state;
     s->version = c->version;
     s->vn_version = c->vn_version;
+    s->tls_group = proven_tls_group(c->tls);
 }
 
 bool proven_quic_conn_resumed(const proven_quic_conn_t *c) { return c && c->tls && c->complete && proven_tls_resumed(c->tls); }

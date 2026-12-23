@@ -32,11 +32,16 @@
 #ifndef PROVEN_NO_HTTP3
 
 static proven_u64 g_rng = 0x2545f4914f6cdd1dull;
+/* Everything drawn, kept while g_drawn_on: the hybrid's check finds the private values in it. */
+static proven_byte_t g_drawn[1024];
+static proven_size_t g_drawn_n;
+static bool g_drawn_on;
 static bool test_random(void *ctx, proven_byte_t *out, proven_size_t len) {
     (void)ctx;
     for (proven_size_t i = 0; i < len; ++i) {
         g_rng ^= g_rng << 13; g_rng ^= g_rng >> 7; g_rng ^= g_rng << 17;
         out[i] = (proven_byte_t)(g_rng >> 24);
+        if (g_drawn_on && g_drawn_n < sizeof g_drawn) g_drawn[g_drawn_n++] = out[i];
     }
     return true;
 }
@@ -139,6 +144,18 @@ static bool secrets_agree(const pair_t *p, proven_quic_level_t level) {
     bool down = n3 > 0 && n3 == n4 && memcmp(x, y, n3) == 0;
     /* The two directions are different secrets. */
     return up && down && memcmp(a, x, n1) != 0 && n1 == proven_tls_quic_suite_(p->c)->hash_len;
+}
+
+/* Derive-Secret of RFC 8446 section 7.1 with SHA-256, written out. */
+static void hkdf_label(const proven_byte_t secret[32], const char *label, const proven_byte_t hash[32], proven_byte_t out[32]) {
+    proven_byte_t info[2 + 1 + 64 + 1 + 32];
+    const proven_size_t l = strlen(label);
+    proven_size_t n = 0;
+    info[n++] = 0; info[n++] = 32; info[n++] = (proven_byte_t)(6 + l);
+    memcpy(info + n, "tls13 ", 6); n += 6;
+    memcpy(info + n, label, l); n += l;
+    info[n++] = 32; memcpy(info + n, hash, 32); n += 32;
+    (void)proven_hkdf_expand(PROVEN_HMAC_SHA256, (proven_mem_view_t){ secret, 32 }, (proven_mem_view_t){ info, n }, (proven_mem_mut_t){ out, 32 });
 }
 
 static bool established_both(const pair_t *p) { return proven_tls_is_established(p->c) && proven_tls_is_established(p->s); }
@@ -798,6 +815,65 @@ int main(void) {
                            proven_tls_quic_error_(c) == 0x016d, "and EncryptedExtensions with no quic_transport_parameters is missing_extension, 0x016d", "");
         proven_tls_conn_destroy(c); proven_tls_conn_destroy(tcp);
         proven_tls_test_quic_tp_tcp_(false);
+    }
+
+    PROVEN_TEST_SECTION("X25519MLKEM768's secret (RFC 10024)", "The client's handshake secrets computed again from its two private values and the hellos, with the public functions alone: ML-KEM's 32 bytes, then X25519's, all 64 into the key schedule. Two sides that agree on another order, or on half of it, agree with each other and with nobody else.", "Check hybrid_answer, hybrid_finish and the length given to derive_handshake.");
+    {
+        proven_tls_options_t o = client_options();
+        proven_tls_config_t *hc = config(&o);
+        o = server_options(TP_SERVER_ED, TP_SERVER_ED_KEY);
+        proven_tls_config_t *hs = config(&o);
+        g_drawn_n = 0; g_drawn_on = true;
+        proven_tls_conn_t *c = NULL, *s = NULL;
+        PROVEN_TEST_ASSERT(proven_tls_quic_client_create_(hc, sv("example.test"), NULL, (proven_mem_view_t){ g_ctp, g_ctp_len }, &c) == PROVEN_OK, "a client", "");
+        g_drawn_on = false;
+        PROVEN_TEST_ASSERT(proven_tls_quic_server_create_(hs, (proven_mem_view_t){ g_stp, g_stp_len }, &s) == PROVEN_OK, "a server", "");
+        static proven_byte_t msgs[4096], ek[1184], dk[2400];
+        proven_mem_view_t out = proven_tls_quic_pending_(c, PROVEN_QUIC_LEVEL_INITIAL);
+        const proven_size_t cn = out.size;
+        PROVEN_TEST_ASSERT(cn > 0 && cn < 2500, "a ClientHello", "");
+        memcpy(msgs, out.ptr, cn);
+        PROVEN_TEST_ASSERT(proven_tls_quic_feed_(s, PROVEN_QUIC_LEVEL_INITIAL, (proven_mem_view_t){ msgs, cn }) == PROVEN_OK, "the server answers", "");
+        out = proven_tls_quic_pending_(s, PROVEN_QUIC_LEVEL_INITIAL);
+        const proven_size_t sn = out.size;
+        PROVEN_TEST_ASSERT(sn > 1120 && cn + sn <= sizeof msgs && out.ptr[0] == 2, "a ServerHello", "");
+        memcpy(msgs + cn, out.ptr, sn);
+        PROVEN_TEST_ASSERT(proven_tls_quic_feed_(c, PROVEN_QUIC_LEVEL_INITIAL, (proven_mem_view_t){ msgs + cn, sn }) == PROVEN_OK && proven_tls_group(c) == PROVEN_TLS_GROUP_X25519MLKEM768, "and the client takes it", "");
+
+        /* The private values: 32 bytes drawn whose public value ends the client's share, and 64
+         * whose encapsulation key begins it. */
+        proven_mem_view_t ks = { 0 };
+        PROVEN_TEST_ASSERT(hello_ext(msgs, cn, 51, &ks) && ks.size > 6 + 1216 && ks.ptr[2] == 0x11 && ks.ptr[3] == 0xec, "the hybrid's share comes first", "");
+        const proven_byte_t *mine = ks.ptr + 6;
+        const proven_byte_t *x = NULL, *seed = NULL;
+        proven_byte_t pub[32];
+        for (proven_size_t i = 0; i + 32 <= g_drawn_n && !x; ++i) { proven_x25519_public(pub, g_drawn + i); if (memcmp(pub, mine + 1184, 32) == 0) x = g_drawn + i; }
+        for (proven_size_t i = 0; i + 64 <= g_drawn_n && !seed; ++i)
+            if (proven_mlkem_keygen_from_seed(PROVEN_MLKEM_768, g_drawn + i, (proven_mem_mut_t){ ek, sizeof ek }, (proven_mem_mut_t){ dk, sizeof dk }) == PROVEN_OK && memcmp(ek, mine, 1184) == 0) seed = g_drawn + i;
+        PROVEN_TEST_ASSERT(x && seed, "the share is ML-KEM-768's key, then X25519's, each from bytes drawn for it", "");
+        /* The server's share: found by its header, 0x11ec and 1,120. */
+        const proven_byte_t *theirs = NULL;
+        for (proven_size_t i = cn; i + 4 + 1120 <= cn + sn && !theirs; ++i) if (msgs[i] == 0x11 && msgs[i + 1] == 0xec && msgs[i + 2] == 0x04 && msgs[i + 3] == 0x60) theirs = msgs + i + 4;
+        proven_byte_t both[64];
+        PROVEN_TEST_ASSERT(theirs && proven_mlkem_decaps(PROVEN_MLKEM_768, (proven_mem_view_t){ dk, sizeof dk }, (proven_mem_view_t){ theirs, 1088 }, both) == PROVEN_OK &&
+                           proven_x25519(both + 32, x, theirs + 1088) == PROVEN_OK, "both secrets, ML-KEM's first", "");
+
+        /* RFC 8446 section 7.1, by hand. */
+        const proven_tls_suite_t *suite = proven_tls_quic_suite_(c);
+        PROVEN_TEST_ASSERT(suite && suite->hash_len == 32, "a SHA-256 suite", "");
+        proven_byte_t zero[32] = { 0 }, early[PROVEN_HMAC_MAX_SIZE], derived[32], hsec[PROVEN_HMAC_MAX_SIZE], empty[32], th[32], want[2][32], got[PROVEN_HMAC_MAX_SIZE];
+        proven_sha256((proven_mem_view_t){ NULL, 0 }, empty);
+        proven_sha256((proven_mem_view_t){ msgs, cn + sn }, th);
+        (void)proven_hkdf_extract(PROVEN_HMAC_SHA256, (proven_mem_view_t){ zero, 32 }, (proven_mem_view_t){ zero, 32 }, early);
+        hkdf_label(early, "derived", empty, derived);
+        (void)proven_hkdf_extract(PROVEN_HMAC_SHA256, (proven_mem_view_t){ derived, 32 }, (proven_mem_view_t){ both, 64 }, hsec);
+        hkdf_label(hsec, "c hs traffic", th, want[0]);
+        hkdf_label(hsec, "s hs traffic", th, want[1]);
+        PROVEN_TEST_ASSERT(proven_tls_quic_secret_(c, PROVEN_QUIC_LEVEL_HANDSHAKE, true, got) == 32 && memcmp(got, want[0], 32) == 0 &&
+                           proven_tls_quic_secret_(c, PROVEN_QUIC_LEVEL_HANDSHAKE, false, got) == 32 && memcmp(got, want[1], 32) == 0,
+            "the client's two handshake traffic secrets are the ones computed here", "");
+        proven_tls_conn_destroy(c); proven_tls_conn_destroy(s);
+        proven_tls_config_destroy(hc); proven_tls_config_destroy(hs);
     }
 
     PROVEN_TEST_SECTION("flights cut anywhere", "Handshake bytes a byte at a time, and in pieces of 7 and 64, complete as whole flights do.", "Check the reassembly in handshake_bytes.");

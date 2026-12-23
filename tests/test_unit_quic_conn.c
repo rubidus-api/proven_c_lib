@@ -379,7 +379,8 @@ static int g_alone;
 static bool hook_server_initial_alone(net_t *n, int to, proven_byte_t *b, proven_size_t *len) {
     (void)n;
     proven_quic_hdr_t h;
-    if (to == 0 && g_alone++ == 0 && proven_quic_hdr_parse((proven_mem_view_t){ b, *len }, 8, &h) && h.len < *len) *len = h.len;
+    /* The first with something behind its Initial: an acknowledgement of half a ClientHello has nothing. */
+    if (to == 0 && g_alone == 0 && proven_quic_hdr_parse((proven_mem_view_t){ b, *len }, 8, &h) && h.len < *len) { ++g_alone; *len = h.len; }
     return true;
 }
 
@@ -421,6 +422,18 @@ static bool hook_lose_client_handshake_twice(net_t *n, int to, proven_byte_t *b,
         at += h.len;
     }
     return true;
+}
+
+/* The client's first two datagrams, which hold its ClientHello when it has a hybrid share
+ * (RFC-0084): g_ch says what becomes of them - 1: the second arrives before the first, 2: the
+ * first is lost, 3: the second is, 4: both arrive twice - and g_hook_count counts them. */
+static int g_ch;
+static bool hook_client_hello(net_t *n, int to, proven_byte_t *b, proven_size_t *len) {
+    if (to != 1 || g_hook_count >= 2) return true;
+    const int k = g_hook_count++;
+    if (g_ch == 1 && k == 0) { net_push(n, 1, b, *len, &n->addr[0], n->now + 3000, 0); return false; }
+    if (g_ch == 4) net_push(n, 1, b, *len, &n->addr[0], n->now + 500, 0);
+    return !(g_ch == 2 && k == 0) && !(g_ch == 3 && k == 1);
 }
 
 /* A path that carries no datagram above 1,280 bytes. */
@@ -549,12 +562,60 @@ int main(void) {
         net_init(n, 30);
         n->require_retry = true;
         net_start(n);
-        PROVEN_TEST_ASSERT(run_handshake(n, 10000000) && n->replies == 1 && stats(n, 1).path_validated, "one Retry, then the handshake, the address validated by the token", "");
+        /* The ClientHello is two datagrams (its hybrid key share alone is 1,216 bytes), and a server
+         * that keeps nothing before the token answers each: the client takes the first Retry. */
+        PROVEN_TEST_ASSERT(run_handshake(n, 10000000) && n->replies == 2 && stats(n, 1).path_validated, "a Retry for each of the ClientHello's datagrams, then the handshake, the address validated by the token", "");
         xfers_t *t = calloc(1, sizeof *t);
         xfer_open(n, t, 0, true, 100000);
         PROVEN_TEST_ASSERT(run_xfers(n, t, 10000000), "and data", "");
         free(t);
         net_free(n);
+    }
+
+    PROVEN_TEST_SECTION("a ClientHello in two datagrams (RFC-0084)",
+        "With X25519MLKEM768 the ClientHello does not fit one Initial. Its two datagrams whole, in the other order, one or the other lost, both doubled, each with and without a Retry: the handshake completes and data flows. With the classical groups it is one datagram and one Retry.",
+        "Inspect on_crypto and recvq_insert, proven_quic_server_stateless and on_loss_timeout in net/src/quic_conn.c.");
+    {
+        static const char *const what[5] = { "as sent", "the second first", "the first lost", "the second lost", "both twice" };
+        for (int retry = 0; retry < 2; ++retry) for (g_ch = 0; g_ch < 5; ++g_ch) {
+            net_init(n, 31 + (unsigned)g_ch);
+            n->require_retry = retry != 0;
+            g_hook_count = 0;
+            n->hook = hook_client_hello;
+            net_start(n);
+            net_step(n);
+            PROVEN_TEST_ASSERT(n->sent[0] >= 2 && n->bytes[0] >= 2 * 1200, "the client's first flight is two full datagrams", "");
+            PROVEN_TEST_ASSERT(run_handshake(n, 10000000), what[g_ch], retry ? "with a Retry" : "without a Retry");
+            PROVEN_TEST_ASSERT(stats(n, 1).path_validated && (retry ? n->replies >= 1 : n->replies == 0), "the address validated", "");
+            xfers_t *t = calloc(1, sizeof *t);
+            xfer_open(n, t, 0, true, 100000);
+            xfer_open(n, t, 1, true, 100000);
+            PROVEN_TEST_ASSERT(run_xfers(n, t, 10000000), "and data both ways", "");
+            free(t);
+            net_free(n);
+        }
+        const proven_u16 classical[2] = { PROVEN_TLS_GROUP_X25519, PROVEN_TLS_GROUP_P256 };
+        proven_tls_options_t o = { .alloc = g_alloc, .anchors = g_anchors, .random = test_random, .now = test_now, .now_ctx = &g_now, .alpn = H3, .alpn_count = 1, .groups = classical, .group_count = 2 };
+        proven_tls_config_t *cc = NULL;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &cc) == PROVEN_OK, "a client with the classical groups", "");
+        net_init(n, 36);
+        n->cfg[0].tls = cc;
+        n->require_retry = true;
+        net_start(n);
+        PROVEN_TEST_ASSERT(run_handshake(n, 10000000) && n->replies == 1 && stats(n, 1).tls_group == PROVEN_TLS_GROUP_X25519, "one datagram, one Retry; and a server with the default groups takes the X25519 share it is sent", "");
+        net_free(n);
+        /* The client has the hybrid and sends X25519 first: a HelloRetryRequest over QUIC, and the
+         * second ClientHello is the one in two datagrams. */
+        const proven_u16 late[2] = { PROVEN_TLS_GROUP_X25519, PROVEN_TLS_GROUP_X25519MLKEM768 };
+        proven_tls_config_t *cl = NULL;
+        o.groups = late;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &cl) == PROVEN_OK, "a client with the hybrid second", "");
+        net_init(n, 37);
+        n->cfg[0].tls = cl;
+        net_start(n);
+        PROVEN_TEST_ASSERT(run_handshake(n, 10000000) && stats(n, 0).tls_group == PROVEN_TLS_GROUP_X25519MLKEM768, "a HelloRetryRequest to the hybrid, over QUIC", "");
+        net_free(n);
+        proven_tls_config_destroy(cc); proven_tls_config_destroy(cl);
     }
 
     PROVEN_TEST_SECTION("0-RTT (RFC-0021)",
@@ -709,7 +770,7 @@ int main(void) {
             if (k == 0) PROVEN_TEST_ASSERT(validated_at_once && n->replies == 0, "a token from the last connection, from another port: validated at once", "");
             if (k == 1) PROVEN_TEST_ASSERT(validated_at_once && n->replies == 0, "and a server that asks for Retries asks none of it", "");
             if (k == 2) PROVEN_TEST_ASSERT(!validated_at_once && n->replies == 0, "from another address: as no token (and not dropped)", "");
-            if (k == 3) PROVEN_TEST_ASSERT(n->replies == 1 && stats(n, 1).path_validated, "from another address with Retries asked for: a Retry, as without a token", "");
+            if (k == 3) PROVEN_TEST_ASSERT(n->replies == 2 && stats(n, 1).path_validated, "from another address with Retries asked for: a Retry for each datagram of the hello, as without a token", "");
             if (k == 4) PROVEN_TEST_ASSERT(!validated_at_once, "more than a day old: as no token", "");
             if (k == 5) PROVEN_TEST_ASSERT(!validated_at_once, "without a token: not validated at once, as before", "");
             net_free(n);

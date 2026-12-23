@@ -561,6 +561,7 @@ typedef struct {
     proven_u64 ecn_ce_events;                      /* increases of the peer's CE count acted on */
     proven_u32 version;                            /* the version in use (RFC-0036) */
     proven_u32 vn_version;                         /* a client closed by a Version Negotiation packet: the version to start again in; 0: none */
+    proven_u16 tls_group;               /* proven_tls_group of its handshake */
 } proven_quic_stats_t;
 void proven_quic_conn_stats(const proven_quic_conn_t *c, proven_quic_stats_t *s);
 /* Tests only: `payload` read as the frames of a packet that opened at `lvl` (3: a 0-RTT packet;

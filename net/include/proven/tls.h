@@ -61,6 +61,12 @@ typedef proven_i64 (*proven_tls_now_fn)(void *ctx);
 #define PROVEN_TLS_VERSION_1_2 ((proven_u16)0x0303)
 #define PROVEN_TLS_VERSION_1_3 ((proven_u16)0x0304)
 
+/** @brief Key-exchange groups, as `groups` in the options takes them and as proven_tls_group
+ *         reports. */
+#define PROVEN_TLS_GROUP_X25519MLKEM768 ((proven_u16)0x11ec)  /**< X25519 and ML-KEM-768 together (RFC 10024): holds while either does, so also against a later quantum computer. TLS 1.3 only */
+#define PROVEN_TLS_GROUP_X25519         ((proven_u16)0x001d)
+#define PROVEN_TLS_GROUP_P256           ((proven_u16)0x0017)
+
 /** @brief Bits for `legacy` in the options: parts of TLS that are kept out unless a
  *         configuration names them, because each has a known weakness (the manual says which).
  *         They exist to reach a peer that has nothing better. */
@@ -104,7 +110,7 @@ typedef struct {
     proven_tls_client_auth_t client_auth;    /**< server only */
     const proven_u8str_view_t *alpn;         /**< application protocols, most preferred first; none: ALPN is not used */
     proven_size_t alpn_count;
-    proven_tls_random_fn random;             /**< NULL: proven_random_bytes (the operating system's source); a failed draw is PROVEN_ERR_IO. Required when freestanding. */
+    proven_tls_random_fn random;             /**< NULL: proven_random_bytes (the operating system's source); a failed draw is PROVEN_ERR_IO. Required when freestanding. A cryptographic generator: with X25519MLKEM768 a client learns 32 bytes a server drew */
     void *random_ctx;
     proven_tls_now_fn now;                   /**< NULL: the wall clock. Required when freestanding. */
     void *now_ctx;
@@ -116,6 +122,8 @@ typedef struct {
     proven_u16 min_version;                  /**< the oldest protocol version to agree to; 0: PROVEN_TLS_VERSION_1_2. Below 1.2 needs PROVEN_TLS_LEGACY_CBC */
     proven_u16 max_version;                  /**< the newest; 0: PROVEN_TLS_VERSION_1_3 */
     proven_u32 legacy;                       /**< PROVEN_TLS_LEGACY_* bits; 0: none of it */
+    const proven_u16 *groups;                /**< key-exchange groups (PROVEN_TLS_GROUP_*), most preferred first, each once; none: X25519MLKEM768, X25519, P-256. TLS 1.2 passes over X25519MLKEM768, and a handshake with it takes about 12 KiB of stack. That group alone is "quantum-safe or nothing": it needs `min_version` 1.3, and sessions made under another group are not resumed */
+    proven_size_t group_count;
 } proven_tls_options_t;
 
 /** @brief A configuration. Opaque, immutable, shareable between threads. */
@@ -127,7 +135,9 @@ typedef struct proven_tls_config proven_tls_config_t;
  * @return PROVEN_ERR_INVALID_ARG for a missing allocator, anchors missing where this side
  *         verifies a chain, PIN_ONLY without pins, a certificate without a key or a key
  *         without a certificate, more than 8 certificates, an ALPN name that is empty or
- *         longer than 255 bytes, a missing `random` or `now` in a freestanding build;
+ *         longer than 255 bytes, a group unknown or named twice, only X25519MLKEM768 where
+ *         `min_version` allows TLS 1.2 (which does not have it), a missing `random` or `now` in a
+ *         freestanding build;
  *         PROVEN_ERR_INVALID_FORMAT for PEM that does not parse or holds no certificate or
  *         key, and for an RSA key that is not one this library signs with (not 2048 to 4096
  *         bits, not two primes whose product is its modulus, or one that fails to sign);
@@ -263,6 +273,11 @@ proven_u16 proven_tls_cipher_suite(const proven_tls_conn_t *conn);
  *         for a configuration that allowed them one of the two legacy versions - or 0 before
  *         it is known. */
 proven_u16 proven_tls_version(const proven_tls_conn_t *conn);
+/** @brief The key-exchange group agreed (PROVEN_TLS_GROUP_*): what this connection's traffic keys
+ *         rest on. 0 before it is known, and where none of them was used (a TLS 1.2 session
+ *         resumed, finite-field DHE, RSA key exchange). A TLS 1.3 session resumed makes a new
+ *         exchange, and this is its group; its early data rests on the earlier one's. */
+proven_u16 proven_tls_group(const proven_tls_conn_t *conn);
 /** @brief The application protocol agreed by ALPN; empty when none was. Points into the config. */
 proven_u8str_view_t proven_tls_alpn(const proven_tls_conn_t *conn);
 /** @brief True when the handshake resumed an earlier session instead of exchanging certificates. */

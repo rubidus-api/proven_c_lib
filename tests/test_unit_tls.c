@@ -393,6 +393,36 @@ static bool replay(const char *const *steps, proven_size_t count) {
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
+/* ---- Groups (RFC-0084) ---- */
+#define GH PROVEN_TLS_GROUP_X25519MLKEM768
+#define GX PROVEN_TLS_GROUP_X25519
+#define GP PROVEN_TLS_GROUP_P256
+typedef struct { proven_u16 g[3]; int n; } groups_t;
+/* Every ordered choice of one, two or three of them. */
+static const groups_t GROUP_LISTS[15] = {
+    { { GH }, 1 }, { { GX }, 1 }, { { GP }, 1 },
+    { { GH, GX }, 2 }, { { GH, GP }, 2 }, { { GX, GH }, 2 }, { { GX, GP }, 2 }, { { GP, GH }, 2 }, { { GP, GX }, 2 },
+    { { GH, GX, GP }, 3 }, { { GH, GP, GX }, 3 }, { { GX, GH, GP }, 3 }, { { GX, GP, GH }, 3 }, { { GP, GH, GX }, 3 }, { { GP, GX, GH }, 3 },
+};
+static bool in_list(const groups_t *l, proven_u16 g) { for (int i = 0; i < l->n; ++i) if (l->g[i] == g) return true; return false; }
+
+/* What RFC-0084 4.3 says two TLS 1.3 sides agree on (0: nothing), and whether by a retry. */
+static proven_u16 groups_expect(const groups_t *c, const groups_t *s, bool *retry) {
+    const proven_u16 share1 = c->g[0], share2 = c->g[0] == GH && in_list(c, GX) ? GX : 0;
+    *retry = false;
+    if (s->g[0] == GH && in_list(c, GH)) { *retry = share1 != GH; return GH; }
+    for (int i = 0; i < s->n; ++i) if (s->g[i] == share1 || s->g[i] == share2) return s->g[i];
+    for (int i = 0; i < s->n; ++i) if (in_list(c, s->g[i])) { *retry = true; return s->g[i]; }
+    return 0;
+}
+
+static proven_tls_config_t *groups_config(bool server, const groups_t *l, proven_u16 min, proven_u16 max, bool early) {
+    proven_tls_options_t o = base_options();
+    if (l) { o.groups = l->g; o.group_count = (proven_size_t)l->n; }
+    o.min_version = min; o.max_version = max; o.early_data = early;
+    return server ? server_config(TP_SERVER_P256, TP_SERVER_P256_KEY, &o) : client_config(&o);
+}
+
 int main(void) {
     PROVEN_TEST_SUITE("the TLS 1.3 engine",
         "A client and a server connection wired together in memory: every suite and key type, retries, ALPN, each way verification fails, client certificates, resumption, tampering, and RFC 8448 replayed.",
@@ -2286,6 +2316,167 @@ int main(void) {
         proven_tls_conn_destroy(c2);
         close_pair(&p);
         proven_tls_config_destroy(sc); proven_tls_config_destroy(cc);
+    }
+
+    // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("key-exchange groups",
+        "RFC-0084: the list in the options is checked when the configuration is made; every pair of lists agrees on what the rule says, by a retry where it says so; TLS 1.2 passes over X25519MLKEM768; a side that takes only that group does not resume what another group made.",
+        "Check proven_tls_config_create for the list, server_client_hello for the choice, client_hello_send for the shares, client_session and the ticket's acceptance for the last.");
+    {
+        proven_tls_config_t *c = NULL;
+        proven_tls_options_t o = base_options();
+        o.anchors = g_anchors;
+        const proven_u16 unknown[2] = { GX, 0x001e }, twice[2] = { GX, GX }, only[1] = { GH }, four[4] = { GH, GX, GP, GX };
+        o.groups = unknown; o.group_count = 2;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &c) == PROVEN_ERR_INVALID_ARG, "a group not known (X448)", "");
+        o.groups = twice;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &c) == PROVEN_ERR_INVALID_ARG, "a group named twice", "");
+        o.groups = four; o.group_count = 4;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &c) == PROVEN_ERR_INVALID_ARG, "more groups than there are", "");
+        o.groups = NULL; o.group_count = 1;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &c) == PROVEN_ERR_INVALID_ARG, "a count and no list", "");
+        o.groups = only;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &c) == PROVEN_ERR_INVALID_ARG, "X25519MLKEM768 alone, with TLS 1.2 allowed: a promise a TLS 1.2 peer would walk around", "");
+        o.min_version = PROVEN_TLS_VERSION_1_3;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &c) == PROVEN_OK, "and with TLS 1.3 as the least: taken", "");
+        proven_tls_config_destroy(c);
+        PROVEN_TEST_ASSERT(proven_tls_group(NULL) == 0, "the group of no connection is 0", "");
+
+        /* Every list against every list. */
+        static proven_tls_config_t *cc[15], *sc[15];
+        int retries = 0, refusals = 0, bad = 0;
+        for (int i = 0; i < 15; ++i) {
+            cc[i] = groups_config(false, &GROUP_LISTS[i], PROVEN_TLS_VERSION_1_3, 0, false);
+            sc[i] = groups_config(true, &GROUP_LISTS[i], PROVEN_TLS_VERSION_1_3, 0, false);
+        }
+        for (int i = 0; i < 15; ++i) for (int k = 0; k < 15; ++k) {
+            bool retry = false;
+            const proven_u16 want = groups_expect(&GROUP_LISTS[i], &GROUP_LISTS[k], &retry);
+            pair_t p = { NULL, NULL };
+            g_err_c = PROVEN_OK; g_err_s = PROVEN_OK; g_stash_len[0] = 0; g_stash_len[1] = 0;
+            PROVEN_TEST_ASSERT(proven_tls_client_create(cc[i], sv("example.test"), NULL, &p.c) == PROVEN_OK && proven_tls_server_create(sc[k], &p.s) == PROVEN_OK && proven_tls_group(p.c) == 0, "a pair", "");
+            (void)move(p.c, p.s, &g_err_s, NULL, 0);
+            /* A HelloRetryRequest is a ServerHello with a fixed random: 0xcf21ad74... (RFC 8446 4.1.3). */
+            const proven_mem_view_t out = proven_tls_pending_output(p.s);
+            const bool retried = out.size > 15 && out.ptr[0] == 22 && out.ptr[11] == 0xcf && out.ptr[12] == 0x21 && out.ptr[13] == 0xad && out.ptr[14] == 0x74;
+            pump(p.c, p.s, NULL, NULL);
+            const bool ok = want ? both_up(&p) && proven_tls_group(p.c) == want && proven_tls_group(p.s) == want && retried == retry && transfer(p.c, p.s, 300, 1) && transfer(p.s, p.c, 300, 2)
+                                 : !proven_tls_is_established(p.c) && !proven_tls_is_established(p.s) && proven_tls_alert_sent(p.s) == 40 && proven_tls_alert_received(p.c) == 40;
+            if (!ok) { ++bad; fprintf(stderr, "  groups: client list %d, server list %d: wanted %04x retry %d, got %04x/%04x retry %d\n", i, k, want, retry, proven_tls_group(p.c), proven_tls_group(p.s), retried); }
+            retries += retry; refusals += want == 0;
+            close_pair(&p);
+        }
+        PROVEN_TEST_ASSERT(bad == 0 && retries > 0 && refusals > 0, "every pair of the fifteen lists agrees on the group the rule names, with a retry exactly where it says, or on nothing: handshake_failure", "");
+        printf("  225 pairs of lists: %d by a retry, %d refused\n", retries, refusals);
+        for (int i = 0; i < 15; ++i) { proven_tls_config_destroy(cc[i]); proven_tls_config_destroy(sc[i]); }
+
+        /* TLS 1.2: the first classical group of the server's list that the client has. */
+        bad = 0;
+        for (int i = 1; i < 15; ++i) for (int k = 1; k < 15; ++k) {
+            proven_tls_config_t *c12 = groups_config(false, &GROUP_LISTS[i], 0, i & 1 ? PROVEN_TLS_VERSION_1_2 : 0, false);
+            proven_tls_config_t *s12 = groups_config(true, &GROUP_LISTS[k], 0, i & 1 ? 0 : PROVEN_TLS_VERSION_1_2, false);
+            proven_u16 want = 0;
+            for (int j = 0; j < GROUP_LISTS[k].n && !want; ++j) if (GROUP_LISTS[k].g[j] != GH && in_list(&GROUP_LISTS[i], GROUP_LISTS[k].g[j])) want = GROUP_LISTS[k].g[j];
+            pair_t p = connect_pair(c12, s12, "example.test", NULL, NULL, NULL);
+            const bool ok = want ? both_up(&p) && proven_tls_version(p.c) == PROVEN_TLS_VERSION_1_2 && proven_tls_group(p.c) == want && proven_tls_group(p.s) == want : !proven_tls_is_established(p.c);
+            if (!ok) { ++bad; fprintf(stderr, "  groups, TLS 1.2: client list %d, server list %d\n", i, k); }
+            close_pair(&p);
+            proven_tls_config_destroy(c12); proven_tls_config_destroy(s12);
+        }
+        PROVEN_TEST_ASSERT(bad == 0, "TLS 1.2 passes over X25519MLKEM768 in either list, whichever side it is that has no TLS 1.3", "");
+
+        /* A server that names a group this side's hello did not have. The server is an honest one,
+         * told another list on the way: what TLS 1.2 signs is the randoms and its key, not the hello. */
+        {
+            const groups_t one = { { GX }, 1 }, both = { { GX, GP }, 2 };
+            proven_tls_config_t *c12 = groups_config(false, &one, 0, PROVEN_TLS_VERSION_1_2, false), *s12 = groups_config(true, &both, 0, PROVEN_TLS_VERSION_1_2, false);
+            pair_t p = { NULL, NULL };
+            g_err_c = PROVEN_OK; g_err_s = PROVEN_OK; g_stash_len[0] = 0; g_stash_len[1] = 0;
+            PROVEN_TEST_ASSERT(proven_tls_client_create(c12, sv("example.test"), NULL, &p.c) == PROVEN_OK && proven_tls_server_create(s12, &p.s) == PROVEN_OK, "a pair", "");
+            static proven_byte_t hello[1024];
+            const proven_mem_view_t out = proven_tls_pending_output(p.c);
+            const proven_size_t n = out.size;
+            PROVEN_TEST_ASSERT(n <= sizeof hello, "the hello fits", "");
+            memcpy(hello, out.ptr, n);
+            proven_tls_output_sent(p.c, n);
+            static const proven_byte_t list[8] = { 0, 10, 0, 4, 0, 2, 0, 0x1d };
+            int found = 0;
+            for (proven_size_t i = 0; i + 8 <= n; ++i) if (memcmp(hello + i, list, 8) == 0) { hello[i + 7] = 0x17; ++found; }
+            proven_size_t used = 0;
+            PROVEN_TEST_ASSERT(found == 1 && proven_tls_feed(p.s, (proven_mem_view_t){ hello, n }, &used) == PROVEN_OK, "the server is told P-256 alone", "");
+            pump(p.c, p.s, NULL, NULL);
+            PROVEN_TEST_ASSERT(g_err_c == PROVEN_ERR_PROTOCOL && proven_tls_alert_sent(p.c) == 47 && !proven_tls_is_established(p.c), "a TLS 1.2 key exchange in a group this side did not list: illegal_parameter", "");
+            close_pair(&p);
+            proven_tls_config_destroy(c12); proven_tls_config_destroy(s12);
+        }
+
+        /* A session, and what may resume it. Rows: the client's list, then the server's, for the
+         * first connection and for the second; whether the second resumes. */
+        static const struct { groups_t c1, s1, c2, s2; bool resumed; const char *what; } R[] = {
+            { { { GH, GX }, 2 }, { { GH, GX }, 2 }, { { GH, GX }, 2 }, { { GH, GX }, 2 }, true, "hybrid, then the same" },
+            { { { GH, GX }, 2 }, { { GX }, 1 }, { { GH }, 1 }, { { GH, GX }, 2 }, false, "made under X25519: a client of the hybrid alone does not offer it" },
+            { { { GX }, 1 }, { { GH, GX }, 2 }, { { GX, GH }, 2 }, { { GH }, 1 }, false, "made under X25519: a server of the hybrid alone does not take it" },
+            { { { GH }, 1 }, { { GH, GX }, 2 }, { { GH }, 1 }, { { GH }, 1 }, true, "made under the hybrid: sides of the hybrid alone resume it" },
+            { { { GX }, 1 }, { { GH, GX }, 2 }, { { GH, GX }, 2 }, { { GH, GX }, 2 }, true, "made under X25519, resumed with a hybrid exchange by sides that take both" },
+            { { { GH, GX }, 2 }, { { GH, GX }, 2 }, { { GX }, 1 }, { { GH, GX }, 2 }, true, "made under the hybrid, resumed with X25519" },
+        };
+        for (proven_size_t r = 0; r < COUNT(R); ++r) {
+            /* One server configuration makes the ticket and reads it: its list is changed in
+             * between, as only a test can (a ticket's key does not leave its configuration). */
+            proven_tls_config_t *c1 = groups_config(false, &R[r].c1, PROVEN_TLS_VERSION_1_3, 0, false), *c2 = groups_config(false, &R[r].c2, PROVEN_TLS_VERSION_1_3, 0, false);
+            proven_tls_config_t *s = groups_config(true, &R[r].s1, PROVEN_TLS_VERSION_1_3, 0, false);
+            proven_tls_session_t session = { 0 };
+            pair_t p = connect_pair(c1, s, "example.test", &session, NULL, NULL);
+            const bool first = both_up(&p) && !proven_tls_resumed(p.c);
+            close_pair(&p);
+            s->group_count = (proven_u8)R[r].s2.n;
+            for (int i = 0; i < R[r].s2.n; ++i) s->groups[i] = R[r].s2.g[i];
+            p = connect_pair(c2, s, "example.test", &session, NULL, NULL);
+            PROVEN_TEST_ASSERT(first && both_up(&p) && proven_tls_resumed(p.c) == R[r].resumed && proven_tls_resumed(p.s) == R[r].resumed && proven_tls_group(p.c) == proven_tls_group(p.s) && proven_tls_group(p.c) != 0,
+                R[r].what, "");
+            close_pair(&p);
+            proven_tls_config_destroy(c1); proven_tls_config_destroy(c2); proven_tls_config_destroy(s);
+        }
+
+        /* A record this version did not write has no group: as good as classical, where it matters. */
+        {
+            const groups_t both = { { GH, GX }, 2 }, hybrid = { { GH }, 1 };
+            proven_tls_config_t *c1 = groups_config(false, &both, PROVEN_TLS_VERSION_1_3, 0, false), *c2 = groups_config(false, &hybrid, PROVEN_TLS_VERSION_1_3, 0, false);
+            proven_tls_config_t *s = groups_config(true, &both, PROVEN_TLS_VERSION_1_3, 0, false);
+            proven_tls_session_t session = { 0 };
+            pair_t p = connect_pair(c1, s, "example.test", &session, NULL, NULL);
+            PROVEN_TEST_ASSERT(both_up(&p), "a session under the hybrid", "");
+            close_pair(&p);
+            ((proven_tls_session_data_t *)(void *)session.opaque)->group = 0;
+            const proven_tls_session_t old = session;
+            p = connect_pair(c2, s, "example.test", &session, NULL, NULL);
+            PROVEN_TEST_ASSERT(both_up(&p) && !proven_tls_resumed(p.c), "a record of an earlier version: not offered where only the hybrid will do", "");
+            close_pair(&p);
+            session = old;
+            p = connect_pair(c1, s, "example.test", &session, NULL, NULL);
+            PROVEN_TEST_ASSERT(both_up(&p) && proven_tls_resumed(p.c), "and resumed everywhere else", "");
+            close_pair(&p);
+            proven_tls_config_destroy(c1); proven_tls_config_destroy(c2); proven_tls_config_destroy(s);
+        }
+
+        /* 0-RTT with the default groups, the retry of a client that sends the wrong share first,
+         * and every byte of a hybrid handshake arriving alone. */
+        {
+            proven_tls_config_t *c1 = groups_config(false, NULL, 0, 0, true), *s = groups_config(true, NULL, 0, 0, true);
+            proven_tls_session_t session = { 0 };
+            const wire_t slow = { .chunk = 1 };
+            pair_t p = connect_take(c1, s, &session);
+            PROVEN_TEST_ASSERT(both_up(&p) && proven_tls_group(p.c) == GH && proven_tls_group(p.s) == GH, "with nothing said about groups, X25519MLKEM768 is what two sides agree on", "");
+            close_pair(&p);
+            zrtt(c1, s, &session, true, pem("early words"), "an answer");
+            PROVEN_TEST_ASSERT(both_up(&g_zr.p) && proven_tls_resumed(g_zr.p.c) && g_zr.got_len == 11 && memcmp(g_zr.got, "early words", 11) == 0 && g_zr.answered_early && proven_tls_group(g_zr.p.c) == GH,
+                "early data over it, taken and answered before the handshake ends", "");
+            close_pair(&g_zr.p);
+            p = connect_pair(c1, s, "example.test", NULL, &slow, &slow);
+            PROVEN_TEST_ASSERT(both_up(&p) && proven_tls_group(p.s) == GH, "and the handshake a byte at a time", "");
+            close_pair(&p);
+            proven_tls_config_destroy(c1); proven_tls_config_destroy(s);
+        }
     }
 
     // ---------------------------------------------------------------

@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 180 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 182 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -371,7 +371,7 @@ Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before
 ## Test catalog
 
 
-The hosted full run builds and executes 244 registered tests - 244 executables in all. The manual's 258 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 257 test files: the 244 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 246 registered tests - 246 executables in all. The manual's 258 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 259 test files: the 246 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -664,6 +664,33 @@ Sub-checks:
 - Depth: `PROVEN_DER_BER_MAX_DEPTH` levels below the outermost are read; one more is refused.
 - The buffer: an empty one measures (OUT_OF_BOUNDS with the size), too small gives the size, exactly enough succeeds; NULL `len` and an ill-formed view are INVALID_ARG; 70,000 bytes under an indefinite SEQUENCE come out a byte longer than they went in, and `proven_der_read` reads the result.
 
+### `tests/test_unit_sha3` - sha3.h: SHA-3 and SHAKE
+
+Intent: run NIST's published cases for the four SHA-3 digests and both SHAKE functions through the public functions, whole and in pieces, and refuse what each call says it refuses.
+
+Sub-checks:
+
+- Published vectors (NIST's ACVP server, whole-byte cases copied into `tests/test_unit_sha3_vectors.h`): SHA3-224/256/384/512 and SHAKE128/256 with messages from empty to past a block, at each side of the block's end, and SHAKE outputs of 16 to 512 bytes; one-shot, and with the message and SHAKE's output cut in two at every point; nothing written past the output; a finished SHA-3 state is all zeros.
+- NIST's Monte Carlo chain, its first 1,000 hashes, for each of the six.
+- SHAKE: 700 bytes read in pieces of every size from 1 to 340 equal one call's; one-shot outputs of 0 to 340 bytes are its beginnings; in place; SHAKE256 differs from SHAKE128.
+- Misuse: every digest length from 0 to 100 but 28, 32, 48 and 64, and null pointers with a size, are `PROVEN_ERR_INVALID_ARG`; a SHAKE message after output began, and a state never begun, `PROVEN_ERR_INVALID_STATE`; a refused call leaves the state and the output as they were.
+
+Failure tip: a wrong one-shot digest points at the permutation, the rate or the domain byte in `crypto/src/sha3.c`; digests wrong only in pieces at the positions `sponge_absorb` and `sponge_squeeze` keep.
+
+### `tests/test_unit_mlkem` - mlkem.h: ML-KEM
+
+Intent: run published keys and ciphertexts of ML-KEM-512, 768 and 1024 through the public functions, show that a changed ciphertext gives the other secret FIPS 203 defines and no error, and refuse every malformed key.
+
+Sub-checks:
+
+- Published vectors (`tests/test_unit_mlkem_vectors.h`): key pairs from seeds of NIST's ACVP server and of Project Wycheproof (a matrix that needs unusually many draws), compared by hash; ACVP ciphertexts that are genuine, changed, and decrypting to a message they were not made from; nothing written past a key.
+- 100 exchanges a set, drawn from SHAKE128: the hash over every key, ciphertext, secret and rejection secret is the one OpenSSL 3.5 computes; both sides agree each time; 64 random bytes a key pair and 32 an encapsulation, no more.
+- One bit changed in every thirteenth byte of a ciphertext, and in its last: `PROVEN_OK`, another secret, the same one twice, and SHAKE256 of z and the ciphertext.
+- A decapsulation key whose public part or hash changed is `PROVEN_ERR_INVALID_FORMAT`; so is an encapsulation key with 3329 or 4095 at any position, while 3328 is taken. A refusal zeroes the secret and leaves the ciphertext buffer alone.
+- Misuse: wrong lengths, buffers a byte short, overlaps of one byte, null pointers, an unset generator, unknown sets - each its documented error, nothing written and nothing drawn.
+
+Failure tip: a wrong key points at sampling, the NTT or the 12-bit encoding in `crypto/src/mlkem.c`; right keys and a wrong 100-exchange hash at encapsulation or compression; only changed ciphertexts wrong at the comparison in `proven_mlkem_decaps`.
+
 ### `tests/test_unit_blake2b_argon2` - blake2.h BLAKE2b and argon2.h: Argon2id
 
 Intent: run the published BLAKE2b and Argon2id vectors through the public functions, with Argon2id cases from an independent implementation for what the published ones do not reach, the limits, the allocator contract, and malformed PHC strings.
@@ -706,10 +733,6 @@ Sub-checks:
 
 Intent: run the published AEAD, AES, X25519 and Ed25519 vectors through the public functions with their errors, agree ECDH and finite-field DH keys both ways, check ECDSA from a scalar against a key's own signature, and the hashes' compression functions against the hashes.
 
-### `tests/test_unit_aead_stream` - aead_stream.h: streaming AEAD (Tink AES-GCM-HKDF and age STREAM)
-
-Intent: verify Tink AES256-GCM-HKDF-SHA256 and age v1 STREAM (16- and 32-byte keys) against deterministic known-answer vectors checked independently against OpenSSL/cryptography, incremental and one-shot equivalence, exact in-place mode, partial-overlap refusal, STREAM attack rejection (bit flips, swap, drop, duplicate, truncation, moved last flag, empty trailing segment, wrong key/AAD/header), output zeroing and `open_all` full prefix wipe, 2^32 segment counter limit, and the argument/state/bounds matrix.
-
 Sub-checks:
 
 - ChaCha20-Poly1305: every case of test_unit_crypto's set (RFC 8439 section 2.8.2 first) seals to the expected bytes and tag and opens; a changed tag is `PROVEN_ERR_UNTRUSTED` with zeros left; every ChaCha20 keystream case.
@@ -722,6 +745,20 @@ Sub-checks:
 - RFC-0068: an AES-GCM or ChaCha20-Poly1305 open past the block counter's limit `PROVEN_ERR_INVALID_ARG` (64-bit hosts); a raw ChaCha20 stream that would wrap panics, its last block does not; Ed25519 signing with a wrong public key passed gives the seed's own signature.
 
 Failure tip: inspect `crypto/src/aead.c`, `crypto/src/kex.c`, `crypto/src/dh.c` and the v0.111.0 functions at the end of `crypto/src/sign.c`; the arithmetic itself is `test_unit_crypto`'s business.
+
+### `tests/test_unit_aead_stream` - aead_stream.h: streaming AEAD (Tink AES-GCM-HKDF and age STREAM)
+
+Intent: verify Tink AES256-GCM-HKDF-SHA256 and age v1 STREAM (16- and 32-byte keys) against deterministic known-answer vectors computed by a second implementation over OpenSSL (Python's `cryptography`), incremental and one-shot equivalence, exact in-place mode, partial-overlap refusal, STREAM attack rejection in both formats, output zeroing and `open_all` full prefix wipe, 2^32 segment counter limit, and the argument/state/bounds matrix.
+
+Sub-checks:
+
+- Known answers: Tink, an empty message and 20 bytes with associated data; age, an empty message and 20 bytes under a 16-byte key and 20 bytes under a 32-byte key; the SHA-256 of three longer streams (two and three Tink segments, two age segments).
+- In place: a segment sealed and opened over itself; a partial overlap, and any overlap in the one-shot calls, `PROVEN_ERR_INVALID_ARG`.
+- Attacks on a Tink stream of three segments: a bit changed in the header, salt, nonce prefix, a ciphertext or a tag; a wrong key and wrong associated data; ten truncations; a segment dropped; an empty last segment added; the last flag moved; a refused stream stays refused.
+- Attacks on both formats, on a stream of four segments whose two middle ones have the same length: the two swapped, either one in place of the other, one given twice, one or both dropped, the last given twice, the stream cut at every segment boundary; a bit changed at both ends of the ciphertext and of the tag of every segment; another stream's header, and another stream's segment, under the same key; a middle segment called last, and a full-length last one called a middle one. The same pieces put together in order open. Every refusal is `PROVEN_ERR_UNTRUSTED` with a length of 0 and no plaintext left.
+- Limits and arguments: a Tink segment past the 2^32nd `PROVEN_ERR_LIMIT`; keys, segment sizes, associated data with age, a missing generator, short buffers (the stream stays usable), calls after the end; the size helpers at their edges.
+
+Failure tip: inspect `crypto/src/aead_stream.c`: `make_nonce` for a swapped, duplicated or dropped segment or a moved last flag, `proven_aead_stream_open` for a changed bit, `proven_aead_stream_open_all` for plaintext left behind, `proven_aead_stream_opened_size` for a cut stream; the ciphers themselves are `test_unit_aead_kex`'s business.
 
 ### `tests/test_unit_fmt_to` - fmt: string precision, argument counts, proven_fmt_to
 
@@ -1063,7 +1100,8 @@ Sub-checks:
 - At 1, 5 and 20 percent loss, with reordering and duplication and jitter: four streams, half a megabyte each, both ways, every byte in order.
 - A lost Finished behind 1-RTT data: the client's two first datagrams that carry a Handshake packet (its Finished, then the probe that carries it again) are lost while it is already sending a megabyte the server cannot read yet; the Finished goes out again although that data fills the congestion window, and the megabyte arrives. Before this was fixed, the client waited for an acknowledgement that could not come, with no timer left (found by the private UDP check, once in seventeen runs).
 - A hundred bidirectional streams from the client and a hundred unidirectional ones from the server at once; the 101st of each kind is PROVEN_ERR_BUSY; once they end, both sides have freed every stream, and a hundred more open on the credit MAX_STREAMS renews.
-- A server that requires a Retry: one Retry, the token comes back, the address counts as validated, and data flows.
+- A server that requires a Retry: a Retry for each datagram of the ClientHello (two, with the default groups), the token comes back, the address counts as validated, and data flows.
+- A ClientHello in two datagrams (RFC-0084: X25519MLKEM768's share alone is 1,216 bytes): as sent, the second first, the first lost, the second lost, both twice, each with and without a Retry - the handshake completes and data flows both ways; with the classical groups it is one datagram and one Retry; a client that sends X25519 first is brought to the hybrid by a HelloRetryRequest over QUIC.
 - Version negotiation: a client Initial of another version is answered; a client ignores an answer that lists version 1 and goes on; one that does not ends the attempt (CONNECTION_REFUSED).
 - An application's close (0x1234) reaches the peer as the peer's, application, with its code; both sides end after the closing period; the draining side sends nothing. A close asked for two seconds after the engine last saw the clock, its timeout looked at before anything is sent, is not over at once: the closing period starts at the first chance to send the close, and the peer gets its code. (Before this was fixed the period began at the stale time and the close was never sent; found when the event server closed an idle connection.) Both sides closing at once, the peer's close arriving before this side's own has gone: over within a second, a draining period, not the idle timeout.
 - Acknowledgements alone (RFC 9000 section 13.2.1): an idle connection between two of these engines sends no datagram in a second. Before this was fixed each side answered the other's ACK-only packet with one of its own, a hundred datagrams a second here (found by the event server's test, where both ends are this library; aioquic never answers an ACK, so the interop check could not see it).
@@ -1174,6 +1212,7 @@ Sub-checks:
 - A ServerHello changed: a suite not offered, a group with no share sent, supported_versions naming a version not offered or TLS 1.2, server_name, a cookie outside a retry, or one of TLS 1.2's extensions the client's hello carries (extended_master_secret, renegotiation_info, ec_point_formats, session_ticket, encrypt_then_mac) - each an extension known and out of place (illegal_parameter, RFC 8446 4.1.3, 4.2.1, 4.2); supported_versions of three bytes (decode_error); an extension of a type the client does not know (unsupported_extension, 4.2); an X25519 share of zeros, key_share twice (illegal_parameter, the engine's choice).
 - An EncryptedExtensions holding key_share, supported_versions, extended_master_secret or session_ticket (illegal_parameter: known and out of place) or a type unknown (unsupported_extension); the control, an empty one, is taken.
 - A HelloRetryRequest for a group already shared or never offered (illegal_parameter), and a second one (unexpected_message). The server sends no cookie, so a changed cookie has nothing to test.
+- The hybrid group X25519MLKEM768 (RFC-0084): a client's share a byte short or long, with a value of 3329 in its encapsulation key, with zeros for X25519, or with its parts in the wrong order, a server's share a byte short or long or with zeros for X25519, a ServerHello for a group listed but not shared, retries for the hybrid and for X25519 when both were sent, a retry for a group the client does not list, a first hello repeated after a retry, and a ServerHello for X25519 after a retry for the hybrid: illegal_parameter each. A second, bad share for the hybrid after a good one changes nothing. A bit of the ciphertext changed: the hello is taken, the next record gives bad_record_mac. The two X25519 values in a hello are the same.
 - A resumption's ClientHello: each of the binder's 32 bytes changed (decrypt_error); each byte of the ticket changed, never a resumption (no pre_shared_key in the ServerHello, where the unchanged ClientHello gets one).
 - A TLS 1.3 CertificateVerify, to either side, under a scheme the peer's P-256 key cannot use or one never offered, and to a client whose server holds an RSA key, under rsa_pkcs1_sha512 (for certificates only): illegal_parameter, the engine's choice. The controls, the key's own scheme with a wrong signature, get decrypt_error.
 - A TLS 1.2 ClientKeyExchange: an X25519 key of zeros, one a byte short, a P-256 point off the curve (illegal_parameter, the engine's choice); the controls, the X25519 base point and the P-256 generator, are taken.
@@ -1203,6 +1242,7 @@ Sub-checks:
 - A quiet connection gives its keys back (RFC-0025 step 3, `proven_tls_compact_`): a connection with no keys yet refuses; for the three TLS 1.3 suites and three TLS 1.2 AEAD suites, both sides compacted (and a second compaction refused), data both ways remakes the keys and frees nothing more, compacted again a key update (1.3) and data both ways, and a pair destroyed while compact leaves nothing; each connection gives back its two expanded contexts less the seeds it keeps (over 600 bytes; printed).
 - A lying wire: a single-bit change at every seventh byte of each direction of the handshake never leaves both sides established; an HTTP request, a record claiming 65,535 bytes, application data before a handshake, a fatal alert, and a plaintext handshake record on an established connection are each refused with the stated alert; a run of ChangeCipherSpec records is tolerated briefly and then refused; key-update requests (forged under the peer's real keys) are answered, and refused once the unsent answers pass the output limit.
 - RFC 8448 sections 3 and 7 through the client: given the trace's ClientHello and X25519 key, the client accepts the server's records and produces exactly the client's - the Finished record, the application data record, the close - byte for byte.
+- Key-exchange groups (RFC-0084): a group unknown, named twice, more than there are, a count without a list, and X25519MLKEM768 alone with TLS 1.2 allowed are refused when the configuration is made; all 225 pairs of the fifteen ordered lists, in TLS 1.3, agree on the group a separately written rule names, with a HelloRetryRequest exactly where it says and handshake_failure where nothing is common; 196 pairs in TLS 1.2 pass over the hybrid; six rows of sessions made under one list and resumed under another, and a session record from before the field existed: a side that takes only the hybrid neither offers nor accepts what another group made; a TLS 1.2 key exchange signed by an honest server in a group the client did not list is refused; the default, 0-RTT over it, and the handshake a byte at a time.
 - TLS 1.2 at its record limit, for an AES-GCM and a ChaCha20 suite, the count of records put at 2^24 - 2 on both sides by an internal call: two more records are written and read, the next write is `PROVEN_ERR_OVERFLOW` with nothing queued, and the other direction goes on.
 - The renewal of an RSA key's blinding pair, the count of uses put at 65,533 by an internal call: five handshakes across the renewal all complete, and the count begins again at it.
 - An id-RSASSA-PSS certificate (RFC 4055; D-61), the test issuer's 2048-bit key written so: for this side `PROVEN_ERR_UNSUPPORTED`; held by the test's server through an internal call, believed when the signature is labelled `rsa_pss_pss_sha256` in TLS 1.3 and 1.2, refused (`PROVEN_ERR_PROTOCOL`) when labelled `rsa_pss_rsae_sha256` and in TLS 1.0, as an rsaEncryption key labelled `rsa_pss_pss_sha256` is.
@@ -1244,6 +1284,7 @@ Sub-checks:
 - Every single-bit change of the Initial and Handshake flights in both directions (6,920 handshakes) leaves the pair unestablished: 6,854 end with an error code, 66 wait for bytes that never come (a length made longer).
 
 The suite is a skip in a build with `PROVEN_NO_HTTP3`.
+- X25519MLKEM768 (RFC-0084): the client's two private values are found among the bytes it drew, the ML-KEM and X25519 secrets are computed from the hellos with the public functions, and the handshake secrets derived from the 64 bytes by a key schedule written out in the test equal the engine's.
 
 Failure tip: inspect the QUIC-mode parts of `net/src/tls13.c` (`quic_emit`, `keys_read`, `keys_write`, `proven_tls_quic_*`). A changed handshake that completes means some byte reaches neither the transcript nor a check. Not covered here: an independent peer (the private check runs aioquic's TLS engine against this one in both roles, secret by secret); packet protection of these bytes and the QUIC transport (RFC-0017 Q-2).
 

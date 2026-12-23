@@ -2,6 +2,7 @@
 #include "proven_internal_tls.h"
 #include "proven_internal_quic.h"
 #include "../platform/proven_sys_net_mem.h"
+#include "proven/mlkem.h"
 
 /* The TLS 1.3 state machine (RFC 8446), both roles. Bytes in, bytes out: no I/O, no clock and
  * no random source of its own - those come from the config.
@@ -58,8 +59,13 @@
 #define EXT_KEY_SHARE 51
 #define EXT_QUIC_TRANSPORT_PARAMETERS 0x39
 
-#define GROUP_P256 0x0017
-#define GROUP_X25519 0x001d
+#define GROUP_P256 PROVEN_TLS_GROUP_P256
+#define GROUP_X25519 PROVEN_TLS_GROUP_X25519
+#define GROUP_HYBRID PROVEN_TLS_GROUP_X25519MLKEM768
+/* X25519MLKEM768 (RFC 10024): each share and the secret are ML-KEM's part, then X25519's 32 bytes. */
+#define HYBRID_CLIENT_SHARE (1184 + 32)
+#define HYBRID_SERVER_SHARE (1088 + 32)
+static_assert(HYBRID_CLIENT_SHARE == PROVEN_MLKEM_768_EK_SIZE + 32 && HYBRID_SERVER_SHARE == PROVEN_MLKEM_768_CT_SIZE + 32, "the shares' sizes");
 
 #define SIG_ECDSA_P256_SHA256 0x0403
 #define SIG_ECDSA_P384_SHA384 0x0503
@@ -123,6 +129,8 @@ typedef struct {
     proven_byte_t x25519_priv[32];                /* SECRET */
     proven_byte_t p256_priv[32];                  /* SECRET */
     bool have_p256;
+    proven_tls_buf_t mlkem_dk;                    /* client, once it has offered the hybrid: ML-KEM's decapsulation key. SECRET */
+    proven_u8 shares_sent;                        /* client: the groups its last hello had a share for, as group_bit gives them */
     bool retried;                                 /* a HelloRetryRequest has happened */
     bool ccs_sent;
     proven_u16 group;                             /* the group agreed */
@@ -229,6 +237,7 @@ struct proven_tls_conn {
     proven_u16 early_read;                        /* server: application bytes read that arrived early (at most a ticket's 16,384) */
     proven_u32 read_total;                        /* application bytes read, held at its largest */
     proven_u16 version;                           /* 0 until agreed */
+    proven_u16 group;                             /* the group this connection's keys rest on; 0: none, or not known yet */
     proven_tls_state_t state;
     proven_err_t error;                           /* the failure, to be returned once */
     int alert_sent, alert_received;
@@ -628,6 +637,50 @@ static bool key_agree(proven_tls_conn_t *c, proven_u16 group, proven_mem_view_t 
     return false;
 }
 
+static proven_u8 group_bit(proven_u16 group) { return group == GROUP_HYBRID ? 1 : group == GROUP_X25519 ? 2 : group == GROUP_P256 ? 4 : 0; }
+
+/* The configuration's source as mlkem.h takes one, a failure noted in the connection. */
+static void conn_rng_fill(void *ctx, void *buf, proven_size_t len) { (void)tls_rand((proven_tls_conn_t *)ctx, (proven_byte_t *)buf, len); }
+static proven_u64 conn_rng_u64(void *ctx) { proven_u64 v = 0; conn_rng_fill(ctx, &v, sizeof v); return v; }
+static const proven_rng_vtable_t CONN_RNG = { .next_u64 = conn_rng_u64, .fill = conn_rng_fill };
+
+/* The client's half of the hybrid: a new ML-KEM key, and the public value of x25519_priv after it
+ * (the same value an X25519 share beside it has: RFC 9954 section 3.2). */
+static bool hybrid_offer(proven_tls_conn_t *c, proven_byte_t share[HYBRID_CLIENT_SHARE]) {
+    proven_tls_buf_t *dk = &c->hs->mlkem_dk;
+    if (!buf_reserve(c, dk, PROVEN_MLKEM_768_DK_SIZE)) return false;
+    dk->len = PROVEN_MLKEM_768_DK_SIZE;
+    if (proven_mlkem_keygen(PROVEN_MLKEM_768, (proven_rng_t){ .vt = &CONN_RNG, .ctx = c }, (proven_mem_mut_t){ .ptr = share, .size = PROVEN_MLKEM_768_EK_SIZE },
+                            (proven_mem_mut_t){ .ptr = dk->ptr, .size = dk->len }) != PROVEN_OK || c->rand_failed) return false;
+    proven_x25519_public(share + PROVEN_MLKEM_768_EK_SIZE, c->hs->x25519_priv);
+    return true;
+}
+
+/* The server's: its share and the secret, from the client's. The errors are RFC 10024 section 4's. */
+static proven_err_t hybrid_answer(proven_tls_conn_t *c, proven_mem_view_t theirs, proven_byte_t share[HYBRID_SERVER_SHARE], proven_byte_t shared[64]) {
+    if (theirs.size != HYBRID_CLIENT_SHARE) return tls_illegal(c);
+    if (!tls_rand(c, c->hs->x25519_priv, 32)) return tls_nomem(c);
+    const proven_err_t e = proven_mlkem_encaps(PROVEN_MLKEM_768, (proven_rng_t){ .vt = &CONN_RNG, .ctx = c }, (proven_mem_view_t){ .ptr = theirs.ptr, .size = PROVEN_MLKEM_768_EK_SIZE },
+                                               (proven_mem_mut_t){ .ptr = share, .size = PROVEN_MLKEM_768_CT_SIZE }, shared);
+    if (c->rand_failed) { tls_wipe(shared, 64); return tls_nomem(c); }
+    if (e != PROVEN_OK) return tls_illegal(c);                     /* a value out of range in the key */
+    if (!proven_tls_x25519_(shared + 32, c->hs->x25519_priv, theirs.ptr + PROVEN_MLKEM_768_EK_SIZE)) { tls_wipe(shared, 64); return tls_illegal(c); }
+    proven_x25519_public(share + PROVEN_MLKEM_768_CT_SIZE, c->hs->x25519_priv);
+    return PROVEN_OK;
+}
+
+/* The client's secret from the server's share. A changed ciphertext is no error here (mlkem.h):
+ * the first record under the keys made from it does not open. */
+static proven_err_t hybrid_finish(proven_tls_conn_t *c, proven_mem_view_t theirs, proven_byte_t shared[64]) {
+    const proven_tls_buf_t *dk = &c->hs->mlkem_dk;
+    if (theirs.size != HYBRID_SERVER_SHARE || !proven_tls_x25519_(shared + 32, c->hs->x25519_priv, theirs.ptr + PROVEN_MLKEM_768_CT_SIZE)) return tls_illegal(c);
+    if (proven_mlkem_decaps(PROVEN_MLKEM_768, (proven_mem_view_t){ .ptr = dk->ptr, .size = dk->len }, (proven_mem_view_t){ .ptr = theirs.ptr, .size = PROVEN_MLKEM_768_CT_SIZE }, shared) != PROVEN_OK) {
+        tls_wipe(shared, 64);
+        return tls_fail(c, AL_INTERNAL_ERROR, PROVEN_ERR_PROTOCOL);          /* only this side's own key could be at fault */
+    }
+    return PROVEN_OK;
+}
+
 static bool make_p256_key(proven_tls_conn_t *c, proven_byte_t pub[65]) {
     /* A scalar in range is all but certain on the first draw; the loop is for the rest. */
     for (;;) {
@@ -645,7 +698,7 @@ static void hs_free(proven_tls_conn_t *c) {
     if (!h) return;
     buf_free(c, &h->first_hello); buf_free(c, &h->reassembly); buf_free(c, &h->scratch); buf_free(c, &h->peer_leaf); buf_free(c, &h->ticket12);
     if (h->dh.ptr) tls_wipe(h->dh.ptr, h->dh.cap);
-    buf_free(c, &h->dh);
+    buf_free(c, &h->dh); buf_free(c, &h->mlkem_dk);
     tls_wipe(h, sizeof *h);
     c->alloc.free_fn(c->alloc.ctx, h);
     c->hs = NULL;
@@ -1018,6 +1071,8 @@ static proven_tls_session_data_t *client_session(proven_tls_conn_t *c) {
     /* A ticket of the other QUIC version is not offered (RFC 9369 section 5). */
     if (is_quic(c) && (s->ticket_v2 != 0) != (c->quic->orig_version == PROVEN_QUIC_VERSION_2)) return NULL;
 #endif
+    /* Where only the hybrid will do, not a session a classical exchange made (RFC-0084 4.6). */
+    if (proven_tls_config_hybrid_only_(c->config) && s->group != GROUP_HYBRID) return NULL;
     return s;
 }
 
@@ -1068,6 +1123,7 @@ static proven_err_t client_hello_send(proven_tls_conn_t *c) {
         /* The session id is at a fixed place: after the type and length, the version and the random. */
         h->session_id_len = h->test_hello[38];
         for (proven_size_t i = 0; i < h->session_id_len && i < 32; ++i) h->session_id[i] = h->test_hello[39 + i];
+        h->shares_sent = group_bit(GROUP_X25519);
         if (!buf_append(c, &h->first_hello, h->scratch.ptr, h->scratch.len)) return tls_nomem(c);
         return emit(c, PROVEN_TLS_CT_HANDSHAKE, h->scratch.ptr, h->scratch.len, 0x01) ? PROVEN_OK : tls_nomem(c);
     }
@@ -1138,7 +1194,12 @@ static proven_err_t client_hello_send(proven_tls_conn_t *c) {
         for (proven_u16 v = PROVEN_TLS_VERSION_1_3; v >= PROVEN_TLS_VERSION_1_0; --v) if (v >= cfg->min_version && v <= cfg->max_version && (v == PROVEN_TLS_VERSION_1_3 || offer12)) wr_uint(&w, v, 2);
         wr_close(&w, l, 1); wr_close(&w, e, 2);
     }
-    wr_uint(&w, EXT_SUPPORTED_GROUPS, 2); wr_uint(&w, 6, 2); wr_uint(&w, 4, 2); wr_uint(&w, GROUP_X25519, 2); wr_uint(&w, GROUP_P256, 2);
+    {
+        wr_uint(&w, EXT_SUPPORTED_GROUPS, 2);
+        proven_size_t e = wr_open(&w, 2), l = wr_open(&w, 2);
+        for (proven_u8 i = 0; i < cfg->group_count; ++i) if (offer13 || cfg->groups[i] != GROUP_HYBRID) wr_uint(&w, cfg->groups[i], 2);
+        wr_close(&w, l, 2); wr_close(&w, e, 2);
+    }
     wr_sig_algs(&w);
     if (offer12) {
         /* What a TLS 1.2 server needs to see. The extended master secret is not optional here:
@@ -1164,11 +1225,23 @@ static proven_err_t client_hello_send(proven_tls_conn_t *c) {
     if (offer13) {
         wr_uint(&w, EXT_KEY_SHARE, 2);
         proven_size_t e = wr_open(&w, 2), l = wr_open(&w, 2);
-        if (h->retried && h->group == GROUP_P256) {
+        /* After a retry, the group asked for, under a new key. Before one, the most preferred; and
+         * with the hybrid X25519 as well, so that a server without ML-KEM answers in one round trip. */
+        const proven_u16 first = h->retried ? h->group : cfg->groups[0];
+        if (h->retried && !tls_rand(c, h->x25519_priv, 32)) return tls_nomem(c);
+        h->shares_sent = group_bit(first);
+        if (first == GROUP_P256) {
             proven_byte_t pub[65];
             if (!make_p256_key(c, pub)) return tls_nomem(c);
             wr_uint(&w, GROUP_P256, 2); wr_uint(&w, 65, 2); wr_bytes(&w, pub, 65);
-        } else {
+        }
+        if (first == GROUP_HYBRID) {
+            proven_byte_t pub[HYBRID_CLIENT_SHARE];
+            if (!hybrid_offer(c, pub)) return tls_nomem(c);
+            wr_uint(&w, GROUP_HYBRID, 2); wr_uint(&w, HYBRID_CLIENT_SHARE, 2); wr_bytes(&w, pub, HYBRID_CLIENT_SHARE);
+            if (!h->retried && proven_tls_config_has_group_(cfg, GROUP_X25519)) h->shares_sent |= group_bit(GROUP_X25519);
+        }
+        if (h->shares_sent & group_bit(GROUP_X25519)) {
             proven_byte_t pub[32];
             proven_x25519_public(pub, h->x25519_priv);
             wr_uint(&w, GROUP_X25519, 2); wr_uint(&w, 32, 2); wr_bytes(&w, pub, 32);
@@ -1347,7 +1420,7 @@ static proven_err_t client_server_hello(proven_tls_conn_t *c, proven_rd_t body, 
     if (retry) {
         if (h->retried) return tls_unexpected(c);                 /* one retry, not two */
         /* It must ask for something else than what was sent, and something this side offered. */
-        if (!have_share || group != GROUP_P256) return tls_illegal(c);
+        if (!have_share || !proven_tls_config_has_group_(c->config, group) || (h->shares_sent & group_bit(group))) return tls_illegal(c);
         c->suite = suite;
         proven_tls_transcript_init(&h->transcript, suite->hash);
         proven_tls_transcript_update(&h->transcript, (proven_mem_view_t){ .ptr = h->first_hello.ptr, .size = h->first_hello.len });
@@ -1368,10 +1441,10 @@ static proven_err_t client_server_hello(proven_tls_conn_t *c, proven_rd_t body, 
     }
     if (!have_share) return tls_fail(c, AL_MISSING_EXTENSION, PROVEN_ERR_PROTOCOL);
     if (h->retried && suite != c->suite) return tls_illegal(c);
-    if (group != (h->retried ? h->group : GROUP_X25519)) return tls_illegal(c);
+    if (!(h->shares_sent & group_bit(group))) return tls_illegal(c);         /* after a retry: the one asked for */
     c->suite = suite;
     c->version = PROVEN_TLS_VERSION_1_3;
-    h->group = group;
+    c->group = h->group = group;
     if (have_psk) {
         /* The server may only select the key under a suite with the hash it was made for. */
         if (h->psk_len != suite->hash_len) return tls_illegal(c);
@@ -1395,9 +1468,14 @@ static proven_err_t client_server_hello(proven_tls_conn_t *c, proven_rd_t body, 
         buf_free(c, &h->first_hello);
     }
     tr_add(c, whole);
-    proven_byte_t shared[32];
-    if (!key_agree(c, group, (proven_mem_view_t){ .ptr = share.p, .size = share.n }, shared)) return tls_illegal(c);
-    derive_handshake(c, shared, 32);
+    proven_byte_t shared[64];
+    const proven_mem_view_t theirs = { .ptr = share.p, .size = share.n };
+    if (group == GROUP_HYBRID) {
+        const proven_err_t e = hybrid_finish(c, theirs, shared);
+        if (e != PROVEN_OK) return e;
+    } else if (!key_agree(c, group, theirs, shared)) return tls_illegal(c);
+    buf_free(c, &h->mlkem_dk);
+    derive_handshake(c, shared, group == GROUP_HYBRID ? 64 : 32);
     tls_wipe(shared, sizeof shared);
     keys_read(c, c->suite, h->server_hs);
     if (c->early == PROVEN_TLS_EARLY_OFFERED && !have_psk) c->early = PROVEN_TLS_EARLY_REFUSED;   /* no ticket, no early data */
@@ -1805,22 +1883,31 @@ static proven_err_t server_client_hello(proven_tls_conn_t *c, proven_rd_t body, 
     if (h->retried && suite != c->suite) return tls_illegal(c);     /* the second hello must still lead to the same choice */
     c->suite = suite;
 
-    /* The key share: X25519 if the client sent one, then P-256. */
-    proven_rd_t share_x = { 0 }, share_p = { 0 }, walk = shares;
+    /* The key shares, the first of each group. */
+    proven_rd_t share_h = { 0 }, share_x = { 0 }, share_p = { 0 }, walk = shares;
     while (walk.n > 0) {
         proven_u16 g = (proven_u16)rd_uint(&walk, 2);
         proven_rd_t key = rd_vec(&walk, 2);
         if (!walk.ok) return tls_decode(c);
-        if (g == GROUP_X25519 && !share_x.ok && !g_test_server_refuses_x25519) share_x = key;
+        if (g == GROUP_HYBRID && !share_h.ok) share_h = key;
+        if (g == GROUP_X25519 && !share_x.ok) share_x = key;
         if (g == GROUP_P256 && !share_p.ok) share_p = key;
     }
-    proven_u16 group = share_x.ok ? GROUP_X25519 : share_p.ok ? GROUP_P256 : 0;
+    /* The group (RFC-0084 4.3): the hybrid, where it is this side's first choice and the client has
+     * it, though that take a retry; otherwise the first of this side's list with a share. */
+    proven_u16 group = 0, ask = 0;
+    for (proven_u8 i = 0; i < cfg->group_count && group == 0; ++i) {
+        const proven_u16 g = cfg->groups[i];
+        if (g != GROUP_P256 && g_test_server_refuses_x25519) continue;
+        const bool sent = g == GROUP_HYBRID ? share_h.ok : g == GROUP_X25519 ? share_x.ok : share_p.ok;
+        if (sent) group = g;
+        else if (ask == 0 && list_has_u16(groups, g)) ask = g;
+        if (i == 0 && ask == GROUP_HYBRID) break;
+    }
     if (h->retried && group != h->group) return tls_illegal(c);
     if (group == 0) {
-        /* Nothing usable was sent. If the client supports a group this side has, ask for it - once. */
-        proven_u16 ask = list_has_u16(groups, GROUP_X25519) && !g_test_server_refuses_x25519 ? GROUP_X25519 : list_has_u16(groups, GROUP_P256) ? GROUP_P256 : 0;
+        /* Nothing to go on with was sent. If the client supports a group this side has, ask for it - once. */
         if (ask == 0) return tls_fail(c, AL_HANDSHAKE_FAILURE, PROVEN_ERR_PROTOCOL);
-        if (h->retried) return tls_illegal(c);
         proven_tls_transcript_init(&h->transcript, suite->hash);
         tr_add(c, whole);
         proven_tls_transcript_retry(&h->transcript);
@@ -1843,7 +1930,7 @@ static proven_err_t server_client_hello(proven_tls_conn_t *c, proven_rd_t body, 
     }
     if (h->retried && (sid.n != h->session_id_len || !bytes_eq(sid.p, h->session_id, sid.n))) return tls_illegal(c);
     if (!h->transcript_ready) { proven_tls_transcript_init(&h->transcript, suite->hash); h->transcript_ready = true; }
-    h->group = group;
+    c->group = h->group = group;
     h->session_id_len = sid.n;
     for (proven_size_t i = 0; i < sid.n; ++i) h->session_id[i] = sid.p[i];
 
@@ -1869,7 +1956,8 @@ static proven_err_t server_client_hello(proven_tls_conn_t *c, proven_rd_t body, 
 #else
             const bool v2_now = false;
 #endif
-            if (made && made->hash == suite->hash && ticket.psk_len == suite->hash_len && ticket.quic_v2 == v2_now) {
+            if (made && made->hash == suite->hash && ticket.psk_len == suite->hash_len && ticket.quic_v2 == v2_now &&
+                (ticket.group == GROUP_HYBRID || !proven_tls_config_hybrid_only_(cfg))) {       /* the same rule as client_session's */
                 proven_tls_transcript_t t = h->transcript, empty;
                 proven_byte_t early[PROVEN_HMAC_MAX_SIZE], key[PROVEN_HMAC_MAX_SIZE], th[PROVEN_HMAC_MAX_SIZE], want[PROVEN_HMAC_MAX_SIZE];
                 proven_tls_transcript_update(&t, (proven_mem_view_t){ .ptr = msg_start, .size = binders_at });
@@ -1951,10 +2039,14 @@ static proven_err_t server_client_hello(proven_tls_conn_t *c, proven_rd_t body, 
     tls_wipe(&early_ticket, sizeof early_ticket);
 
     /* This side's share and the key both arrive at. */
-    proven_byte_t shared[32], pub[65];
+    proven_byte_t shared[64], pub[HYBRID_SERVER_SHARE];
     proven_size_t pub_len;
-    proven_rd_t theirs = group == GROUP_X25519 ? share_x : share_p;
-    if (group == GROUP_X25519) {
+    const proven_rd_t theirs = group == GROUP_HYBRID ? share_h : group == GROUP_X25519 ? share_x : share_p;
+    if (group == GROUP_HYBRID) {
+        const proven_err_t he = hybrid_answer(c, (proven_mem_view_t){ .ptr = theirs.p, .size = theirs.n }, pub, shared);
+        if (he != PROVEN_OK) return he;
+        pub_len = HYBRID_SERVER_SHARE;
+    } else if (group == GROUP_X25519) {
         if (!tls_rand(c, h->x25519_priv, 32)) return tls_nomem(c);
         proven_x25519_public(pub, h->x25519_priv);
         pub_len = 32;
@@ -1962,7 +2054,7 @@ static proven_err_t server_client_hello(proven_tls_conn_t *c, proven_rd_t body, 
         if (!make_p256_key(c, pub)) return tls_nomem(c);
         pub_len = 65;
     }
-    if (!key_agree(c, group, (proven_mem_view_t){ .ptr = theirs.p, .size = theirs.n }, shared)) return tls_illegal(c);
+    if (group != GROUP_HYBRID && !key_agree(c, group, (proven_mem_view_t){ .ptr = theirs.p, .size = theirs.n }, shared)) return tls_illegal(c);
 
     proven_byte_t server_random[32];
     if (!tls_rand(c, server_random, 32)) { tls_wipe(shared, sizeof shared); return tls_nomem(c); }
@@ -1977,7 +2069,7 @@ static proven_err_t server_client_hello(proven_tls_conn_t *c, proven_rd_t body, 
     wr_close(&w, e, 2);
     if (!hs_end(&w) || !hs_send(c)) { tls_wipe(shared, sizeof shared); return tls_nomem(c); }
     if (!send_ccs(c)) { tls_wipe(shared, sizeof shared); return tls_nomem(c); }
-    derive_handshake(c, shared, 32);
+    derive_handshake(c, shared, group == GROUP_HYBRID ? 64 : 32);
     tls_wipe(shared, sizeof shared);
     keys_write(c, suite, h->server_hs);
     /* Taken early data comes first, under the early key, until EndOfEarlyData. */
@@ -2082,6 +2174,7 @@ static proven_err_t server_send_ticket(proven_tls_conn_t *c) {
     if (!proven_tls_config_random(cfg, age_add, 4)) { tls_wipe(&st, sizeof st); return PROVEN_OK; }
     st.age_add = ((proven_u32)age_add[0] << 24) | ((proven_u32)age_add[1] << 16) | ((proven_u32)age_add[2] << 8) | age_add[3];
     st.alpn_index = c->alpn_index >= 0 ? (proven_u8)c->alpn_index : 0xff;
+    st.group = c->group;
 #ifndef PROVEN_NO_HTTP3
     st.quic_v2 = is_quic(c) && c->quic->version == PROVEN_QUIC_VERSION_2;
 #endif
@@ -2196,6 +2289,7 @@ static proven_err_t client_store_ticket(proven_tls_conn_t *c, proven_rd_t body) 
     s->ticket_v2 = is_quic(c) && c->quic->version == PROVEN_QUIC_VERSION_2 ? 1 : 0;
 #endif
     s->suite = c->suite->id;
+    s->group = c->group;
     s->psk_len = (proven_u16)c->suite->hash_len;
     proven_tls13_expand_label(c->suite->hash, c->resumption_master, "resumption", (proven_mem_view_t){ .ptr = nonce.p, .size = nonce.n }, s->psk, s->psk_len);
     s->received_at = proven_tls_config_now(c->config);
@@ -2780,7 +2874,7 @@ static proven_err_t client12_key_exchange(proven_tls_conn_t *c, proven_rd_t body
     proven_u16 scheme = old ? 0 : (proven_u16)rd_uint(&body, 2);
     proven_rd_t sig = rd_vec(&body, 2);
     if (!body.ok || body.n != 0 || sig.n == 0) return tls_decode(c);
-    if (curve_type != 3 || (group != GROUP_X25519 && group != GROUP_P256)) return tls_illegal(c);     /* a named curve this side offered */
+    if (curve_type != 3 || (group != GROUP_X25519 && group != GROUP_P256) || !proven_tls_config_has_group_(c->config, group)) return tls_illegal(c);     /* a named curve this side offered */
     if (point.n != (group == GROUP_X25519 ? 32u : 65u)) return tls_illegal(c);
     proven_cert_t leaf;
     if (h->peer_leaf.len == 0 || proven_cert_parse((proven_mem_view_t){ .ptr = h->peer_leaf.ptr, .size = h->peer_leaf.len }, &leaf) != PROVEN_OK) return tls_unexpected(c);
@@ -2792,7 +2886,7 @@ static proven_err_t client12_key_exchange(proven_tls_conn_t *c, proven_rd_t body
     int ok = ske_check(old, scheme, &leaf, (proven_mem_view_t){ .ptr = signed_part, .size = n }, (proven_mem_view_t){ .ptr = sig.p, .size = sig.n });
     if (ok < 0) return tls_illegal(c);
     if (ok == 0) return tls_fail(c, AL_DECRYPT_ERROR, PROVEN_ERR_PROTOCOL);
-    h->ske_group = group;
+    c->group = h->ske_group = group;
     /* The point is kept in the cookie's space: a cookie is TLS 1.3's and unused here. */
     for (proven_size_t i = 0; i < point.n; ++i) h->cookie[i] = point.p[i];
     h->cookie_len = point.n;
@@ -3044,7 +3138,10 @@ static proven_err_t server12_client_hello(proven_tls_conn_t *c, proven_u16 versi
     if (!old && (!sig_algs.ok || sig_algs.n % 2 != 0)) return tls_fail(c, AL_HANDSHAKE_FAILURE, PROVEN_ERR_PROTOCOL);
     if (suite->kx == PROVEN_TLS_KX_ECDHE) {
         if (!groups.ok || groups.n % 2 != 0) return tls_fail(c, AL_HANDSHAKE_FAILURE, PROVEN_ERR_PROTOCOL);
-        group = list_has_u16(groups, GROUP_X25519) && !g_test_server_refuses_x25519 ? GROUP_X25519 : list_has_u16(groups, GROUP_P256) ? GROUP_P256 : 0;
+        for (proven_u8 i = 0; i < cfg->group_count && group == 0; ++i) {
+            const proven_u16 g = cfg->groups[i];           /* the hybrid is TLS 1.3's alone */
+            if (g != GROUP_HYBRID && !(g == GROUP_X25519 && g_test_server_refuses_x25519) && list_has_u16(groups, g)) group = g;
+        }
         if (group == 0) return tls_fail(c, AL_HANDSHAKE_FAILURE, PROVEN_ERR_PROTOCOL);
     }
     scheme = our_scheme(cfg);
@@ -3154,7 +3251,7 @@ static proven_err_t server12_client_hello(proven_tls_conn_t *c, proven_u16 versi
     proven_size_t pub_len, n = 0;
     if (group == GROUP_X25519) { if (!tls_rand(c, h->x25519_priv, 32)) return tls_nomem(c); proven_x25519_public(pub, h->x25519_priv); pub_len = 32; }
     else { if (!make_p256_key(c, pub)) return tls_nomem(c); pub_len = 65; }
-    h->ske_group = group;
+    c->group = h->ske_group = group;
     for (int i = 0; i < 32; ++i) signed_part[n++] = h->random[i];
     for (int i = 0; i < 32; ++i) signed_part[n++] = h->server_random[i];
     const proven_size_t params_at = n;
@@ -3924,6 +4021,8 @@ proven_err_t proven_tls_key_update(proven_tls_conn_t *c) {
 
 proven_u16 proven_tls_cipher_suite(const proven_tls_conn_t *c) { return !c ? 0 : c->suite12 ? c->suite12->id : c->suite ? c->suite->id : 0; }
 proven_u16 proven_tls_version(const proven_tls_conn_t *c) { return c ? c->version : 0; }
+
+proven_u16 proven_tls_group(const proven_tls_conn_t *c) { return c ? c->group : 0; }
 
 proven_u8str_view_t proven_tls_alpn(const proven_tls_conn_t *c) {
     if (!c || c->alpn_index < 0) return (proven_u8str_view_t){ .ptr = NULL, .size = 0 };

@@ -256,6 +256,17 @@ proven_err_t proven_tls_config_create(const proven_tls_options_t *o, proven_tls_
      * and a configuration has to say so in as many words. */
     if (min_version < PROVEN_TLS_VERSION_1_2 && !(o->legacy & PROVEN_TLS_LEGACY_CBC)) return PROVEN_ERR_INVALID_ARG;
     if (o->legacy & ~(PROVEN_TLS_LEGACY_CBC | PROVEN_TLS_LEGACY_RSA_KEY_EXCHANGE | PROVEN_TLS_LEGACY_DHE | PROVEN_TLS_LEGACY_NO_EXTENDED_MASTER_SECRET)) return PROVEN_ERR_INVALID_ARG;
+    /* The groups: known, each once. Only the hybrid, where an older version could be agreed, is a
+     * promise a TLS 1.2 peer would walk around: refused rather than quietly mended (D-118). */
+    static const proven_u16 default_groups[3] = { PROVEN_TLS_GROUP_X25519MLKEM768, PROVEN_TLS_GROUP_X25519, PROVEN_TLS_GROUP_P256 };
+    if (o->group_count > 3 || (o->group_count > 0 && !o->groups)) return PROVEN_ERR_INVALID_ARG;
+    const proven_u16 *const groups = o->group_count > 0 ? o->groups : default_groups;
+    const proven_u8 group_count = o->group_count > 0 ? (proven_u8)o->group_count : 3;
+    for (proven_u8 i = 0; i < group_count; ++i) {
+        if (groups[i] != default_groups[0] && groups[i] != default_groups[1] && groups[i] != default_groups[2]) return PROVEN_ERR_INVALID_ARG;
+        for (proven_u8 k = 0; k < i; ++k) if (groups[k] == groups[i]) return PROVEN_ERR_INVALID_ARG;
+    }
+    if (group_count == 1 && groups[0] == PROVEN_TLS_GROUP_X25519MLKEM768 && min_version < PROVEN_TLS_VERSION_1_3) return PROVEN_ERR_INVALID_ARG;
     /* Anchors are needed by any side that verifies a chain: a client always does; a server
      * does when it asks for client certificates. A config with no certificate can only be a
      * client; one with a certificate may be either, and is held to what it could be used for. */
@@ -287,6 +298,8 @@ proven_err_t proven_tls_config_create(const proven_tls_options_t *o, proven_tls_
     c->max_handshake_bytes = o->max_handshake_bytes ? o->max_handshake_bytes : 65536;
     c->min_version = min_version; c->max_version = max_version;
     c->legacy = o->legacy;
+    for (proven_u8 i = 0; i < group_count; ++i) c->groups[i] = groups[i];
+    c->group_count = group_count;
     c->random = o->random; c->random_ctx = o->random_ctx;
     c->now = o->now; c->now_ctx = o->now_ctx;
 #ifndef PROVEN_FREESTANDING
@@ -478,7 +491,7 @@ void proven_tls_test_early_cap_(const proven_tls_config_t *config, proven_size_t
 static void put64(proven_byte_t *p, proven_u64 v) { for (int i = 7; i >= 0; --i) { p[i] = (proven_byte_t)v; v >>= 8; } }
 static proven_u64 get64(const proven_byte_t *p) { proven_u64 v = 0; for (int i = 0; i < 8; ++i) v = (v << 8) | p[i]; return v; }
 
-#define TICKET_PLAIN (1 + 2 + 8 + 1 + PROVEN_TLS_TICKET_PSK_MAX + 1 + 32 + 1 + 4 + 1 + 8)
+#define TICKET_PLAIN (1 + 2 + 8 + 1 + PROVEN_TLS_TICKET_PSK_MAX + 1 + 32 + 1 + 4 + 1 + 8 + 2)
 
 proven_size_t proven_tls_ticket_seal(const proven_tls_config_t *config, const proven_tls_ticket_state_t *state,
                                      proven_byte_t out[PROVEN_TLS_TICKET_MAX]) {
@@ -504,6 +517,7 @@ proven_size_t proven_tls_ticket_seal(const proven_tls_config_t *config, const pr
     for (int i = 3; i >= 0; --i) plain[n++] = (proven_byte_t)(state->age_add >> (8 * i));
     plain[n++] = state->alpn_index;
     for (int i = 0; i < 8; ++i) plain[n++] = state->limits[i];
+    plain[n++] = (proven_byte_t)(state->group >> 8); plain[n++] = (proven_byte_t)state->group;
     out[0] = (proven_byte_t)(cur_id >> 24); out[1] = (proven_byte_t)(cur_id >> 16); out[2] = (proven_byte_t)(cur_id >> 8); out[3] = (proven_byte_t)cur_id;
     if (!proven_tls_config_random(config, out + 4, 12)) {
         cfg_wipe(cur, sizeof cur); cfg_wipe(prev, sizeof prev); cfg_wipe(plain, sizeof plain);
@@ -542,6 +556,7 @@ bool proven_tls_ticket_open(const proven_tls_config_t *config, proven_mem_view_t
         for (int i = 0; i < 4; ++i) state->age_add = (state->age_add << 8) | plain[n++];
         state->alpn_index = plain[n++];
         for (int i = 0; i < 8; ++i) state->limits[i] = plain[n++];
+        state->group = (proven_u16)(((proven_u16)plain[n] << 8) | plain[n + 1]);
         proven_i64 age = proven_tls_config_now(config) - state->issued_at;
         ok = state->psk_len <= PROVEN_TLS_TICKET_PSK_MAX && state->psk_len >= 32 && age >= 0 && age <= (proven_i64)config->ticket_lifetime_s;
     } else {

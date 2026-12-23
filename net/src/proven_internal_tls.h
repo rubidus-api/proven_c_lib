@@ -371,6 +371,8 @@ struct proven_tls_config {
     proven_size_t max_handshake_bytes;
     proven_u16 min_version, max_version;          /* never zero: the defaults are filled in */
     proven_u32 legacy;                            /* PROVEN_TLS_LEGACY_* */
+    proven_u16 groups[3];                         /* most preferred first; at least one: the default is filled in */
+    proven_u8 group_count;
     proven_tls_ticket_keys_t tickets;             /* the one part that changes: see the lock */
     proven_tls_early_seen_t *early_seen;          /* a server with early_data: the strike register (RFC-0021), which also changes under its lock */
     struct proven_tls_client_cache *client_cache; /* a client: the newest session per server name (RFC-0027), under its own lock */
@@ -393,6 +395,7 @@ typedef struct {
     proven_u8 alpn_index;
     proven_byte_t limits[8];
     bool quic_v2;                                 /* made over QUIC version 2 (RFC-0036): taken only there */
+    proven_u16 group;                             /* TLS 1.3: the group of the handshake that issued it (RFC-0084 4.6) */
 } proven_tls_ticket_state_t;
 
 #define PROVEN_TLS_TICKET_MAX 160
@@ -437,11 +440,22 @@ typedef struct {
     /* QUIC version 2 (RFC-0036): the ticket and the token came over it. After every field, so
      * that an older record reads as version 1. */
     proven_byte_t ticket_v2, token_v2;
+    /* The group of the handshake the ticket came from (RFC-0084 4.6). After every field, so that
+     * an older record reads as 0: not known, and so not the hybrid. */
+    proven_u16 group;
 } proven_tls_session_data_t;
 #define PROVEN_TLS_SESSION_MAGIC ((proven_u32)0x70547333)      /* changed with the record's layout: an older record is simply empty */
 
 [[nodiscard]] bool proven_tls_config_random(const proven_tls_config_t *config, proven_byte_t *out, proven_size_t len);
 proven_i64 proven_tls_config_now(const proven_tls_config_t *config);
+/* Whether the configuration takes `group`; whether it takes nothing but the hybrid. */
+static inline bool proven_tls_config_has_group_(const proven_tls_config_t *config, proven_u16 group) {
+    for (proven_u8 i = 0; i < config->group_count; ++i) if (config->groups[i] == group) return true;
+    return false;
+}
+static inline bool proven_tls_config_hybrid_only_(const proven_tls_config_t *config) {
+    return config->group_count == 1 && config->groups[0] == PROVEN_TLS_GROUP_X25519MLKEM768;
+}
 /* The index-th ALPN name of the config. */
 proven_u8str_view_t proven_tls_config_alpn(const proven_tls_config_t *config, proven_size_t index);
 
@@ -469,7 +483,7 @@ void proven_tls_transport_shutdown_now_(proven_transport_t tls);
 
 /* Test hooks. Not for any other use. */
 /* Put one suite first in both roles' order (0: the normal order), and make the server ignore
- * an X25519 key share so that it has to ask for P-256. */
+ * an X25519 key share, the hybrid's included, so that it has to ask for P-256. */
 void proven_tls_test_knobs(proven_u16 suite_first, bool server_refuses_x25519);
 /* For tests: a server over TCP passes over quic_transport_parameters instead of refusing it, so
  * that a QUIC-mode hello can be answered over TCP and the two key schedules compared. */

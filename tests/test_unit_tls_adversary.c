@@ -362,6 +362,18 @@ static proven_size_t first_share(const hello_t *h, bool client) {
     return at == 0 ? 0 : at + 4 + (client ? 2 : 0);
 }
 
+/* A key share entry at `at` made `by` bytes longer (or, negative, shorter) at its end, with the
+ * lengths above it: the entry's, a client's list's, the extension's, and splice's three. */
+static void share_resize(hello_t *h, proven_size_t at, int by, bool client) {
+    const proven_size_t ks = ext_at(h, 51, 0), len = be(h->b + at + 2, 2);
+    const proven_byte_t more[1] = { 0x55 };
+    put(h->b + ks + 2, 2, (proven_u32)((int)be(h->b + ks + 2, 2) + by));
+    if (client) put(h->b + ks + 4, 2, (proven_u32)((int)be(h->b + ks + 4, 2) + by));
+    put(h->b + at + 2, 2, (proven_u32)((int)len + by));
+    if (by > 0) splice(h, at + 4 + len, 0, more, 1);
+    else splice(h, at + 4 + len - 1, 1, NULL, 0);
+}
+
 int main(void) {
     PROVEN_TEST_SUITE("the TLS engine against a peer that misbehaves",
         "RFC-0068 M5: every handshake message in every state of both sides, in TLS 1.3 and 1.2, and hellos changed in the clear; each refused at once with the alert the RFC names.",
@@ -373,6 +385,10 @@ int main(void) {
 
     proven_tls_options_t co = base_options(), so = base_options();
     co.anchors = g_anchors;
+    /* The classical groups: one share in a hello, whose place the sections below know. The hybrid
+     * has a section of its own. */
+    static const proven_u16 CLASSICAL[2] = { PROVEN_TLS_GROUP_X25519, PROVEN_TLS_GROUP_P256 };
+    co.groups = so.groups = CLASSICAL; co.group_count = so.group_count = 2;
     g_cc = NULL; g_sc = NULL;
     PROVEN_TEST_ASSERT(proven_tls_config_create(&co, &g_cc) == PROVEN_OK, "a client config", "");
     so.certificate_pem = pem(TP_SERVER_P256); so.private_key_pem = pem(TP_SERVER_P256_KEY);
@@ -609,6 +625,141 @@ int main(void) {
         PROVEN_TEST_ASSERT(client_refuses(&hrr, AL_UNEXPECTED), "a second HelloRetryRequest: unexpected_message (RFC 8446 4.1.4)", "");
         proven_tls_test_knobs(0, false);
         /* The server sends no cookie (it keeps its state), so a changed cookie has nothing to change here. */
+    }
+
+    // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("the hybrid group X25519MLKEM768",
+        "RFC 10024 section 4 and RFC-0084 4.4: each way a hybrid share can be wrong, in both directions, and retries about it, ends the connection with the alert named. A changed ciphertext has none of its own: the first protected record does not open.",
+        "Check hybrid_answer, hybrid_finish, client_server_hello and server_client_hello in net/src/tls13.c.");
+    {
+        proven_tls_config_t *const cc0 = g_cc, *const sc0 = g_sc;
+        static const proven_u16 LATE[3] = { PROVEN_TLS_GROUP_X25519, PROVEN_TLS_GROUP_X25519MLKEM768, PROVEN_TLS_GROUP_P256 };
+        static const proven_u16 NO_P256[2] = { PROVEN_TLS_GROUP_X25519MLKEM768, PROVEN_TLS_GROUP_X25519 };
+        proven_tls_config_t *cc_all = NULL, *cc_late = NULL, *cc_nop = NULL, *sc_all = NULL;
+        proven_tls_options_t o = co;
+        o.groups = NULL; o.group_count = 0;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &cc_all) == PROVEN_OK, "a client with the default groups", "");
+        o.groups = LATE; o.group_count = 3;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &cc_late) == PROVEN_OK, "a client that sends only an X25519 share, and has the hybrid", "");
+        o.groups = NO_P256; o.group_count = 2;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &cc_nop) == PROVEN_OK, "a client without P-256", "");
+        o = so; o.groups = NULL; o.group_count = 0;
+        PROVEN_TEST_ASSERT(proven_tls_config_create(&o, &sc_all) == PROVEN_OK, "a server with the default groups", "");
+        g_cc = cc_all; g_sc = sc_all;
+
+        hello_t h, base;
+        proven_tls_conn_t *c = NULL;
+        client_hello(&base, NULL, &c);
+        proven_tls_conn_destroy(c);
+        const proven_size_t at = first_share(&base, true), x = at + 4 + 1216;
+        PROVEN_TEST_ASSERT(at > 0 && be(base.b + at, 2) == 0x11ec && be(base.b + at + 2, 2) == 1216 && be(base.b + x, 2) == 0x001d && be(base.b + x + 2, 2) == 32,
+            "a default ClientHello: a share of 1,216 bytes for the hybrid, then one for X25519", "");
+        PROVEN_TEST_ASSERT(memcmp(base.b + at + 4 + 1184, base.b + x + 4, 32) == 0, "the X25519 value is the same in both (RFC 9954 section 3.2)", "");
+
+        h = base; share_resize(&h, at, -1, true);
+        PROVEN_TEST_ASSERT(server_refuses(&h, AL_ILLEGAL), "a client's share a byte short: illegal_parameter", "");
+        h = base; share_resize(&h, at, 1, true);
+        PROVEN_TEST_ASSERT(server_refuses(&h, AL_ILLEGAL), "a byte long: illegal_parameter", "");
+        h = base; h.b[at + 4] = 0x01; h.b[at + 5] = (proven_byte_t)((h.b[at + 5] & 0xf0) | 0x0d);
+        PROVEN_TEST_ASSERT(server_refuses(&h, AL_ILLEGAL), "the encapsulation key's first value 3329, one past the largest: illegal_parameter (FIPS 203 section 7.2)", "");
+        h = base; memset(h.b + at + 4 + 1184, 0, 32);
+        PROVEN_TEST_ASSERT(server_refuses(&h, AL_ILLEGAL), "its X25519 part zeros: illegal_parameter", "");
+        h = base; memcpy(h.b + at + 4, base.b + at + 4 + 1184, 32); memcpy(h.b + at + 4 + 32, base.b + at + 4, 1184);
+        PROVEN_TEST_ASSERT(server_refuses(&h, AL_ILLEGAL), "its parts in the wrong order (X25519 first): illegal_parameter, by the key's own check", "");
+
+        /* The same group twice: RFC 8446 4.2.8 lets a server check; this one takes the first. */
+        h = base;
+        {
+            static proven_byte_t twice[4 + 1216];
+            memcpy(twice, base.b + at, sizeof twice);
+            memset(twice + 4, 0xff, 1216);
+            const proven_size_t ks = ext_at(&h, 51, 0);
+            put(h.b + ks + 2, 2, be(h.b + ks + 2, 2) + (proven_u32)sizeof twice);
+            put(h.b + ks + 4, 2, be(h.b + ks + 4, 2) + (proven_u32)sizeof twice);
+            splice(&h, x, 0, twice, sizeof twice);
+            proven_tls_conn_t *s = NULL;
+            proven_size_t used = 0;
+            PROVEN_TEST_ASSERT(proven_tls_server_create(g_sc, &s) == PROVEN_OK && proven_tls_feed(s, (proven_mem_view_t){ h.b, h.n }, &used) == PROVEN_OK &&
+                               proven_tls_group(s) == PROVEN_TLS_GROUP_X25519MLKEM768, "a second, bad share for the hybrid after the good one: the first is what counts", "");
+            proven_tls_conn_destroy(s);
+        }
+
+        server_hello(&base, g_sc);
+        const proven_size_t sat = first_share(&base, false);
+        PROVEN_TEST_ASSERT(sat > 0 && be(base.b + sat, 2) == 0x11ec && be(base.b + sat + 2, 2) == 1120, "the server's share: 1,120 bytes", "");
+        h = base; share_resize(&h, sat, -1, false);
+        PROVEN_TEST_ASSERT(client_refuses(&h, AL_ILLEGAL), "a server's share a byte short: illegal_parameter", "");
+        server_hello(&h, g_sc); share_resize(&h, sat, 1, false);
+        PROVEN_TEST_ASSERT(client_refuses(&h, AL_ILLEGAL), "a byte long: illegal_parameter", "");
+        server_hello(&h, g_sc); memset(h.b + sat + 4 + 1088, 0, 32);
+        PROVEN_TEST_ASSERT(client_refuses(&h, AL_ILLEGAL), "its X25519 part zeros: illegal_parameter", "");
+        server_hello(&h, g_sc); put(h.b + sat, 2, 0x0017);
+        PROVEN_TEST_ASSERT(client_refuses(&h, AL_ILLEGAL), "a ServerHello for P-256, listed but without a share: illegal_parameter", "");
+
+        /* One bit of the ciphertext, first and last byte: ML-KEM gives another secret and says
+         * nothing, so the hello is taken and the next protected record is not. */
+        for (int k = 0; k < 2; ++k) {
+            server_hello(&h, g_sc);
+            h.b[sat + 4 + (k ? 1087 : 0)] ^= 1;
+            proven_size_t used = 0;
+            PROVEN_TEST_ASSERT(proven_tls_feed(g_client, (proven_mem_view_t){ h.b, h.n }, &used) == PROVEN_OK && proven_tls_alert_sent(g_client) == -1,
+                "a ServerHello with its ciphertext changed is no error by itself", "");
+            const proven_mem_view_t out = proven_tls_pending_output(g_server);
+            const proven_err_t e = proven_tls_feed(g_client, (proven_mem_view_t){ out.ptr + h.n, out.size - h.n }, &used);
+            PROVEN_TEST_ASSERT(e == PROVEN_ERR_PROTOCOL && proven_tls_alert_sent(g_client) == 20 && !proven_tls_is_established(g_client),
+                "and the record after it does not open: bad_record_mac", "");
+            proven_tls_conn_destroy(g_client); proven_tls_conn_destroy(g_server);
+            g_client = g_server = NULL;
+        }
+
+        /* Retries. P-256 is what this client has no share for; a retry's group is changed from it. */
+        proven_tls_test_knobs(0, true);
+        server_hello(&h, g_sc);
+        const proven_size_t rat = ext_at(&h, 51, 0);
+        PROVEN_TEST_ASSERT(rat > 0 && be(h.b + rat + 2, 2) == 2 && be(h.b + rat + 4, 2) == 0x0017, "a HelloRetryRequest for P-256", "");
+        put(h.b + rat + 4, 2, 0x11ec);
+        PROVEN_TEST_ASSERT(client_refuses(&h, AL_ILLEGAL), "a retry for the hybrid, whose share was sent: illegal_parameter", "");
+        server_hello(&h, g_sc); put(h.b + rat + 4, 2, 0x001d);
+        PROVEN_TEST_ASSERT(client_refuses(&h, AL_ILLEGAL), "a retry for X25519, whose share was sent beside it: illegal_parameter", "");
+        server_hello(&h, g_sc);
+        const hello_t for_p256 = h;
+        proven_tls_conn_destroy(g_client); proven_tls_conn_destroy(g_server); g_client = g_server = NULL;
+        proven_tls_test_knobs(0, false);
+        /* The same retry to a client that has no P-256: it needs that client's session id. */
+        g_cc = cc_nop;
+        server_hello(&base, g_sc);
+        h = for_p256;
+        PROVEN_TEST_ASSERT(h.b[43] == base.b[43], "", "");
+        memcpy(h.b + 44, base.b + 44, base.b[43]);
+        PROVEN_TEST_ASSERT(client_refuses(&h, AL_ILLEGAL), "a retry for P-256 to a client that does not list it: illegal_parameter", "");
+
+        /* A retry to the hybrid, and what may follow it: only the hybrid, from either side. */
+        g_cc = cc_late;
+        client_hello(&base, NULL, &g_client);
+        proven_size_t used = 0;
+        PROVEN_TEST_ASSERT(proven_tls_server_create(g_sc, &g_server) == PROVEN_OK && proven_tls_feed(g_server, (proven_mem_view_t){ base.b, base.n }, &used) == PROVEN_OK &&
+                           hello_take(&h, proven_tls_pending_output(g_server).ptr, false), "an X25519 share alone, to a server that prefers the hybrid", "");
+        const proven_size_t hat = ext_at(&h, 51, 0);
+        PROVEN_TEST_ASSERT(hat > 0 && be(h.b + hat + 2, 2) == 2 && be(h.b + hat + 4, 2) == 0x11ec, "a HelloRetryRequest for the hybrid", "");
+        proven_tls_output_sent(g_server, proven_tls_pending_output(g_server).size);
+        PROVEN_TEST_ASSERT(refused(g_server, proven_tls_feed(g_server, (proven_mem_view_t){ base.b, base.n }, &used), AL_ILLEGAL), "the first hello again, still without that share: illegal_parameter (RFC 8446 4.1.2)", "");
+        PROVEN_TEST_ASSERT(proven_tls_feed(g_client, (proven_mem_view_t){ h.b, h.n }, &used) == PROVEN_OK, "the client takes the retry", "");
+        proven_tls_output_sent(g_client, proven_tls_pending_output(g_client).size);
+        const hello_t retry = h;
+        {
+            /* A classical ServerHello, from a server with only those groups. */
+            proven_tls_conn_t *c2 = NULL, *s2 = NULL;
+            hello_t ch, sh;
+            client_hello(&ch, NULL, &c2);
+            PROVEN_TEST_ASSERT(proven_tls_server_create(sc0, &s2) == PROVEN_OK && proven_tls_feed(s2, (proven_mem_view_t){ ch.b, ch.n }, &used) == PROVEN_OK &&
+                               hello_take(&sh, proven_tls_pending_output(s2).ptr, false), "a ServerHello for X25519", "");
+            memcpy(sh.b + 44, retry.b + 44, retry.b[43]);
+            memcpy(sh.b + 44 + sh.b[43], retry.b + 44 + retry.b[43], 2);          /* and the suite */
+            PROVEN_TEST_ASSERT(client_refuses(&sh, AL_ILLEGAL), "a ServerHello for X25519 after a retry for the hybrid: illegal_parameter (RFC 8446 4.2.8)", "");
+            proven_tls_conn_destroy(c2); proven_tls_conn_destroy(s2);
+        }
+        g_cc = cc0; g_sc = sc0;
+        proven_tls_config_destroy(cc_all); proven_tls_config_destroy(cc_late); proven_tls_config_destroy(cc_nop); proven_tls_config_destroy(sc_all);
     }
 
     // ---------------------------------------------------------------

@@ -18,6 +18,51 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+### Added
+
+- `sha3.h` (proven_crypto): SHA3-224, SHA3-256, SHA3-384 and SHA3-512 (FIPS 202), one-shot
+  (`proven_sha3_256`, ...) and incremental (`proven_sha3_init`, `_update`, `_final`), and the
+  extendable-output functions SHAKE128 and SHAKE256 (`proven_shake128`, `proven_shake256`;
+  `proven_shake_update`, then `proven_shake_squeeze` for as much output as is wanted). Whole-byte
+  messages. Freestanding, no allocation. The first part of ML-KEM (RFC-0084); not in
+  `proven_hmac_hash_t`. Tested against NIST's ACVP vectors.
+- `mlkem.h` (proven_crypto): ML-KEM-512, ML-KEM-768 and ML-KEM-1024 (FIPS 203), a key exchange that
+  a quantum computer is not known to break: `proven_mlkem_keygen`, `proven_mlkem_keygen_from_seed`,
+  `proven_mlkem_encaps`, `proven_mlkem_decaps`. A changed ciphertext is not an error: it gives
+  another secret (FIPS 203's implicit rejection). Every input check of FIPS 203 section 7 is made
+  inside. Freestanding, no allocation, about 12 KiB of stack; constant time, and no division.
+  Tested against ACVP, Wycheproof and CCTV vectors and against OpenSSL 3.5. Not audited: use it
+  beside X25519.
+- TLS 1.3 and QUIC take the hybrid key-exchange group X25519MLKEM768 (RFC 10024), in both roles:
+  X25519 and ML-KEM-768 together, so that traffic recorded now stays closed to a later quantum
+  computer (RFC-0084). `proven_tls_options_t` gains `groups` and `group_count` at its end, the groups
+  this side takes in order of preference (`PROVEN_TLS_GROUP_X25519MLKEM768`, `_X25519`, `_P256`); the
+  hybrid named alone means it or no connection. `proven_tls_group` says what a connection agreed on.
+  Checked against OpenSSL 3.5 in both roles, over TLS and in QUIC mode.
+
+### Changed
+
+- **X25519MLKEM768 is the first choice of a TLS configuration that names no groups**, HTTP/1.1, HTTP/2
+  and HTTP/3 included; X25519 and P-256 follow, and a peer without it is served as before, with no
+  extra round trip. A ClientHello is about 1,220 bytes larger, in QUIC two datagrams where it was one
+  (a server that asks for a Retry answers each), and a handshake takes about 12 KiB of stack. For the
+  behavior of v0.147.0, set `groups` to X25519 and P-256. A server with that default asks a client
+  that lists the group but sent no share for it to send one: one round trip more. Tickets sealed by
+  an earlier version were never valid across a restart; a client's saved session still is.
+- `LICENSE` and the READMEs write the author's address as "rubidus [at] gmail.com". The licence text is
+  unchanged.
+
+### Fixed
+
+- `tests/test_unit_aead_stream` tests what `TEST.md` said it did: swapped and duplicated segments,
+  and every STREAM attack on the age format as well as Tink's (RFC-0083). The library's behavior
+  is unchanged; every new check passes on v0.147.0's code.
+- `TEST.md`: the sub-checks of `test_unit_aead_kex` are under its own entry again, and
+  `test_unit_aead_stream` lists its own.
+- The Korean manual's chapter 14 gives the TLS 1.2 record limit as 2^24, as the English one does.
+- Manual appendix A lists all 2,600 `xcv_`/`XCV_` aliases; 64 were missing (`xcv_proc_*`,
+  `xcv_pkcs12_*`, `xcv_spsc_*` and part of `xcv_net_udp_*`).
+
 ## [0.147.0] - 2026-12-21
 
 ### Added

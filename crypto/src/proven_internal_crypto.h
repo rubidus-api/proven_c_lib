@@ -11,6 +11,7 @@
 #include "proven/types.h"
 #include "proven/memory.h"
 #include "proven/aead.h"
+#include "proven/mlkem.h"
 
 /* Where secret-derived data becomes public on purpose - a tag that matched, a signature, the
  * fact that a key is in range - the code says so with this. It does nothing in any build of
@@ -406,5 +407,12 @@ typedef void (*proven_crypto_random_fn)(void *ctx, proven_byte_t *out, proven_si
                                                    proven_byte_t *out, proven_size_t *out_len);
 [[nodiscard]] bool proven_crypto_rsa_generate(proven_size_t bits, proven_crypto_random_fn random, void *ctx,
                                               proven_crypto_rsa_key_t *out, proven_byte_t *d);
+
+/* ---- ML-KEM (FIPS 203): mlkem.h's encapsulation with its 32 random bytes given ---- */
+
+/* For the published vectors, and for the TLS engine, whose random source can fail. `m` is SECRET
+ * and used once: a repeated one repeats the secret. Errors as proven_mlkem_encaps. */
+[[nodiscard]] proven_err_t proven_mlkem_encaps_derand_(proven_mlkem_set_t set, const proven_byte_t m[32], proven_mem_view_t ek,
+                                                       proven_mem_mut_t ct, proven_byte_t secret[32]);
 
 #endif

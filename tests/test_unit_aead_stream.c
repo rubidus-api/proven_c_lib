@@ -327,7 +327,7 @@ static void test_attacks(void) {
                            "truncation rejected", "");
     }
 
-    /* Duplicate segment 1 in place of segment 2, drop segment 0, swap last flag. */
+    /* Segment by segment: segment 1 dropped, then the last flag moved to segment 0. */
     proven_aead_stream_t op;
     PROVEN_TEST_ASSERT(proven_aead_stream_open_init(&op, PROVEN_AEAD_STREAM_AES256_GCM, kv, aad, 4096,
                                                     (proven_mem_view_t){ .ptr = ct, .size = 40 }) == PROVEN_OK, "open_init dup", "");
@@ -352,9 +352,9 @@ static void test_attacks(void) {
                                                (proven_mem_mut_t){ .ptr = pt, .size = sizeof pt }, &plen) == PROVEN_ERR_UNTRUSTED &&
                        all_zero(pt, 4040), "moved last flag rejected and zeroed", "");
 
-    /* Duplicate segment 0 as segment 1 (wrong size + wrong nonce). */
+    /* An empty segment added after two good ones. */
     PROVEN_TEST_ASSERT(proven_aead_stream_open_init(&op, PROVEN_AEAD_STREAM_AES256_GCM, kv, aad, 4096,
-                                                    (proven_mem_view_t){ .ptr = ct, .size = 40 }) == PROVEN_OK, "open_init swap", "");
+                                                    (proven_mem_view_t){ .ptr = ct, .size = 40 }) == PROVEN_OK, "open_init empty tail", "");
     PROVEN_TEST_ASSERT(proven_aead_stream_open(&op, (proven_mem_view_t){ .ptr = ct + 40, .size = 4056 }, false,
                                                (proven_mem_mut_t){ .ptr = pt, .size = sizeof pt }, &plen) == PROVEN_OK, "seg 0 ok again", "");
     PROVEN_TEST_ASSERT(proven_aead_stream_open(&op, (proven_mem_view_t){ .ptr = ct + 40 + 4056, .size = 4096 }, false,
@@ -388,6 +388,157 @@ static void test_attacks(void) {
                                                    (proven_mem_view_t){ .ptr = bad, .size = clen },
                                                    (proven_mem_mut_t){ .ptr = pt, .size = sizeof pt }, &plen) == PROVEN_ERR_UNTRUSTED,
                        "spliced header from another stream rejected", "");
+}
+
+/* A sealed stream seen as its header and segments, for rearranging. */
+typedef struct {
+    proven_aead_stream_alg_t alg;
+    const char *name;
+    proven_size_t segment;      /* as passed to the library */
+    proven_size_t header, first, full, tail;   /* ciphertext bytes: header, segment 0, a middle one, the last */
+} stream_shape_t;
+
+#define SHAPE_SEGMENTS 4        /* 0, two equal middle ones, a short last */
+#define SHAPE_MAX_CIPHER (16 + 3 * (65536 + 16) + (100 + 16))
+#define SHAPE_MAX_PLAIN  (3 * 65536 + 100)
+
+static proven_size_t shape_at(const stream_shape_t *sh, int seg) {
+    return sh->header + (seg > 0 ? sh->first + (proven_size_t)(seg - 1) * sh->full : 0);
+}
+
+static proven_size_t shape_len(const stream_shape_t *sh, int seg) {
+    return seg == 0 ? sh->first : seg == SHAPE_SEGMENTS - 1 ? sh->tail : sh->full;
+}
+
+/* Builds header + the segments listed (-1 ends the list) from `ct` into `out`. */
+static proven_size_t shape_build(const stream_shape_t *sh, const proven_byte_t *ct, const int *order, proven_byte_t *out) {
+    proven_size_t n = sh->header;
+    memcpy(out, ct, n);
+    for (; *order >= 0; ++order) {
+        memcpy(out + n, ct + shape_at(sh, *order), shape_len(sh, *order));
+        n += shape_len(sh, *order);
+    }
+    return n;
+}
+
+static void test_attacks_both_formats(void) {
+    static const stream_shape_t shapes[2] = {
+        { PROVEN_AEAD_STREAM_AES256_GCM, "Tink", 4096, 40, 4056, 4096, 116 },
+        { PROVEN_AEAD_STREAM_CHACHA20_POLY1305, "age", 0, 16, 65552, 65552, 116 },
+    };
+    static const struct { const char *what; int order[7]; } edits[] = {
+        { "the two equal middle segments swapped", { 0, 2, 1, 3, -1 } },
+        { "segment 1 in place of segment 2",       { 0, 1, 1, 3, -1 } },
+        { "segment 2 in place of segment 1",       { 0, 2, 2, 3, -1 } },
+        { "segment 1 twice",                       { 0, 1, 1, 2, 3, -1 } },
+        { "segment 1 dropped",                     { 0, 2, 3, -1 } },
+        { "both middle segments dropped",          { 0, 3, -1 } },
+        { "the last segment twice",                { 0, 1, 2, 3, 3, -1 } },
+        { "cut after segment 0",                   { 0, -1 } },
+        { "cut after segment 1",                   { 0, 1, -1 } },
+        { "cut after segment 2",                   { 0, 1, 2, -1 } },
+        { "cut after the header",                  { -1 } },
+    };
+    static proven_byte_t plain[SHAPE_MAX_PLAIN], ct[SHAPE_MAX_CIPHER], ct2[SHAPE_MAX_CIPHER];
+    static proven_byte_t bad[SHAPE_MAX_CIPHER + 65552], pt[SHAPE_MAX_PLAIN + 65552];
+    /* Not periodic in 256, so that no two segments hold the same plaintext. */
+    for (proven_size_t i = 0; i < sizeof plain; ++i) plain[i] = (proven_byte_t)(i * 131u + (i >> 8) * 7u + (i >> 16));
+
+    proven_byte_t key[32], seed[32];
+    for (proven_size_t i = 0; i < 32; ++i) key[i] = (proven_byte_t)(i + 11);
+    memset(seed, 0x44, sizeof seed);
+    proven_chacha_rng_t cr;
+    proven_chacha_rng_seed(&cr, seed);
+    proven_rng_t rng = proven_chacha_rng(&cr);
+    const proven_mem_view_t kv = { .ptr = key, .size = 32 };
+    const proven_mem_view_t none = { .ptr = NULL, .size = 0 };
+
+    for (int k = 0; k < 2; ++k) {
+        const stream_shape_t *sh = &shapes[k];
+        const proven_size_t clen = shape_at(sh, 3) + sh->tail;
+        const proven_size_t plen = clen - sh->header - SHAPE_SEGMENTS * 16;
+        proven_size_t n = 0;
+        PROVEN_TEST_ASSERT(proven_aead_stream_seal_all(sh->alg, kv, none, sh->segment, rng,
+                                                       (proven_mem_view_t){ .ptr = plain, .size = plen },
+                                                       (proven_mem_mut_t){ .ptr = ct, .size = sizeof ct }, &n) == PROVEN_OK && n == clen,
+                           "seal four segments", sh->name);
+        PROVEN_TEST_ASSERT(proven_aead_stream_seal_all(sh->alg, kv, none, sh->segment, rng,
+                                                       (proven_mem_view_t){ .ptr = plain, .size = plen },
+                                                       (proven_mem_mut_t){ .ptr = ct2, .size = sizeof ct2 }, &n) == PROVEN_OK && n == clen,
+                           "seal another stream under the same key", sh->name);
+
+        /* The control: put together in order, it opens - so what is refused below is the edit. */
+        static const int in_order[] = { 0, 1, 2, 3, -1 };
+        n = shape_build(sh, ct, in_order, bad);
+        proven_size_t got = 0;
+        PROVEN_TEST_ASSERT(n == clen && proven_aead_stream_open_all(sh->alg, kv, none, sh->segment,
+                                                       (proven_mem_view_t){ .ptr = bad, .size = n },
+                                                       (proven_mem_mut_t){ .ptr = pt, .size = sizeof pt }, &got) == PROVEN_OK &&
+                           got == plen && memcmp(pt, plain, plen) == 0, "in order it opens", sh->name);
+
+        for (proven_size_t e = 0; e < sizeof edits / sizeof edits[0]; ++e) {
+            n = shape_build(sh, ct, edits[e].order, bad);
+            memset(pt, 0xCC, sizeof pt);
+            got = 999;
+            PROVEN_TEST_ASSERT(proven_aead_stream_open_all(sh->alg, kv, none, sh->segment,
+                                                           (proven_mem_view_t){ .ptr = bad, .size = n },
+                                                           (proven_mem_mut_t){ .ptr = pt, .size = sizeof pt }, &got) == PROVEN_ERR_UNTRUSTED && got == 0,
+                               edits[e].what, sh->name);
+            /* No plaintext stays: the first segment opened in every edit that kept it whole. */
+            PROVEN_TEST_ASSERT(memcmp(pt, plain, 64) != 0 && (pt[0] == 0xCC || all_zero(pt, sh->first - 16)),
+                               "nothing decrypted is left behind", edits[e].what);
+        }
+
+        /* A bit in the first byte, the last byte and the tag of every segment. */
+        for (int seg = 0; seg < SHAPE_SEGMENTS; ++seg) {
+            const proven_size_t at = shape_at(sh, seg), len = shape_len(sh, seg);
+            const proven_size_t flips[] = { at, at + len - 17, at + len - 16, at + len - 1 };
+            for (proven_size_t f = 0; f < sizeof flips / sizeof flips[0]; ++f) {
+                memcpy(bad, ct, clen);
+                bad[flips[f]] ^= 0x01;
+                memset(pt, 0xCC, sizeof pt);
+                got = 999;
+                PROVEN_TEST_ASSERT(proven_aead_stream_open_all(sh->alg, kv, none, sh->segment,
+                                                               (proven_mem_view_t){ .ptr = bad, .size = clen },
+                                                               (proven_mem_mut_t){ .ptr = pt, .size = sizeof pt }, &got) == PROVEN_ERR_UNTRUSTED &&
+                                   got == 0 && all_zero(pt, shape_at(sh, seg) - sh->header - (proven_size_t)seg * 16 + len - 16),
+                                   "a changed bit refused, everything up to it zeroed", sh->name);
+            }
+        }
+
+        /* Pieces of another stream under the same key: its header, and one of its segments. */
+        memcpy(bad, ct, clen);
+        memcpy(bad, ct2, sh->header);
+        PROVEN_TEST_ASSERT(proven_aead_stream_open_all(sh->alg, kv, none, sh->segment, (proven_mem_view_t){ .ptr = bad, .size = clen },
+                                                       (proven_mem_mut_t){ .ptr = pt, .size = sizeof pt }, &got) == PROVEN_ERR_UNTRUSTED,
+                           "another stream's header refused", sh->name);
+        memcpy(bad, ct, clen);
+        memcpy(bad + shape_at(sh, 1), ct2 + shape_at(sh, 1), sh->full);
+        PROVEN_TEST_ASSERT(proven_aead_stream_open_all(sh->alg, kv, none, sh->segment, (proven_mem_view_t){ .ptr = bad, .size = clen },
+                                                       (proven_mem_mut_t){ .ptr = pt, .size = sizeof pt }, &got) == PROVEN_ERR_UNTRUSTED,
+                           "another stream's segment refused", sh->name);
+
+        /* The last flag moved, both ways: a middle segment called last, and a last segment of
+         * full length (so that its size is no reason to refuse it) called a middle one. */
+        proven_aead_stream_t op;
+        const proven_mem_view_t hdr = { .ptr = ct, .size = sh->header };
+        PROVEN_TEST_ASSERT(proven_aead_stream_open_init(&op, sh->alg, kv, none, sh->segment, hdr) == PROVEN_OK &&
+                           proven_aead_stream_open(&op, (proven_mem_view_t){ .ptr = ct + sh->header, .size = sh->first }, false,
+                                                   (proven_mem_mut_t){ .ptr = pt, .size = sizeof pt }, &got) == PROVEN_OK,
+                           "segment 0 opens", sh->name);
+        PROVEN_TEST_ASSERT(proven_aead_stream_open(&op, (proven_mem_view_t){ .ptr = ct + shape_at(sh, 1), .size = sh->full }, true,
+                                                   (proven_mem_mut_t){ .ptr = pt, .size = sizeof pt }, &got) == PROVEN_ERR_UNTRUSTED &&
+                           !proven_aead_stream_done(&op), "a middle segment called last refused", sh->name);
+
+        PROVEN_TEST_ASSERT(proven_aead_stream_seal_all(sh->alg, kv, none, sh->segment, rng,
+                                                       (proven_mem_view_t){ .ptr = plain, .size = sh->first - 16 },
+                                                       (proven_mem_mut_t){ .ptr = ct2, .size = sizeof ct2 }, &n) == PROVEN_OK &&
+                           n == sh->header + sh->first, "seal one full last segment", sh->name);
+        PROVEN_TEST_ASSERT(proven_aead_stream_open_init(&op, sh->alg, kv, none, sh->segment, (proven_mem_view_t){ .ptr = ct2, .size = sh->header }) == PROVEN_OK &&
+                           proven_aead_stream_open(&op, (proven_mem_view_t){ .ptr = ct2 + sh->header, .size = sh->first }, false,
+                                                   (proven_mem_mut_t){ .ptr = pt, .size = sizeof pt }, &got) == PROVEN_ERR_UNTRUSTED,
+                           "a last segment called a middle one refused", sh->name);
+    }
 }
 
 static void test_limits_and_matrix(void) {
@@ -484,8 +635,11 @@ int main(void) {
     PROVEN_TEST_SECTION("in-place and overlap rules", "Incremental exact in-place works; partial overlap and one-shot overlap refused.", "");
     test_inplace_and_overlap();
 
-    PROVEN_TEST_SECTION("STREAM attacks and zeroing", "Flips, wrong key/AAD/header, truncations, dropped/duplicated segments, moved last flag, empty trailing segment, and open_all prefix wipe.", "");
+    PROVEN_TEST_SECTION("STREAM attacks and zeroing", "Tink: flips, wrong key/AAD/header, truncations, a dropped segment, moved last flag, empty trailing segment, and open_all prefix wipe.", "");
     test_attacks();
+
+    PROVEN_TEST_SECTION("STREAM attacks on both formats", "Tink and age streams with two equal middle segments: swapped, duplicated, dropped, cut at every boundary, a bit changed in every segment, another stream's header or segment, the last flag moved both ways; nothing decrypted stays.", "");
+    test_attacks_both_formats();
 
     PROVEN_TEST_SECTION("counter limit and argument matrix", "2^32 Tink segment cap, bad args, OUT_OF_BOUNDS state preservation, done/wipe, and size helpers.", "");
     test_limits_and_matrix();
