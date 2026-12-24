@@ -567,6 +567,18 @@ typedef struct {
     uint32_t flags;
 } proven_sys_fs_statfs_t;
 
+/**
+ * @brief Make the link `name` of `from` again as `new_name` in `to`, never following it.
+ *
+ * `target` is the link's text (proven_sys_fs_readlink_at). POSIX: a symbolic link with that text.
+ * Windows: a junction as a junction with the same data, which needs no privilege; a symbolic link of
+ * the same kind (file or directory) at `new_path`, the full path of `new_name`, which needs Developer
+ * Mode or the privilege. DENIED or UNSUPPORTED: the system or the file system makes none here.
+ */
+[[nodiscard]]
+proven_sys_fs_open_result_t proven_sys_fs_copy_link_at(proven_sys_dirh_t from, const char *name, const char *target,
+                                                       proven_sys_dirh_t to, const char *new_name, const char *new_path);
+
 [[nodiscard]]
 size_t proven_sys_fs_readlink_at(proven_sys_dirh_t dir, const char *name, char *out, size_t cap,
                                  proven_sys_fs_open_result_t *reason);

@@ -18,6 +18,37 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.149.0] - 2026-12-24
+
+### Added
+
+- `proven_fs_copy_each` and `proven_fs_move_each` (`proven/fs_ops.h`): many files, directories and links
+  into one directory, going on past a failure. Each item gets a `proven_fs_each_t`: its error, whether it was
+  skipped, and its receipt with the name it got. `proven_fs_each_release` releases them. `CLASH_OVERWRITE`
+  never replaces what an earlier item of the same call put there, and a move never merges directories (RFC-0086).
+- `proven_fs_op_opts_t.item`: called before each item of those two calls with its index; `progress` counts
+  the bytes of the whole call.
+- `PROVEN_FS_LINKS_COPY_OR_SKIP`: a link in a copied tree is made again where the system allows it, else left
+  out and counted in the receipt's new `links_left_out` (and in its log line when not 0).
+- `PROVEN_FS_DIR_OPT_SKIP_BAD_NAMES`: `proven_fs_listing_read` and its forms leave out an entry whose name is
+  not text and count it in the listing's new `bad_names`, instead of failing the whole call. Not in
+  `PROVEN_FS_DIR_OPT_ALL`.
+
+### Changed
+
+- The new members of `proven_fs_op_opts_t`, `proven_fs_op_record_t` and `proven_fs_listing_t` are at the end;
+  code that uses these structures has to be compiled again.
+- `proven_fs_copy_tree` of a directory onto itself under `PROVEN_FS_CLASH_RENAME_FREE` makes a copy beside it,
+  as `proven_fs_copy_file` does for a file; it was `PROVEN_ERR_INVALID_ARG`.
+
+### Fixed
+
+- Windows: a junction in a tree copied with `PROVEN_FS_LINKS_COPY` is made again as a junction, which needs no
+  privilege; it became a symbolic link, and the copy failed without Developer Mode. A link to a directory
+  whose target is not there (yet) stays a directory link; it became a file link that did not open.
+- `proven_fs_move` of a directory below itself is `PROVEN_ERR_INVALID_ARG`; on Linux it was
+  `PROVEN_ERR_UNSUPPORTED`, which reads as "another volume".
+
 ## [0.148.0] - 2026-12-24
 
 ### Added

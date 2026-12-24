@@ -190,6 +190,35 @@ static void rk_done(void) {
     PROVEN_TEST_ASSERT(holds("rk" SEP "t", "new") && holds("rk" SEP "bak", "old") && !there("rk" SEP "new"), "replace_keeping: swapped, old kept", NULL);
 }
 
+/* --- copy_each and move_each: "ea/{f,d/g}" into "eb" ("f" is there already, to be replaced). The
+ * refusal of one item does not stop the others, so an item is either whole or as it was. --- */
+static proven_err_t each_run_two(proven_allocator_t a, bool move) {
+    proven_u8str_view_t v[2] = { at("ea" SEP "f"), at("ea" SEP "d") };
+    proven_fs_each_t r[2];
+    proven_size_t done = 0;
+    const proven_fs_op_opts_t o = { .clash = PROVEN_FS_CLASH_OVERWRITE, .rec_alloc = a };
+    proven_err_t err = move ? proven_fs_move_each(a, v, 2, at("eb"), &o, r, &done) : proven_fs_copy_each(a, v, 2, at("eb"), &o, r, &done);
+    PROVEN_TEST_ASSERT(done == (proven_size_t)(r[0].err == PROVEN_OK) + (proven_size_t)(r[1].err == PROVEN_OK) && (err == PROVEN_OK) == (done == 2),
+                       "_each: the count and the results agree", NULL);
+    PROVEN_TEST_ASSERT(holds("eb" SEP "f", r[0].err == PROVEN_OK ? "new" : "old") && there("eb" SEP "d") == (r[1].err == PROVEN_OK), "_each: each item whole or as it was", NULL);
+    PROVEN_TEST_ASSERT(there("ea" SEP "f") == !(move && r[0].err == PROVEN_OK) && there("ea" SEP "d" SEP "g") == !(move && r[1].err == PROVEN_OK),
+                       "_each: the sources", NULL);
+    proven_fs_each_release(a, r, 2);
+    return err;
+}
+static void ea_setup(void) {
+    cleanup("ea");
+    cleanup("eb");
+    PROVEN_TEST_ASSERT(proven_fs_mkdir(g_heap, at("ea")) == PROVEN_OK && proven_fs_mkdir(g_heap, at("ea" SEP "d")) == PROVEN_OK &&
+                       proven_fs_mkdir(g_heap, at("eb")) == PROVEN_OK, "mkdir ea, eb", NULL);
+    put("ea" SEP "f", "new");
+    put("ea" SEP "d" SEP "g", "G");
+    put("eb" SEP "f", "old");
+}
+static proven_err_t ec_run(proven_allocator_t a) { return each_run_two(a, false); }
+static proven_err_t em_run(proven_allocator_t a) { return each_run_two(a, true); }
+static void ea_done(void) { PROVEN_TEST_ASSERT(holds("eb" SEP "f", "new") && holds("eb" SEP "d" SEP "g", "G") && names_in("eb") == 2, "_each: done", NULL); }
+
 /* --- remove_tree: "rt/x" --- */
 static void rt_setup(void) {
     cleanup("rt");
@@ -320,7 +349,7 @@ static proven_err_t lg_run(proven_allocator_t a) {
 int main(void) {
     g_heap = proven_heap_allocator();
     PROVEN_TEST_SUITE("proven_fs under a refusing allocator (RFC-0078 section 10)",
-        "Verify copy_file, copy_tree, move, replace_keeping, remove_tree, trash, trash_each, listing_read, measure_usage, free_name and the receipt log line, with the allocator refusing from the n-th request on for every n until they succeed: each refused run is PROVEN_ERR_NOMEM with nothing left allocated and the files as they were; the run that succeeds does what it promises.",
+        "Verify copy_file, copy_tree, copy_each, move, move_each, replace_keeping, remove_tree, trash, trash_each, listing_read, measure_usage, free_name and the receipt log line, with the allocator refusing from the n-th request on for every n until they succeed: each refused run is PROVEN_ERR_NOMEM with nothing left allocated and the files as they were; the run that succeeds does what it promises.",
         "Inspect the operation named in the failing check (fs/src/fs_ops.c, fs_trash.c, fs_walk.c): a path that ignores an allocation failure, frees twice, or leaves a staged file or a reserved .trashinfo behind.");
 
     proven_result_u8str_t usual = proven_fs_temp_dir(g_heap);
@@ -343,6 +372,8 @@ int main(void) {
         { "copy_tree", ct_setup, ct_run, ct_refused, ct_done },
         { "move", mv_setup, mv_run, mv_refused, mv_done },
         { "replace_keeping", rk_setup, rk_run, rk_refused, rk_done },
+        { "copy_each", ea_setup, ec_run, nothing, ea_done },
+        { "move_each", ea_setup, em_run, nothing, ea_done },
         { "remove_tree", rt_setup, rt_run, rt_refused, rt_done },
         { "listing_read", ls_setup, ls_run, nothing, nothing },
         { "measure_usage", ls_setup, mu_run, nothing, nothing },

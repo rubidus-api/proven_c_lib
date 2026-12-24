@@ -3,7 +3,7 @@
 #include "proven/hash.h"
 #include "proven/sha2.h"
 
-/* Curve25519: the field, X25519 and Ed25519.
+/* Curve25519: the field, X25519, Ed25519 and ristretto255.
  *
  * A field element is kept one of two ways, by the same choice as the limb of the
  * multi-precision arithmetic (PROVEN_CRYPTO_MP_LIMB_BITS):
@@ -42,6 +42,10 @@ __extension__ typedef unsigned __int128 fe_wide_t;
 static const fe_t FE_D = { 0x34dca135978a3ull, 0x1a8283b156ebdull, 0x5e7a26001c029ull, 0x739c663a03cbbull, 0x52036cee2b6ffull };
 static const fe_t FE_D2 = { 0x69b9426b2f159ull, 0x35050762add7aull, 0x3cf44c0038052ull, 0x6738cc7407977ull, 0x2406d9dc56dffull };
 static const fe_t FE_SQRTM1 = { 0x61b274a0ea0b0ull, 0x0d5a5fc8f189dull, 0x7ef5e9cbd0c60ull, 0x78595a6804c9eull, 0x2b8324804fc1dull };
+static const fe_t RIS_SQRT_AD_MINUS_ONE = { 0x7f6a0497b2e1bull, 0x1836f0a97afd2ull, 0x7d747f6be7638ull, 0x456079e7e6498ull, 0x376931bf2b834ull };
+static const fe_t RIS_INVSQRT_A_MINUS_D = { 0x0fdaa805d40eaull, 0x2eb482e57d339ull, 0x007610274bc58ull, 0x6510b613dc8ffull, 0x786c8905cfaffull };
+static const fe_t RIS_ONE_MINUS_D_SQ = { 0x409c1945fc176ull, 0x719abc6a1fc4full, 0x1c37f90b20684ull, 0x06bccca55eedfull, 0x029072a8b2b3eull };
+static const fe_t RIS_D_MINUS_ONE_SQ = { 0x55aaa44ed4d20ull, 0x59603c3332635ull, 0x26d3baf4a7928ull, 0x120a66e6997a9ull, 0x5968b37af66c2ull };
 static const fe_t ED_BX = { 0x62d608f25d51aull, 0x412a4b4f6592aull, 0x75b7171a4b31dull, 0x1ff60527118feull, 0x216936d3cd6e5ull };
 static const fe_t ED_BY = { 0x6666666666658ull, 0x4ccccccccccccull, 0x1999999999999ull, 0x3333333333333ull, 0x6666666666666ull };
 
@@ -158,6 +162,10 @@ typedef fe_limb_t fe_t[FE_LIMBS];
 static const fe_t FE_D = { 0x35978a3, 0x0d37284, 0x3156ebd, 0x06a0a0e, 0x001c029, 0x179e898, 0x3a03cbb, 0x1ce7198, 0x2e2b6ff, 0x1480db3 };
 static const fe_t FE_D2 = { 0x2b2f159, 0x1a6e509, 0x22add7a, 0x0d4141d, 0x0038052, 0x0f3d130, 0x3407977, 0x19ce331, 0x1c56dff, 0x0901b67 };
 static const fe_t FE_SQRTM1 = { 0x20ea0b0, 0x186c9d2, 0x08f189d, 0x035697f, 0x0bd0c60, 0x1fbd7a7, 0x2804c9e, 0x1e16569, 0x004fc1d, 0x0ae0c92 };
+static const fe_t RIS_SQRT_AD_MINUS_ONE = { 0x17b2e1b, 0x1fda812, 0x297afd2, 0x060dbc2, 0x2be7638, 0x1f5d1fd, 0x27e6498, 0x11581e7, 0x3f2b834, 0x0dda4c6 };
+static const fe_t RIS_INVSQRT_A_MINUS_D = { 0x05d40ea, 0x03f6aa0, 0x257d339, 0x0bad20b, 0x274bc58, 0x001d840, 0x13dc8ff, 0x19442d8, 0x05cfaff, 0x1e1b224 };
+static const fe_t RIS_ONE_MINUS_D_SQ = { 0x05fc176, 0x1027065, 0x2a1fc4f, 0x1c66af1, 0x0b20684, 0x070dfe4, 0x255eedf, 0x01af332, 0x28b2b3e, 0x00a41ca };
+static const fe_t RIS_D_MINUS_ONE_SQ = { 0x0ed4d20, 0x156aa91, 0x3332635, 0x16580f0, 0x34a7928, 0x09b4eeb, 0x26997a9, 0x048299b, 0x3af66c2, 0x165a2cd };
 static const fe_t ED_BX = { 0x325d51a, 0x18b5823, 0x0f6592a, 0x104a92d, 0x1a4b31d, 0x1d6dc5c, 0x27118fe, 0x07fd814, 0x13cd6e5, 0x085a4db };
 static const fe_t ED_BY = { 0x2666658, 0x1999999, 0x0cccccc, 0x1333333, 0x1999999, 0x0666666, 0x3333333, 0x0cccccc, 0x2666666, 0x1999999 };
 
@@ -882,6 +890,250 @@ bool proven_crypto_ed25519_verify(const proven_byte_t pub[32], proven_mem_view_t
     /* [S]B - [k]A must encode to exactly the R that was sent: a non-canonical R cannot match. */
     ge_encode(check, &p);
     return proven_mem_equal_ct((proven_mem_view_t){ .ptr = check, .size = 32 }, (proven_mem_view_t){ .ptr = sig, .size = 32 });
+}
+
+/* ---- ristretto255 (RFC 9496) ----
+ *
+ * A group of prime order L made of the curve's points: an element is a set of points that
+ * differ by one of small order, and all of them have one encoding. The points are Ed25519's
+ * and so is their arithmetic; what is new is how an element is read, written and made from
+ * random bytes. Constant time throughout, for the element made from a password is a secret:
+ * a condition is a word, 0 or 1, and picks by mask. */
+
+/* 1 when f = g, else 0. */
+static proven_u32 fe_same(const fe_t f, const fe_t g) {
+    proven_byte_t a[32], b[32];
+    proven_u32 acc = 0;
+    fe_tobytes(a, f); fe_tobytes(b, g);
+    for (int i = 0; i < 32; ++i) acc |= (proven_u32)(a[i] ^ b[i]);
+    wipe(a, sizeof a); wipe(b, sizeof b);
+    return PROVEN_CT_OPAQUE((acc - 1u) >> 31);
+}
+
+/* RFC 9496's IS_NEGATIVE: the lowest bit of the number in 0 .. p-1. */
+static proven_u32 fe_odd(const fe_t f) {
+    proven_byte_t a[32];
+    fe_tobytes(a, f);
+    const proven_u32 bit = a[0] & 1u;
+    wipe(a, sizeof a);
+    return bit;
+}
+
+/* h = g when bit is 1. */
+static void fe_cmov(fe_t h, const fe_t g, proven_u32 bit) {
+    const fe_limb_t mask = (fe_limb_t)PROVEN_CT_OPAQUE((fe_limb_t)((fe_limb_t)0 - (fe_limb_t)bit));
+    for (int i = 0; i < FE_LIMBS; ++i) h[i] ^= (h[i] ^ g[i]) & mask;
+}
+
+static void fe_neg(fe_t h, const fe_t f) {
+    fe_t zero;
+    fe_zero(zero);
+    fe_sub(h, zero, f);
+}
+
+static void fe_cneg(fe_t h, proven_u32 bit) {
+    fe_t n;
+    fe_neg(n, h);
+    fe_cmov(h, n, bit);
+    wipe(n, sizeof n);
+}
+
+static void fe_abs(fe_t h) { fe_cneg(h, fe_odd(h)); }
+
+/* Section 4.2, SQRT_RATIO_M1: r = +sqrt(u / v) and 1, or, when u / v is no square,
+ * r = +sqrt(sqrt(-1) u / v) and 0. For v = 0, r = 0, and 1 only when u = 0 too. `r` may be an input. */
+static proven_u32 fe_sqrt_ratio(fe_t r, const fe_t u, const fe_t v) {
+    fe_t v3, x, t, check, nu, nui;
+    fe_sq(v3, v); fe_mul(v3, v3, v);
+    fe_sq(t, v3); fe_mul(t, t, v); fe_mul(t, t, u);          /* u v^7 */
+    fe_pow22523(t, t);
+    fe_mul(x, u, v3); fe_mul(x, x, t);
+    fe_sq(check, x); fe_mul(check, check, v);
+    fe_neg(nu, u); fe_mul(nui, nu, FE_SQRTM1);
+    const proven_u32 same = fe_same(check, u), flipped = fe_same(check, nu), flipped_i = fe_same(check, nui);
+    fe_mul(t, x, FE_SQRTM1);
+    fe_cmov(x, t, flipped | flipped_i);
+    fe_abs(x);
+    fe_copy(r, x);
+    wipe(v3, sizeof v3); wipe(x, sizeof x); wipe(t, sizeof t); wipe(check, sizeof check); wipe(nu, sizeof nu); wipe(nui, sizeof nui);
+    return same | flipped;
+}
+
+/* Section 4.3.1. 1 when `s` is the encoding of an element, the identity's zeros included; else 0,
+ * and p is some point that must not be used. */
+static proven_u32 ris_decode(proven_ge_t *p, const proven_byte_t s[32]) {
+    fe_t e, ss, one, u1, u2, u2s, v, w, inv, dx, dy, zero;
+    proven_byte_t back[32];
+    proven_u32 bad = 0;
+    fe_frombytes(e, s);
+    fe_tobytes(back, e);
+    for (int i = 0; i < 32; ++i) bad |= (proven_u32)(back[i] ^ s[i]);     /* p or more, or the 256th bit */
+    bad |= s[0] & 1u;                                                     /* negative */
+    fe_one(one); fe_zero(zero);
+    fe_sq(ss, e);
+    fe_sub(u1, one, ss); fe_add(u2, one, ss);
+    fe_sq(u2s, u2);
+    fe_sq(v, u1); fe_mul(v, v, FE_D); fe_neg(v, v); fe_sub(v, v, u2s);     /* -(D u1^2) - u2^2 */
+    fe_mul(w, v, u2s);
+    bad |= fe_sqrt_ratio(inv, one, w) ^ 1u;
+    fe_mul(dx, inv, u2);
+    fe_mul(dy, inv, dx); fe_mul(dy, dy, v);
+    fe_add(p->x, e, e); fe_mul(p->x, p->x, dx); fe_abs(p->x);
+    fe_mul(p->y, u1, dy);
+    fe_one(p->z);
+    fe_mul(p->t, p->x, p->y);
+    bad |= fe_odd(p->t) | fe_same(p->y, zero);
+    wipe(e, sizeof e); wipe(ss, sizeof ss); wipe(u1, sizeof u1); wipe(u2, sizeof u2); wipe(u2s, sizeof u2s); wipe(v, sizeof v);
+    wipe(w, sizeof w); wipe(inv, sizeof inv); wipe(dx, sizeof dx); wipe(dy, sizeof dy); wipe(back, sizeof back);
+    return PROVEN_CT_OPAQUE((bad - 1u) >> 31);
+}
+
+/* Section 4.3.2. */
+static void ris_encode(proven_byte_t s[32], const proven_ge_t *p) {
+    fe_t one, u1, u2, t, inv, d1, d2, zi, ix, iy, x, y, d;
+    fe_one(one);
+    fe_add(u1, p->z, p->y); fe_sub(t, p->z, p->y); fe_mul(u1, u1, t);
+    fe_mul(u2, p->x, p->y);
+    fe_sq(t, u2); fe_mul(t, t, u1);
+    (void)fe_sqrt_ratio(inv, one, t);                                     /* always a square */
+    fe_mul(d1, inv, u1); fe_mul(d2, inv, u2);
+    fe_mul(zi, d1, d2); fe_mul(zi, zi, p->t);
+    fe_mul(ix, p->x, FE_SQRTM1); fe_mul(iy, p->y, FE_SQRTM1);
+    fe_mul(t, p->t, zi);
+    const proven_u32 rotate = fe_odd(t);
+    fe_copy(x, p->x); fe_copy(y, p->y); fe_copy(d, d2);
+    fe_mul(t, d1, RIS_INVSQRT_A_MINUS_D);
+    fe_cmov(x, iy, rotate); fe_cmov(y, ix, rotate); fe_cmov(d, t, rotate);
+    fe_mul(t, x, zi);
+    fe_cneg(y, fe_odd(t));
+    fe_sub(t, p->z, y); fe_mul(t, t, d);
+    fe_abs(t);
+    fe_tobytes(s, t);
+    wipe(u1, sizeof u1); wipe(u2, sizeof u2); wipe(t, sizeof t); wipe(inv, sizeof inv); wipe(d1, sizeof d1); wipe(d2, sizeof d2);
+    wipe(zi, sizeof zi); wipe(ix, sizeof ix); wipe(iy, sizeof iy); wipe(x, sizeof x); wipe(y, sizeof y); wipe(d, sizeof d);
+}
+
+/* Section 4.3.4, MAP: the 256th bit is ignored, and a number of p or more is taken modulo p. */
+static void ris_map(proven_ge_t *p, const proven_byte_t b[32]) {
+    fe_t t, r, u, v, s, sp, c, n, one, w0, w1, w2, w3;
+    fe_one(one);
+    fe_frombytes(t, b);
+    fe_sq(r, t); fe_mul(r, r, FE_SQRTM1);
+    fe_add(u, r, one); fe_mul(u, u, RIS_ONE_MINUS_D_SQ);
+    fe_mul(v, r, FE_D); fe_add(v, v, one); fe_neg(v, v);                   /* -1 - r D */
+    fe_add(w0, r, FE_D); fe_mul(v, v, w0);
+    const proven_u32 other = fe_sqrt_ratio(s, u, v) ^ 1u;
+    fe_mul(sp, s, t); fe_abs(sp); fe_neg(sp, sp);
+    fe_cmov(s, sp, other);
+    fe_neg(c, one); fe_cmov(c, r, other);
+    fe_sub(n, r, one); fe_mul(n, n, c); fe_mul(n, n, RIS_D_MINUS_ONE_SQ); fe_sub(n, n, v);
+    fe_mul(w0, s, v); fe_add(w0, w0, w0);
+    fe_mul(w1, n, RIS_SQRT_AD_MINUS_ONE);
+    fe_sq(sp, s);
+    fe_sub(w2, one, sp); fe_add(w3, one, sp);
+    fe_mul(p->x, w0, w3); fe_mul(p->y, w2, w1); fe_mul(p->z, w1, w3); fe_mul(p->t, w0, w2);
+    wipe(t, sizeof t); wipe(r, sizeof r); wipe(u, sizeof u); wipe(v, sizeof v); wipe(s, sizeof s); wipe(sp, sizeof sp); wipe(c, sizeof c);
+    wipe(n, sizeof n); wipe(w0, sizeof w0); wipe(w1, sizeof w1); wipe(w2, sizeof w2); wipe(w3, sizeof w3);
+}
+
+void proven_crypto_ristretto255_from_uniform(proven_byte_t out[32], const proven_byte_t b[64]) {
+    proven_ge_t p, q;
+    ris_map(&p, b); ris_map(&q, b + 32);
+    ge_add(&p, &p, &q);
+    ris_encode(out, &p);
+    wipe(&p, sizeof p); wipe(&q, sizeof q);
+}
+
+void proven_crypto_ristretto255_mul_base(proven_byte_t out[32], const proven_byte_t k[32]) {
+    proven_crypto_mp_mod_t l;
+    proven_crypto_limb_t a[SC_LIMBS];
+    proven_ge_t p;
+    (void)proven_crypto_mp_mod_init(&l, ED_L, sizeof ED_L);      /* a fixed odd modulus: cannot fail */
+    sc_reduce(&l, a, k, 32);                     /* the same element: B has order L */
+    ge_mul_base(&p, a, l.n);
+    ris_encode(out, &p);
+    wipe(a, sizeof a); wipe(&p, sizeof p);
+}
+
+bool proven_crypto_ristretto255_mul(proven_byte_t out[32], const proven_byte_t k[32], const proven_byte_t p_enc[32]) {
+    proven_ge_t p;
+    bool ok = ris_decode(&p, p_enc) != 0;
+    PROVEN_CT_PUBLIC(&ok, sizeof ok);            /* that the exchange is refused shows anyway */
+    if (ok) {
+        ge_mul(&p, k, &p);
+        ris_encode(out, &p);
+        proven_byte_t acc = 0;
+        for (int i = 0; i < 32; ++i) acc |= out[i];
+        ok = acc != 0;                           /* the identity: p was it, or k is a multiple of L */
+        PROVEN_CT_PUBLIC(&ok, sizeof ok);
+    } else {
+        for (int i = 0; i < 32; ++i) out[i] = 0;
+    }
+    wipe(&p, sizeof p);
+    return ok;
+}
+
+void proven_crypto_ristretto255_scalar_reduce(proven_byte_t out[32], const proven_byte_t b[64]) {
+    proven_crypto_mp_mod_t l;
+    proven_crypto_limb_t a[SC_LIMBS];
+    (void)proven_crypto_mp_mod_init(&l, ED_L, sizeof ED_L);      /* a fixed odd modulus: cannot fail */
+    sc_reduce(&l, a, b, 64);
+    sc_tobytes(out, a);
+    wipe(a, sizeof a);
+}
+
+void proven_crypto_ristretto255_scalar_invert(proven_byte_t out[32], const proven_byte_t k[32]) {
+    proven_crypto_mp_mod_t l;
+    proven_crypto_limb_t a[SC_LIMBS];
+    (void)proven_crypto_mp_mod_init(&l, ED_L, sizeof ED_L);      /* a fixed odd modulus: cannot fail */
+    sc_reduce(&l, a, k, 32);
+    proven_crypto_mp_to_mont(&l, a, a);
+    proven_crypto_mp_inv_prime(&l, a, a);
+    proven_crypto_mp_from_mont(&l, a, a);
+    sc_tobytes(out, a);
+    wipe(a, sizeof a);
+}
+
+/* ---- for the suite ---- */
+
+/* The four constants by what they are defined to be, the two roots with the sign RFC 9496 gives. */
+bool proven_crypto_ristretto255_test_constants(void) {
+    fe_t one, t, w;
+    fe_one(one);
+    proven_u32 ok = 1;
+    fe_sq(t, RIS_SQRT_AD_MINUS_ONE); fe_neg(w, FE_D); fe_sub(w, w, one); ok &= fe_same(t, w) & fe_odd(RIS_SQRT_AD_MINUS_ONE);
+    fe_sq(t, RIS_INVSQRT_A_MINUS_D); fe_mul(t, t, w); ok &= fe_same(t, one) & (fe_odd(RIS_INVSQRT_A_MINUS_D) ^ 1u);
+    fe_sq(t, FE_D); fe_sub(t, one, t); ok &= fe_same(t, RIS_ONE_MINUS_D_SQ);
+    fe_sub(t, FE_D, one); fe_sq(t, t); ok &= fe_same(t, RIS_D_MINUS_ONE_SQ);
+    return ok != 0;
+}
+
+bool proven_crypto_ristretto255_test_sqrt_ratio(proven_byte_t r[32], const proven_byte_t u[32], const proven_byte_t v[32]) {
+    fe_t a, b;
+    fe_frombytes(a, u); fe_frombytes(b, v);
+    const proven_u32 square = fe_sqrt_ratio(a, a, b);
+    fe_tobytes(r, a);
+    return square != 0;
+}
+
+/* Whether the four points of one element - the decoded one and its sums with (0, -1) and
+ * (+-sqrt(-1), 0) - all encode to `s`, each also with its coordinates multiplied by `z`. */
+bool proven_crypto_ristretto255_test_coset(const proven_byte_t s[32], const proven_byte_t z[32]) {
+    proven_ge_t p, q, tor;
+    proven_byte_t e[32];
+    fe_t m;
+    if (!ris_decode(&p, s)) return false;
+    fe_frombytes(m, z);
+    fe_copy(tor.x, FE_SQRTM1); fe_zero(tor.y); fe_one(tor.z); fe_zero(tor.t);     /* order 4 */
+    for (int i = 0; i < 4; ++i) {
+        ris_encode(e, &p);
+        for (int j = 0; j < 32; ++j) if (e[j] != s[j]) return false;
+        fe_mul(q.x, p.x, m); fe_mul(q.y, p.y, m); fe_mul(q.z, p.z, m); fe_mul(q.t, p.t, m);
+        ris_encode(e, &q);
+        for (int j = 0; j < 32; ++j) if (e[j] != s[j]) return false;
+        ge_add(&p, &p, &tor);
+    }
+    return true;
 }
 
 /* ---- for the suite ---- */

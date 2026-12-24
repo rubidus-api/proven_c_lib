@@ -333,7 +333,7 @@ static void fill_item_from_sys(proven_fs_item_t *it, const proven_sys_dir_entry_
 
 static proven_err_t read_listing_handle_slab(proven_allocator_t alloc, proven_sys_dir_handle_t dh,
                                              proven_u32 dir_flags, proven_fs_listing_t *out) {
-    proven_size_t cap = 0, count = 0;
+    proven_size_t cap = 0, count = 0, bad = 0;
     proven_fs_item_t *items = NULL;
     listing_slab_t *meta = NULL;
 
@@ -347,9 +347,13 @@ static proven_err_t read_listing_handle_slab(proven_allocator_t alloc, proven_sy
     int step = 0;
     proven_err_t err = PROVEN_OK;
     while ((step = proven_sys_fs_dir_step_ex(dh, sys_flags, &de)) > 0) {
-        if (step == 2 || !de.name) { err = PROVEN_ERR_INVALID_ENCODING; goto fail; }
-        proven_u8str_view_t nv = { .ptr = (const proven_byte_t *)de.name, .size = (proven_size_t)de.name_len };
-        if (proven_utf8_validate(nv, NULL) != PROVEN_OK) { err = PROVEN_ERR_INVALID_ENCODING; goto fail; }
+        proven_u8str_view_t nv = {0};
+        if (step != 2 && de.name) nv = (proven_u8str_view_t){ .ptr = (const proven_byte_t *)de.name, .size = (proven_size_t)de.name_len };
+        if (!nv.ptr || proven_utf8_validate(nv, NULL) != PROVEN_OK) {
+            if (dir_flags & PROVEN_FS_DIR_OPT_SKIP_BAD_NAMES) { ++bad; continue; }
+            err = PROVEN_ERR_INVALID_ENCODING;
+            goto fail;
+        }
 
         if (count == cap) {
             proven_size_t ncap = cap ? cap * 2u : 32u;
@@ -405,6 +409,7 @@ static proven_err_t read_listing_handle_slab(proven_allocator_t alloc, proven_sy
     out->items = items;
     out->count = count;
     out->cap = cap;
+    out->bad_names = bad;
     out->internal = meta;
     out->arena_backed = false;
     return PROVEN_OK;
@@ -494,16 +499,20 @@ proven_err_t proven_fs_listing_read_arena(proven_arena_t *arena, proven_u8str_vi
     proven_sys_fs_dirh_close(sdir);
     if (!dh.internal) return PROVEN_ERR_IO;
 
-    proven_size_t cap = 0, count = 0;
+    proven_size_t cap = 0, count = 0, bad = 0;
     proven_fs_item_t *items = NULL;
     unsigned int sys_flags = sys_dir_flags_from_pub(dir_flags);
     proven_sys_dir_entry_t de;
     int step = 0;
     proven_err_t err = PROVEN_OK;
     while ((step = proven_sys_fs_dir_step_ex(dh, sys_flags, &de)) > 0) {
-        if (step == 2 || !de.name) { err = PROVEN_ERR_INVALID_ENCODING; goto done; }
-        proven_u8str_view_t nv = { .ptr = (const proven_byte_t *)de.name, .size = (proven_size_t)de.name_len };
-        if (proven_utf8_validate(nv, NULL) != PROVEN_OK) { err = PROVEN_ERR_INVALID_ENCODING; goto done; }
+        proven_u8str_view_t nv = {0};
+        if (step != 2 && de.name) nv = (proven_u8str_view_t){ .ptr = (const proven_byte_t *)de.name, .size = (proven_size_t)de.name_len };
+        if (!nv.ptr || proven_utf8_validate(nv, NULL) != PROVEN_OK) {
+            if (dir_flags & PROVEN_FS_DIR_OPT_SKIP_BAD_NAMES) { ++bad; continue; }
+            err = PROVEN_ERR_INVALID_ENCODING;
+            goto done;
+        }
         proven_size_t n1 = 0;
         if (PROVEN_CKD_ADD(&n1, nv.size, 1u)) { err = PROVEN_ERR_OVERFLOW; goto done; }
         proven_result_mem_mut_t nm = proven_arena_alloc_aligned(arena, n1, 1u);
@@ -535,6 +544,7 @@ done:
     out->items = items;
     out->count = count;
     out->cap = cap;
+    out->bad_names = bad;
     out->internal = NULL;
     out->arena_backed = true;
     return PROVEN_OK;

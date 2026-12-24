@@ -954,6 +954,7 @@
 #define xcv_fs_chmod_at proven_fs_chmod_at
 #define xcv_fs_close proven_fs_close
 #define xcv_fs_copy proven_fs_copy
+#define xcv_fs_copy_each proven_fs_copy_each
 #define xcv_fs_deny_kind_t proven_fs_deny_kind_t
 #define xcv_fs_deny_reason_t proven_fs_deny_reason_t
 #define xcv_fs_dir_close proven_fs_dir_close
@@ -966,6 +967,8 @@
 #define xcv_fs_dirh_open_at proven_fs_dirh_open_at
 #define xcv_fs_dirh_stat proven_fs_dirh_stat
 #define xcv_fs_dirh_t proven_fs_dirh_t
+#define xcv_fs_each_release proven_fs_each_release
+#define xcv_fs_each_t proven_fs_each_t
 #define xcv_fs_entry_t proven_fs_entry_t
 #define xcv_fs_fchmod proven_fs_fchmod
 #define xcv_fs_final_name proven_fs_final_name
@@ -2515,6 +2518,7 @@
 #define XCV_FS_DIR_OPT_OBJ_ID PROVEN_FS_DIR_OPT_OBJ_ID
 #define XCV_FS_DIR_OPT_ON_DISK PROVEN_FS_DIR_OPT_ON_DISK
 #define XCV_FS_DIR_OPT_SIZE PROVEN_FS_DIR_OPT_SIZE
+#define XCV_FS_DIR_OPT_SKIP_BAD_NAMES PROVEN_FS_DIR_OPT_SKIP_BAD_NAMES
 #define XCV_FS_DIR_OPT_TIMES PROVEN_FS_DIR_OPT_TIMES
 #define XCV_FS_ITEM_HAS_ATTRS PROVEN_FS_ITEM_HAS_ATTRS
 #define XCV_FS_ITEM_HAS_OBJ_ID PROVEN_FS_ITEM_HAS_OBJ_ID
@@ -2554,6 +2558,7 @@
 #define xcv_fs_dir_flags_t proven_fs_dir_flags_t
 #define xcv_fs_is_remote proven_fs_is_remote
 #define xcv_fs_item_filter_fn proven_fs_item_filter_fn
+#define xcv_fs_item_fn proven_fs_item_fn
 #define xcv_fs_item_present_t proven_fs_item_present_t
 #define xcv_fs_item_t proven_fs_item_t
 #define xcv_fs_known_dir proven_fs_known_dir
@@ -2594,6 +2599,7 @@
 #define XCV_FS_CLASH_RENAME_FREE PROVEN_FS_CLASH_RENAME_FREE
 #define XCV_FS_CLASH_SKIP PROVEN_FS_CLASH_SKIP
 #define XCV_FS_LINKS_COPY PROVEN_FS_LINKS_COPY
+#define XCV_FS_LINKS_COPY_OR_SKIP PROVEN_FS_LINKS_COPY_OR_SKIP
 #define XCV_FS_LINKS_REFUSE PROVEN_FS_LINKS_REFUSE
 #define XCV_FS_LINKS_SKIP PROVEN_FS_LINKS_SKIP
 #define XCV_FS_OP_ALLOW_CROSS_VOLUME PROVEN_FS_OP_ALLOW_CROSS_VOLUME
@@ -2620,6 +2626,7 @@
 #define xcv_fs_has_trash proven_fs_has_trash
 #define xcv_fs_link_policy_t proven_fs_link_policy_t
 #define xcv_fs_move proven_fs_move
+#define xcv_fs_move_each proven_fs_move_each
 #define xcv_fs_op_flags_t proven_fs_op_flags_t
 #define xcv_fs_op_kind_name proven_fs_op_kind_name
 #define xcv_fs_op_kind_t proven_fs_op_kind_t

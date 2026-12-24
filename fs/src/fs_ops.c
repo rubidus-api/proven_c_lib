@@ -35,7 +35,7 @@ const proven_fs_op_opts_t *proven_internal_ops_opts(const proven_fs_op_opts_t *o
 proven_err_t proven_internal_ops_check(const proven_fs_op_opts_t *o) {
     if (o->out_rec && !proven_alloc_is_valid(o->rec_alloc)) return PROVEN_ERR_INVALID_ARG;
     if ((unsigned)o->clash > (unsigned)PROVEN_FS_CLASH_RENAME_FREE) return PROVEN_ERR_INVALID_ARG;
-    if ((unsigned)o->links > (unsigned)PROVEN_FS_LINKS_COPY) return PROVEN_ERR_INVALID_ARG;
+    if ((unsigned)o->links > (unsigned)PROVEN_FS_LINKS_COPY_OR_SKIP) return PROVEN_ERR_INVALID_ARG;
     if (o->flags & ~0x1Fu) return PROVEN_ERR_INVALID_ARG;
     return PROVEN_OK;
 }
@@ -397,6 +397,7 @@ proven_err_t proven_fs_op_record_format(const proven_fs_op_record_t *rec, proven
     w_str(&w, " skipped="); w_u64(&w, (proven_u64)rec->items_skipped, 10);
     w_str(&w, " prev_perms="); w_byte(&w, '0'); w_u64(&w, (proven_u64)rec->prev_perms, 8);
     w_str(&w, " prev_attrs=0x"); w_u64(&w, (proven_u64)rec->prev_attrs, 16);
+    if (rec->links_left_out) { w_str(&w, " links_left_out="); w_u64(&w, (proven_u64)rec->links_left_out, 10); }
     *len = w.len;
     return w.len <= cap ? PROVEN_OK : PROVEN_ERR_OUT_OF_BOUNDS;
 }
@@ -530,6 +531,7 @@ typedef struct {
     proven_u64                  reported;
     proven_size_t               items;
     proven_size_t               skipped;
+    proven_size_t               links_left; /* links COPY_OR_SKIP could not make */
     bool                        sync;
     bool                        move_mode; /* a cross-volume move: copy everything, links as links */
     bool                        no_links;  /* a scoped destination: no link is made (one would count as skipped) */
@@ -1151,6 +1153,41 @@ static void ops_dir_private(proven_fs_dirh_t dir, proven_u8str_view_t name) {
 #endif
 }
 
+/* The link `name` of `sdir` made again as `new_name` in `ddir` (whose path is `ddir_path`). One the
+ * system will not make is left out and counted when the policy says so, and `*left_out` is set. */
+static proven_err_t ops_make_link(ops_t *c, proven_fs_dirh_t sdir, proven_u8str_view_t name, proven_fs_dirh_t ddir,
+                                  proven_u8str_view_t ddir_path, proven_u8str_view_t new_name, bool *left_out) {
+    *left_out = false;
+    proven_result_u8str_t target = proven_fs_readlink_at(c->alloc, sdir, name);
+    if (!proven_is_ok(target.err)) return target.err;
+    proven_u8str_t lp = {0};
+    char *ct = NULL, *cp = NULL, *cn = NULL, *cnn = NULL;
+    proven_err_t err = proven_internal_ops_join(c->alloc, ddir_path, new_name, &lp);
+    if (proven_is_ok(err)) err = proven_internal_ops_cstr(c->alloc, proven_u8str_as_view(&target.value), &ct);
+    if (proven_is_ok(err)) err = proven_internal_ops_cstr(c->alloc, proven_u8str_as_view(&lp), &cp);
+    if (proven_is_ok(err)) err = proven_internal_ops_cstr(c->alloc, name, &cn);
+    if (proven_is_ok(err)) err = proven_internal_ops_cstr(c->alloc, new_name, &cnn);
+    if (proven_is_ok(err)) {
+        const proven_sys_fs_open_result_t why = proven_sys_fs_copy_link_at(OPS_DIRH_SYS(sdir), cn, ct, OPS_DIRH_SYS(ddir), cnn, cp);
+        if (why == PROVEN_SYS_FS_OPEN_OK) {
+            c->items++;
+        } else if (!c->move_mode && c->o->links == PROVEN_FS_LINKS_COPY_OR_SKIP &&
+                   (why == PROVEN_SYS_FS_OPEN_DENIED || why == PROVEN_SYS_FS_OPEN_UNSUPPORTED)) {
+            c->links_left++;
+            *left_out = true;
+        } else {
+            err = proven_internal_ops_err(why);
+        }
+    }
+    proven_internal_ops_cstr_free(c->alloc, ct);
+    proven_internal_ops_cstr_free(c->alloc, cp);
+    proven_internal_ops_cstr_free(c->alloc, cn);
+    proven_internal_ops_cstr_free(c->alloc, cnn);
+    proven_u8str_destroy(c->alloc, &lp);
+    proven_u8str_destroy(c->alloc, &target.value);
+    return err;
+}
+
 static proven_err_t ops_copy_link(ops_t *c, proven_fs_dirh_t sdir, proven_fs_dirh_t ddir, proven_u8str_view_t name,
                                   const proven_u8str_t *dst_dir_path, proven_fs_clash_t clash) {
     proven_fs_stat_t dst_st;
@@ -1161,15 +1198,8 @@ static proven_err_t ops_copy_link(ops_t *c, proven_fs_dirh_t sdir, proven_fs_dir
         if (clash == PROVEN_FS_CLASH_SKIP || clash == PROVEN_FS_CLASH_OVERWRITE) { c->skipped++; return PROVEN_OK; }
         return PROVEN_ERR_EXISTS;
     }
-    proven_result_u8str_t target = proven_fs_readlink_at(c->alloc, sdir, name);
-    if (!proven_is_ok(target.err)) return target.err;
-    proven_u8str_t lp = {0};
-    err = proven_internal_ops_join(c->alloc, proven_u8str_as_view(dst_dir_path), name, &lp);
-    if (proven_is_ok(err)) err = proven_fs_symlink(c->alloc, proven_u8str_as_view(&target.value), proven_u8str_as_view(&lp));
-    if (proven_is_ok(err)) c->items++;
-    proven_u8str_destroy(c->alloc, &lp);
-    proven_u8str_destroy(c->alloc, &target.value);
-    return err;
+    bool left_out = false;
+    return ops_make_link(c, sdir, name, ddir, proven_u8str_as_view(dst_dir_path), name, &left_out);
 }
 
 static proven_err_t ops_copy_dir(ops_t *c, proven_fs_dirh_t sdir, proven_fs_dirh_t ddir, const proven_u8str_t *dst_path,
@@ -1306,7 +1336,8 @@ static proven_err_t ops_copy_tree_impl(ops_t *c, proven_fs_dirh_t sd, proven_fs_
         err = ops_stat_at(pd, dname, &ex, &exists);
         unsigned n = 1;
         if (proven_is_ok(err) && exists) {
-            if (!ex.is_link && ops_same_stat(&ex, &sst)) err = PROVEN_ERR_INVALID_ARG;
+            /* Itself: refused, except that a free name makes a copy beside it, as for a file. */
+            if (!ex.is_link && ops_same_stat(&ex, &sst) && c->o->clash != PROVEN_FS_CLASH_RENAME_FREE) err = PROVEN_ERR_INVALID_ARG;
             else if (c->o->clash == PROVEN_FS_CLASH_FAIL) err = PROVEN_ERR_EXISTS;
             else if (c->o->clash == PROVEN_FS_CLASH_RENAME_FREE) err = ops_free_name_at(pd, dname, &n, res_name, PROVEN_PATH_NAME_MAX + 1, res_len);
             else if (ex.is_link || ex.type != PROVEN_FS_TYPE_DIR) err = PROVEN_ERR_INVALID_STATE;
@@ -1377,7 +1408,8 @@ static proven_err_t ops_copy_tree_run(proven_allocator_t alloc, const proven_fs_
     ops_release(&c);
     if (o->out_rec) {
         proven_fs_op_record_t rec = { .op = PROVEN_FS_OP_COPY_TREE, .err = err, .src_path = src_shown, .dst_path = d->shown,
-                                      .bytes_transferred = c.done, .items_affected = c.items, .items_skipped = c.skipped };
+                                      .bytes_transferred = c.done, .items_affected = c.items, .items_skipped = c.skipped,
+                                      .links_left_out = c.links_left };
         rec.reversible = proven_is_ok(err) && created;
         proven_u8str_t fp = {0};
         bool have = false;
@@ -1414,7 +1446,8 @@ proven_err_t proven_fs_scope_copy_tree(proven_allocator_t alloc, const proven_fs
                                        proven_fs_deny_reason_t *deny) {
     ops_deny_clear(deny);
     const proven_fs_op_opts_t *o = proven_internal_ops_opts(opts);
-    if (!proven_is_ok(proven_internal_ops_check(o)) || !proven_alloc_is_valid(alloc) || o->links == PROVEN_FS_LINKS_COPY)
+    if (!proven_is_ok(proven_internal_ops_check(o)) || !proven_alloc_is_valid(alloc) ||
+        o->links == PROVEN_FS_LINKS_COPY || o->links == PROVEN_FS_LINKS_COPY_OR_SKIP)
         return ops_deny_err(deny, PROVEN_ERR_INVALID_ARG);   /* a scope makes no link: it could point anywhere */
     proven_u32 dcaps = PROVEN_FS_ALLOW_CREATE | PROVEN_FS_ALLOW_WRITE | PROVEN_FS_ALLOW_TRAVERSE |
                        (o->clash == PROVEN_FS_CLASH_OVERWRITE ? PROVEN_FS_ALLOW_DELETE : 0u);
@@ -1502,6 +1535,14 @@ static proven_err_t ops_move_run(proven_allocator_t alloc, const proven_fs_op_op
         }
         if (!proven_is_ok(err) && cleared_ro)
             (void)proven_fs_set_attrs_at(ddh, dname, PROVEN_FS_ATTR_READONLY, PROVEN_FS_ATTR_READONLY);
+        if (!proven_is_ok(err) && err != OPS_ERR_XDEV && sst.type == PROVEN_FS_TYPE_DIR && !sst.is_link) {
+            /* Below itself: the systems answer that in ways that read as something else. */
+            proven_result_dirh_t sd = proven_fs_dirh_open_at(sdh, sname);
+            if (proven_is_ok(sd.err)) {
+                if (ops_refuse_inside(alloc, sd.value, ddh) == PROVEN_ERR_INVALID_ARG) err = PROVEN_ERR_INVALID_ARG;
+                proven_fs_dirh_close(sd.value);
+            }
+        }
         if (proven_is_ok(err) && !skipped) { replaced = replace; c.items = 1; }
     }
 
@@ -1634,6 +1675,222 @@ proven_err_t proven_fs_scope_move(proven_allocator_t alloc, const proven_fs_scop
     ops_ep_close(&s);
     ops_ep_close(&d);
     return ops_deny_err(deny, err);
+}
+
+/* ------------------------------------------------------------------------------------------ */
+/* many items into one directory                                                               */
+/* ------------------------------------------------------------------------------------------ */
+
+typedef struct { unsigned long long dev, ino; } ops_made_t;
+
+typedef struct {
+    proven_allocator_t          alloc;
+    const proven_fs_op_opts_t  *o;          /* the caller's */
+    bool                        move;
+    proven_fs_dirh_t            dst;
+    proven_u8str_view_t         dst_path;
+    proven_u64                  base;       /* bytes of the items before this one */
+    proven_u64                  last;       /* this item's, as last reported */
+    bool                        cancelled;
+    ops_made_t                 *made;       /* CLASH_OVERWRITE: what this call put in place */
+    proven_size_t               made_n;
+} ops_each_t;
+
+static bool ops_each_progress(void *ctx, proven_u64 done, proven_u64 total) {
+    (void)total;
+    ops_each_t *e = ctx;
+    e->last = done;
+    if (!e->o->progress(e->o->progress_ctx, e->base + done, 0)) e->cancelled = true;
+    return !e->cancelled;
+}
+
+/* An item that is a link, for a copy: the policy's say, then a link under its name or a free one. */
+static proven_err_t ops_each_link(ops_each_t *e, const proven_fs_op_opts_t *o, const ops_ep_t *s, const ops_ep_t *d, bool taken) {
+    ops_t c = { .alloc = e->alloc, .o = o };
+    proven_fs_op_record_t rec = { .op = PROVEN_FS_OP_COPY_FILE, .src_path = s->shown, .dst_path = d->shown };
+    proven_byte_t name[PROVEN_FS_NAME_MAX + 1];
+    proven_size_t len = s->name.size;
+    for (proven_size_t i = 0; i < len; ++i) name[i] = s->name.ptr[i];
+    proven_err_t err = PROVEN_OK;
+    bool left_out = false;
+    if (o->links == PROVEN_FS_LINKS_REFUSE) err = PROVEN_ERR_IS_LINK;
+    else if (o->links == PROVEN_FS_LINKS_SKIP) { c.skipped = 1; left_out = true; }
+    else if (taken && o->clash != PROVEN_FS_CLASH_RENAME_FREE) err = PROVEN_ERR_EXISTS;
+    unsigned n = 1;
+    while (proven_is_ok(err) && !left_out) {
+        if (o->clash == PROVEN_FS_CLASH_RENAME_FREE) err = ops_free_name_at(d->dir, s->name, &n, name, PROVEN_PATH_NAME_MAX + 1, &len);
+        if (proven_is_ok(err))
+            err = ops_make_link(&c, s->dir, s->name, d->dir, d->dir_path, (proven_u8str_view_t){ .ptr = name, .size = len }, &left_out);
+        if (err == PROVEN_ERR_EXISTS && o->clash == PROVEN_FS_CLASH_RENAME_FREE) { ++n; err = PROVEN_OK; continue; }   /* taken since */
+        if (err == PROVEN_ERR_EXISTS && o->clash == PROVEN_FS_CLASH_SKIP) { err = PROVEN_OK; c.skipped = 1; left_out = true; }
+        break;
+    }
+    rec.err = err;
+    rec.items_affected = c.items;
+    rec.items_skipped = c.skipped;
+    rec.links_left_out = c.links_left;
+    proven_u8str_t fp = {0};
+    if (proven_is_ok(err) && !left_out && proven_is_ok(ops_path_with_name(e->alloc, d->shown, name, len, &fp))) {
+        rec.dst_path = proven_u8str_as_view(&fp);
+        rec.reversible = true;
+        rec.inverse_op = PROVEN_FS_OP_REMOVE_TREE;
+    }
+    proven_internal_ops_emit(o, &rec);
+    proven_u8str_destroy(e->alloc, &fp);
+    return err;
+}
+
+/* One item. `o` has a receipt to fill, and every way out of here fills it. */
+static proven_err_t ops_each_one(ops_each_t *e, const proven_fs_op_opts_t *o, proven_u8str_view_t src, bool *skipped) {
+    proven_fs_op_record_t rec = { .op = e->move ? PROVEN_FS_OP_MOVE : PROVEN_FS_OP_COPY_FILE, .src_path = src, .dst_path = e->dst_path };
+    proven_u8str_t shown = {0};
+    ops_ep_t s = {0};
+    ops_ep_t d = { .dir = e->dst, .dir_path = e->dst_path };
+    proven_fs_stat_t sst = {0}, dst_st = {0};
+    bool there = false, taken = false;
+    proven_err_t err = ops_ep_path(e->alloc, src, &s);
+    if (proven_is_ok(err)) err = proven_internal_ops_join(e->alloc, e->dst_path, s.name, &shown);
+    if (proven_is_ok(err)) {
+        d.name = s.name;
+        d.shown = rec.dst_path = proven_u8str_as_view(&shown);
+        err = ops_stat_at(s.dir, s.name, &sst, &there);
+        if (proven_is_ok(err) && !there) err = PROVEN_ERR_NOT_FOUND;
+    }
+    if (proven_is_ok(err)) err = ops_stat_at(d.dir, d.name, &dst_st, &taken);
+    const bool sdir = sst.type == PROVEN_FS_TYPE_DIR && !sst.is_link;
+    const bool ddir = dst_st.type == PROVEN_FS_TYPE_DIR && !dst_st.is_link;
+    if (sdir && !e->move) rec.op = PROVEN_FS_OP_COPY_TREE;
+    const bool itself = taken && ops_same_stat(&sst, &dst_st) && sst.is_link == dst_st.is_link;
+    bool ran = false;
+    if (proven_is_ok(err) && taken) {
+        if (o->clash == PROVEN_FS_CLASH_SKIP && (e->move || itself || !sdir || !ddir)) {
+            *skipped = true;
+        } else if (o->clash == PROVEN_FS_CLASH_OVERWRITE && !itself) {
+            if ((sdir != ddir && (e->move || !sst.is_link)) || (e->move && sdir)) err = PROVEN_ERR_INVALID_STATE;
+            for (proven_size_t i = 0; proven_is_ok(err) && i < e->made_n; ++i)
+                if (e->made[i].dev == dst_st.dev && e->made[i].ino == dst_st.ino) err = PROVEN_ERR_EXISTS;
+        }
+    }
+    if (proven_is_ok(err) && !*skipped) {
+        if (e->move) {
+            ran = true;
+            err = ops_move_run(e->alloc, o, PROVEN_OK, &s, &d, NULL);
+        } else if (sst.is_link) {
+            ran = true;
+            err = ops_each_link(e, o, &s, &d, taken);
+        } else if (sdir) {
+            ran = true;
+            err = ops_copy_tree_run(e->alloc, o, PROVEN_OK, proven_fs_dirh_open_at(s.dir, s.name), &d, src, 0u);
+        } else if (sst.type == PROVEN_FS_TYPE_FILE) {
+            ran = true;
+            proven_result_file_t f = proven_fs_open_at(s.dir, s.name, PROVEN_FS_READ);
+            err = ops_copy_file_run(e->alloc, o, f.err, f.value, proven_is_ok(f.err), &d, src, true);
+        } else {
+            err = PROVEN_ERR_INVALID_STATE;   /* a FIFO, a device */
+        }
+    }
+    if (!ran) {
+        rec.err = err;
+        rec.items_skipped = *skipped ? 1u : 0u;
+        proven_internal_ops_emit(o, &rec);
+    } else if (proven_is_ok(err) && (e->move || !sdir)) {
+        *skipped = o->out_rec->items_affected == 0;
+    }
+    if (e->made && proven_is_ok(err) && !*skipped && proven_is_ok(ops_stat_at(d.dir, d.name, &dst_st, &taken)) && taken)
+        e->made[e->made_n++] = (ops_made_t){ .dev = dst_st.dev, .ino = dst_st.ino };
+    ops_ep_close(&s);
+    proven_u8str_destroy(e->alloc, &shown);
+    return err;
+}
+
+static proven_err_t ops_each_run(proven_allocator_t alloc, const proven_u8str_view_t *srcs, proven_size_t count,
+                                 proven_u8str_view_t dst_dir, const proven_fs_op_opts_t *opts,
+                                 proven_fs_each_t *results, proven_size_t *out_done, bool move) {
+    const proven_fs_op_opts_t *o = proven_internal_ops_opts(opts);
+    if (out_done) *out_done = 0;
+    if (!proven_is_ok(proven_internal_ops_check(o)) || !proven_alloc_is_valid(alloc) || !dst_dir.ptr || dst_dir.size == 0 ||
+        (count > 0 && (!srcs || !results)))
+        return PROVEN_ERR_INVALID_ARG;
+    for (proven_size_t i = 0; i < count; ++i) results[i] = (proven_fs_each_t){0};
+
+    ops_each_t e = { .alloc = alloc, .o = o, .move = move, .dst_path = dst_dir };
+    proven_result_dirh_t dd = proven_fs_dirh_open(alloc, dst_dir);
+    proven_err_t whole = dd.err;
+    e.dst = dd.value;
+    if (proven_is_ok(whole) && o->clash == PROVEN_FS_CLASH_OVERWRITE && count > 1) {
+        proven_size_t bytes = 0;
+        if (PROVEN_CKD_MUL(&bytes, count, sizeof *e.made)) whole = PROVEN_ERR_OVERFLOW;
+        else {
+            proven_result_mem_mut_t m = alloc.alloc_fn(alloc.ctx, bytes, _Alignof(ops_made_t));
+            whole = m.err;
+            if (proven_is_ok(whole)) e.made = (ops_made_t *)(void *)m.value.ptr;
+        }
+    }
+
+    const bool keep = proven_alloc_is_valid(o->rec_alloc);
+    proven_fs_op_opts_t inner = *o;
+    inner.rec_alloc = keep ? o->rec_alloc : alloc;
+    if (o->progress) { inner.progress = ops_each_progress; inner.progress_ctx = &e; }
+    proven_fs_op_record_t sum = { .op = move ? PROVEN_FS_OP_MOVE : PROVEN_FS_OP_COPY_TREE, .dst_path = dst_dir };
+    proven_err_t first = PROVEN_OK;
+    proven_size_t done = 0;
+    for (proven_size_t i = 0; i < count; ++i) {
+        proven_fs_each_t *r = &results[i];
+        proven_fs_op_record_t *rec = &r->rec;
+        if (proven_is_ok(whole) && !e.cancelled && o->item && !o->item(o->progress_ctx, i, count)) e.cancelled = true;
+        inner.out_rec = rec;
+        if (!proven_is_ok(whole) || e.cancelled) {
+            r->err = proven_is_ok(whole) ? PROVEN_ERR_CANCELLED : whole;
+            const proven_fs_op_record_t none = { .op = move ? PROVEN_FS_OP_MOVE : PROVEN_FS_OP_COPY_FILE, .err = r->err,
+                                                 .src_path = srcs[i], .dst_path = dst_dir };
+            proven_internal_ops_emit(&inner, &none);
+        } else {
+            e.last = 0;
+            r->err = ops_each_one(&e, &inner, srcs[i], &r->skipped);
+            e.base += e.last;
+        }
+        if (!keep) {   /* the numbers stay; the paths were the scratch allocator's */
+            if (rec->storage) alloc.free_fn(alloc.ctx, rec->storage);
+            rec->storage = NULL;
+            rec->src_path = rec->dst_path = rec->backup_or_trash_path = (proven_u8str_view_t){0};
+            rec->reversible = false;
+            rec->inverse_op = PROVEN_FS_OP_NONE;
+        }
+        if (proven_is_ok(r->err)) { if (!r->skipped) ++done; }
+        else if (proven_is_ok(first)) { first = r->err; sum.src_path = srcs[i]; }
+        sum.bytes_transferred += rec->bytes_transferred;
+        sum.items_affected += rec->items_affected;
+        sum.items_skipped += rec->items_skipped;
+        sum.links_left_out += rec->links_left_out;
+        if (rec->cross_volume) sum.cross_volume = true;
+    }
+    if (count == 0) first = whole;
+    if (e.cancelled) first = PROVEN_ERR_CANCELLED;
+    if (e.made) alloc.free_fn(alloc.ctx, e.made);
+    if (proven_is_ok(dd.err)) proven_fs_dirh_close(dd.value);
+    if (out_done) *out_done = done;
+    sum.err = first;
+    proven_internal_ops_emit(o, &sum);
+    return first;
+}
+
+proven_err_t proven_fs_copy_each(proven_allocator_t alloc, const proven_u8str_view_t *srcs, proven_size_t count,
+                                 proven_u8str_view_t dst_dir, const proven_fs_op_opts_t *opts,
+                                 proven_fs_each_t *results, proven_size_t *out_done) {
+    return ops_each_run(alloc, srcs, count, dst_dir, opts, results, out_done, false);
+}
+
+proven_err_t proven_fs_move_each(proven_allocator_t alloc, const proven_u8str_view_t *srcs, proven_size_t count,
+                                 proven_u8str_view_t dst_dir, const proven_fs_op_opts_t *opts,
+                                 proven_fs_each_t *results, proven_size_t *out_done) {
+    return ops_each_run(alloc, srcs, count, dst_dir, opts, results, out_done, true);
+}
+
+void proven_fs_each_release(proven_allocator_t rec_alloc, proven_fs_each_t *results, proven_size_t count) {
+    for (proven_size_t i = 0; results && i < count; ++i) {
+        proven_fs_op_record_release(rec_alloc, &results[i].rec);
+        results[i] = (proven_fs_each_t){0};
+    }
 }
 
 /* ------------------------------------------------------------------------------------------ */

@@ -68,6 +68,14 @@ static bool has_staging(const char *rel) {
     return found;
 }
 
+static proven_size_t names_count(const char *rel) {
+    proven_result_array_t r = proven_fs_list(g_heap, at(rel));
+    if (r.err != PROVEN_OK) return (proven_size_t)-1;
+    const proven_size_t n = r.value.len;
+    proven_fs_list_destroy(g_heap, &r.value);
+    return n;
+}
+
 static bool cancel_after_first(void *ctx, proven_u64 done, proven_u64 total) {
     (void)total;
     int *calls = (int *)ctx;
@@ -85,7 +93,60 @@ static bool remember_last(void *ctx, proven_u64 done, proven_u64 total) {
     return true;
 }
 
+/* What the callbacks of the _each calls saw, and when to stop. */
+typedef struct {
+    proven_size_t items, stop_item;     /* `item` calls; the index to refuse (-1: none) */
+    proven_u64    last, stop_bytes;     /* the bytes last reported; refuse from this many (0: never) */
+    bool          fell, total_known;
+} each_seen_t;
+static bool each_item(void *ctx, proven_size_t index, proven_size_t count) {
+    each_seen_t *e = ctx;
+    if (index != e->items || count == 0) e->fell = true;
+    e->items++;
+    return index != e->stop_item;
+}
+static bool each_bytes(void *ctx, proven_u64 done, proven_u64 total) {
+    each_seen_t *e = ctx;
+    if (done < e->last) e->fell = true;
+    if (total != 0) e->total_known = true;
+    e->last = done;
+    return e->stop_bytes == 0 || done < e->stop_bytes;
+}
+static bool ends(proven_u8str_view_t path, const char *name) {
+    const size_t n = strlen(name);
+    return path.size > n && memcmp(path.ptr + path.size - n, name, n) == 0 &&
+           (path.ptr[path.size - n - 1] == '/' || path.ptr[path.size - n - 1] == '\\');
+}
+static bool link_text_is(const char *rel, const char *text) {
+    proven_result_u8str_t r = proven_fs_readlink(g_heap, at(rel));
+    if (r.err != PROVEN_OK) return false;
+    const bool ok = proven_u8str_view_eq(proven_u8str_as_view(&r.value), sv(text));
+    proven_u8str_destroy(g_heap, &r.value);
+    return ok;
+}
+
 #if T_WIN
+/* This thread without the privilege to make symbolic links, until RevertToSelf; false (and as it
+ * was) when links are made all the same. */
+static bool drop_link_privilege(void) {
+    HANDLE process, token;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &process)) return false;
+    bool ok = DuplicateTokenEx(process, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenImpersonation, &token) != 0;
+    CloseHandle(process);
+    if (!ok) return false;
+    TOKEN_PRIVILEGES p = { .PrivilegeCount = 1 };
+    p.Privileges[0].Attributes = SE_PRIVILEGE_REMOVED;
+    ok = LookupPrivilegeValueW(NULL, L"SeCreateSymbolicLinkPrivilege", &p.Privileges[0].Luid) &&
+         AdjustTokenPrivileges(token, FALSE, &p, 0, NULL, NULL) && SetThreadToken(NULL, token);
+    CloseHandle(token);
+    if (ok && proven_fs_symlink(g_heap, sv("nowhere"), at("probe_priv")) == PROVEN_OK) {
+        RevertToSelf();
+        (void)proven_fs_remove(g_heap, at("probe_priv"));
+        ok = false;
+    }
+    return ok;
+}
+
 /* Write or read the stream `stream` of the file `rel` (Windows only). */
 static bool stream_io(const char *rel, const char *stream, char *text, DWORD cap, bool write) {
     char path[1200];
@@ -122,6 +183,11 @@ int main(void) {
     for (char *c = g_root; *c; ++c) if (*c == '\\') *c = '/';
 
     bool links = proven_fs_symlink(g_heap, sv("nowhere"), at("probe_link")) == PROVEN_OK;
+    {
+        proven_result_u8str_t made = proven_fs_readlink(g_heap, at("probe_link"));
+        PROVEN_TEST_ASSERT((made.err == PROVEN_OK) == links, "a link is there exactly when proven_fs_symlink says so", NULL);
+        if (made.err == PROVEN_OK) proven_u8str_destroy(g_heap, &made.value);
+    }
     if (links) (void)proven_fs_remove(g_heap, at("probe_link"));
 
     /* ------------------------------------------------------------------ */
@@ -359,6 +425,9 @@ int main(void) {
     PROVEN_TEST_ASSERT(proven_fs_copy_tree(g_heap, at("t"), at("t"), NULL) == PROVEN_ERR_INVALID_ARG, "onto itself: refused", NULL);
     o = (proven_fs_op_opts_t){ .clash = PROVEN_FS_CLASH_RENAME_FREE };
     PROVEN_TEST_ASSERT(proven_fs_copy_tree(g_heap, at("t"), at("t2"), &o) == PROVEN_OK && has("t2 (2)/sub/deep/h", "H"), "RENAME_FREE: t2 (2)", NULL);
+    PROVEN_TEST_ASSERT(proven_fs_copy_tree(g_heap, at("t"), at("t"), &o) == PROVEN_OK && has("t (2)/sub/deep/h", "H") && !exists("t (2)/t (2)") &&
+                       has("t/sub/deep/h", "H"), "RENAME_FREE onto itself: a copy beside it", NULL);
+    PROVEN_TEST_ASSERT(proven_fs_remove_tree(g_heap, at("t (2)"), NULL) == PROVEN_OK, "take it away", NULL);
     PROVEN_TEST_ASSERT(put("t2/f", "CHANGED") && proven_fs_remove(g_heap, at("t2/sub/g")) == PROVEN_OK, "change the copy", NULL);
     o = (proven_fs_op_opts_t){ .clash = PROVEN_FS_CLASH_SKIP, .out_rec = &rec, .rec_alloc = g_heap };
     PROVEN_TEST_ASSERT(proven_fs_copy_tree(g_heap, at("t"), at("t2"), &o) == PROVEN_OK && has("t2/f", "CHANGED") && has("t2/sub/g", "G"),
@@ -400,6 +469,284 @@ int main(void) {
         PROVEN_TEST_ASSERT(proven_fs_chmod(g_heap, at("t/sub/g"), (proven_fs_perms_t)0644) == PROVEN_OK, "restore g", NULL);
     }
 
+    {
+        /* A link the system refuses: here a directory that takes no new name; on Windows, no privilege. */
+        PROVEN_TEST_ASSERT(proven_fs_mkdir(g_heap, at("lt")) == PROVEN_OK, "lt", NULL);
+#if T_WIN
+        bool have = links;
+        PROVEN_TEST_ASSERT(proven_fs_mkdir(g_heap, at("lt/zdir")) == PROVEN_OK && put("lt/zdir/in", "IN") && put("lt/f", "F"), "lt entries", NULL);
+        char cmd[2300], jl[1024], jt[1024];
+        snprintf(jl, sizeof jl, "%s/lt/junction", g_root);
+        snprintf(jt, sizeof jt, "%s/lt/zdir", g_root);
+        for (char *c = jl; *c; ++c) if (*c == '/') *c = '\\';
+        for (char *c = jt; *c; ++c) if (*c == '/') *c = '\\';
+        snprintf(cmd, sizeof cmd, "cmd /c mklink /J \"%s\" \"%s\" >nul 2>nul", jl, jt);
+        if (system(cmd) == 0) {
+            /* No privilege is needed for a junction, so even LINKS_COPY makes it. */
+            o = (proven_fs_op_opts_t){ .links = PROVEN_FS_LINKS_COPY };
+            PROVEN_TEST_ASSERT(proven_fs_copy_tree(g_heap, at("lt"), at("lt2"), &o) == PROVEN_OK && link_text_is("lt2/junction", jt) &&
+                               has("lt2/junction/in", "IN"), "a junction is made again", NULL);
+            char wpath[1100];
+            snprintf(wpath, sizeof wpath, "%s/lt2/junction", g_root);
+            wchar_t w[1100];
+            WIN32_FIND_DATAW fd;
+            PROVEN_TEST_ASSERT(MultiByteToWideChar(CP_UTF8, 0, wpath, -1, w, 1100) > 0, "wide path", NULL);
+            HANDLE fh = FindFirstFileW(w, &fd);
+            PROVEN_TEST_ASSERT(fh != INVALID_HANDLE_VALUE && fd.dwReserved0 == 0xA0000003u, "as a junction, not a symbolic link", NULL);
+            FindClose(fh);
+        } else {
+            PROVEN_TEST_INFO("mklink /J refused here: the junction copy did not run");
+        }
+        if (have) {
+            /* "adir" is copied before "zdir" exists beside it: it must still be a link to a directory. */
+            PROVEN_TEST_ASSERT(proven_fs_symlink(g_heap, sv("zdir"), at("lt/adir")) == PROVEN_OK, "a directory link", NULL);
+            o = (proven_fs_op_opts_t){ .links = PROVEN_FS_LINKS_COPY_OR_SKIP };
+            PROVEN_TEST_ASSERT(proven_fs_copy_tree(g_heap, at("lt"), at("lt3"), &o) == PROVEN_OK && has("lt3/adir/in", "IN"),
+                               "a directory link stays one", NULL);
+            if (!drop_link_privilege()) {
+                PROVEN_TEST_INFO("links are made here without the privilege (Developer Mode): refused links not exercised");
+            } else {
+                o.links = PROVEN_FS_LINKS_COPY;
+                proven_err_t strict = proven_fs_copy_tree(g_heap, at("lt"), at("lt4"), &o);
+                bool gone = !exists("lt4");
+                o = (proven_fs_op_opts_t){ .links = PROVEN_FS_LINKS_COPY_OR_SKIP, .out_rec = &rec, .rec_alloc = g_heap };
+                proven_err_t loose = proven_fs_copy_tree(g_heap, at("lt"), at("lt5"), &o);
+                RevertToSelf();
+                PROVEN_TEST_ASSERT(strict == PROVEN_ERR_PERMISSION && gone, "no privilege, LINKS_COPY: refused and taken away", NULL);
+                PROVEN_TEST_ASSERT(loose == PROVEN_OK && rec.links_left_out == 1 && rec.items_skipped == 0 && !exists("lt5/adir") && has("lt5/zdir/in", "IN") &&
+                                   exists("lt/junction") == exists("lt5/junction"), "no privilege, COPY_OR_SKIP: the link left out and counted, a junction made", NULL);
+                proven_fs_op_record_release(g_heap, &rec);
+            }
+        } else {
+            /* Windows has one of its own, to a directory. */
+            const proven_u8str_view_t theirs = PROVEN_LIT("C:\\Users\\All Users");
+            proven_result_u8str_t tt = proven_fs_readlink(g_heap, theirs);
+            if (tt.err == PROVEN_OK) {
+                proven_u8str_destroy(g_heap, &tt.value);
+                proven_fs_each_t one;
+                proven_size_t n = 9;
+                o = (proven_fs_op_opts_t){ .links = PROVEN_FS_LINKS_COPY, .rec_alloc = g_heap };
+                PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, &theirs, 1, at("lt"), &o, &one, &n) == PROVEN_ERR_PERMISSION && n == 0,
+                                   "no privilege, LINKS_COPY: refused", NULL);
+                proven_fs_each_release(g_heap, &one, 1);
+                o.links = PROVEN_FS_LINKS_COPY_OR_SKIP;
+                PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, &theirs, 1, at("lt"), &o, &one, &n) == PROVEN_OK && n == 0 && one.skipped &&
+                                   one.rec.links_left_out == 1 && one.rec.items_skipped == 0 && !exists("lt/All Users"),
+                                   "no privilege, COPY_OR_SKIP: left out and counted", NULL);
+                proven_fs_each_release(g_heap, &one, 1);
+            } else {
+                PROVEN_TEST_INFO("no symbolic links here, so none to copy: refused links not exercised");
+            }
+        }
+#else
+        if (links) {
+            PROVEN_TEST_ASSERT(proven_fs_symlink(g_heap, sv("nowhere"), at("lt/l1")) == PROVEN_OK &&
+                               proven_fs_symlink(g_heap, sv(".."), at("lt/l2")) == PROVEN_OK && proven_fs_mkdir(g_heap, at("lt2")) == PROVEN_OK &&
+                               proven_fs_chmod(g_heap, at("lt2"), (proven_fs_perms_t)0555) == PROVEN_OK, "two links, a closed directory", NULL);
+            if (put("lt2/probe", "p")) {
+                PROVEN_TEST_INFO("running with privileges that write a 0555 directory: refused links not exercised");
+                (void)proven_fs_remove(g_heap, at("lt2/probe"));
+            } else {
+                o = (proven_fs_op_opts_t){ .clash = PROVEN_FS_CLASH_SKIP, .links = PROVEN_FS_LINKS_COPY };
+                PROVEN_TEST_ASSERT(proven_fs_copy_tree(g_heap, at("lt"), at("lt2"), &o) == PROVEN_ERR_PERMISSION, "LINKS_COPY: a refused link fails the copy", NULL);
+                o = (proven_fs_op_opts_t){ .clash = PROVEN_FS_CLASH_SKIP, .links = PROVEN_FS_LINKS_COPY_OR_SKIP, .out_rec = &rec, .rec_alloc = g_heap };
+                PROVEN_TEST_ASSERT(proven_fs_copy_tree(g_heap, at("lt"), at("lt2"), &o) == PROVEN_OK && rec.links_left_out == 2 &&
+                                   rec.items_skipped == 0 && !exists("lt2/l1"), "COPY_OR_SKIP: left out and counted apart", NULL);
+                proven_byte_t line[4096];
+                proven_size_t n = 0;
+                PROVEN_TEST_ASSERT(proven_fs_op_record_format(&rec, line, sizeof line, &n) == PROVEN_OK && n > 17 &&
+                                   memcmp(line + n - 17, " links_left_out=2", 17) == 0, "the log line says so", NULL);
+                proven_fs_op_record_release(g_heap, &rec);
+            }
+            PROVEN_TEST_ASSERT(proven_fs_chmod(g_heap, at("lt2"), (proven_fs_perms_t)0755) == PROVEN_OK, "open it", NULL);
+            o = (proven_fs_op_opts_t){ .links = PROVEN_FS_LINKS_COPY_OR_SKIP, .out_rec = &rec, .rec_alloc = g_heap };
+            PROVEN_TEST_ASSERT(proven_fs_copy_tree(g_heap, at("lt"), at("lt3"), &o) == PROVEN_OK && rec.links_left_out == 0 &&
+                               link_text_is("lt3/l1", "nowhere") && link_text_is("lt3/l2", ".."), "COPY_OR_SKIP: made where it can be", NULL);
+            proven_fs_op_record_release(g_heap, &rec);
+        }
+#endif
+    }
+
+    /* ------------------------------------------------------------------ */
+    PROVEN_TEST_SECTION("many into one directory", "Verify copy_each and move_each: files and directories mixed, each item's result and name, every clash policy, two items of one name, itself and below itself, progress and cancel.", NULL);
+    {
+        proven_fs_each_t r[8];
+        proven_size_t done = 99;
+        PROVEN_TEST_ASSERT(proven_fs_mkdir_all(g_heap, at("e/a/dir/in")) == PROVEN_OK && proven_fs_mkdir_all(g_heap, at("e/b/dir")) == PROVEN_OK &&
+                           proven_fs_mkdir(g_heap, at("e/to")) == PROVEN_OK, "e", NULL);
+        PROVEN_TEST_ASSERT(put("e/a/x.txt", "AX") && put("e/a/y.txt", "AY") && put("e/a/dir/f", "AF") && put("e/a/dir/in/g", "AG") &&
+                           put("e/b/x.txt", "BX") && put("e/b/dir/f", "BF"), "e files", NULL);
+        char ps[8][1024];
+        proven_u8str_view_t v[8];
+#define ITEM(i, rel) (snprintf(ps[i], sizeof ps[i], "%s/%s", g_root, rel), v[i] = sv(ps[i]))
+
+        /* Mixed, one missing, one a directory with a trailing separator; the rest go on. */
+        ITEM(0, "e/a/x.txt"); ITEM(1, "e/a/missing"); ITEM(2, "e/a/dir/"); ITEM(3, "e/a/y.txt");
+        o = (proven_fs_op_opts_t){ .out_rec = &rec, .rec_alloc = g_heap };
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 4, at("e/to"), &o, r, &done) == PROVEN_ERR_NOT_FOUND && done == 3, "copy_each: three of four", NULL);
+        PROVEN_TEST_ASSERT(r[0].err == PROVEN_OK && r[1].err == PROVEN_ERR_NOT_FOUND && r[2].err == PROVEN_OK && r[3].err == PROVEN_OK &&
+                           !r[0].skipped && !r[1].skipped && !r[2].skipped, "each says how it went", NULL);
+        PROVEN_TEST_ASSERT(has("e/to/x.txt", "AX") && has("e/to/y.txt", "AY") && has("e/to/dir/f", "AF") && has("e/to/dir/in/g", "AG") && has("e/a/x.txt", "AX"),
+                           "all there, the sources too", NULL);
+        PROVEN_TEST_ASSERT(ends(r[0].rec.dst_path, "x.txt") && r[0].rec.op == PROVEN_FS_OP_COPY_FILE && r[0].rec.reversible &&
+                           ends(r[2].rec.dst_path, "dir") && r[2].rec.op == PROVEN_FS_OP_COPY_TREE && r[2].rec.reversible &&
+                           r[1].rec.err == PROVEN_ERR_NOT_FOUND && proven_u8str_view_eq(r[1].rec.src_path, v[1]), "receipts name them", NULL);
+        PROVEN_TEST_ASSERT(rec.err == PROVEN_ERR_NOT_FOUND && proven_u8str_view_eq(rec.src_path, v[1]) && rec.bytes_transferred == 8 && !rec.reversible,
+                           "the receipt of the whole call", NULL);
+        proven_fs_op_record_release(g_heap, &rec);
+        proven_fs_each_release(g_heap, r, 4);
+        PROVEN_TEST_ASSERT(!r[0].rec.storage && r[1].err == PROVEN_OK, "released and zeroed", NULL);
+
+        /* CLASH_FAIL and CLASH_SKIP: told apart; no rec_alloc, no paths. */
+        ITEM(1, "e/a/dir"); ITEM(2, "e/b/x.txt");
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 3, at("e/to"), NULL, r, &done) == PROVEN_ERR_EXISTS && done == 0 && r[0].err == PROVEN_ERR_EXISTS &&
+                           r[1].err == PROVEN_ERR_EXISTS && !r[0].rec.storage && r[0].rec.dst_path.size == 0, "FAIL: EXISTS each", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_remove(g_heap, at("e/to/dir/f")) == PROVEN_OK && put("e/to/dir/in/g", "KEPT"), "change the copy", NULL);
+        o = (proven_fs_op_opts_t){ .clash = PROVEN_FS_CLASH_SKIP };
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 3, at("e/to"), &o, r, &done) == PROVEN_OK && done == 1 && r[0].skipped && !r[1].skipped && r[2].skipped,
+                           "SKIP: files skipped, a directory merged", NULL);
+        PROVEN_TEST_ASSERT(has("e/to/x.txt", "AX") && has("e/to/dir/f", "AF") && has("e/to/dir/in/g", "KEPT") && r[1].rec.items_skipped == 1, "what was there kept", NULL);
+
+        /* RENAME_FREE: the names used, two items of one name included; beside itself for a copy in place. */
+        o = (proven_fs_op_opts_t){ .clash = PROVEN_FS_CLASH_RENAME_FREE, .rec_alloc = g_heap };
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 3, at("e/to"), &o, r, &done) == PROVEN_OK && done == 3 && ends(r[0].rec.dst_path, "x (2).txt") &&
+                           ends(r[1].rec.dst_path, "dir (2)") && ends(r[2].rec.dst_path, "x (3).txt") && has("e/to/x (3).txt", "BX") && has("e/to/dir (2)/f", "AF"),
+                           "RENAME_FREE: the names given", NULL);
+        proven_fs_each_release(g_heap, r, 3);
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 2, at("e/a"), &o, r, &done) == PROVEN_OK && done == 2 && has("e/a/x (2).txt", "AX") &&
+                           has("e/a/dir (2)/in/g", "AG") && has("e/a/x.txt", "AX"), "into its own directory: beside itself", NULL);
+        for (int i = 0; i < 2; ++i) PROVEN_TEST_ASSERT(proven_fs_remove_tree(g_heap, r[i].rec.dst_path, NULL) == PROVEN_OK, "undone by the receipt", NULL);
+        proven_fs_each_release(g_heap, r, 2);
+        const proven_fs_clash_t inplace[3] = { PROVEN_FS_CLASH_FAIL, PROVEN_FS_CLASH_SKIP, PROVEN_FS_CLASH_OVERWRITE };
+        for (int mv = 0; mv < 2; ++mv) {
+            for (int k = 0; k < 3; ++k) {
+                o = (proven_fs_op_opts_t){ .clash = inplace[k] };
+                (void)(mv ? proven_fs_move_each(g_heap, v, 2, at("e/a"), &o, r, &done) : proven_fs_copy_each(g_heap, v, 2, at("e/a"), &o, r, &done));
+                PROVEN_TEST_ASSERT(done == 0 && r[0].skipped == (k == 1) && r[1].skipped == (k == 1) && (r[0].err == PROVEN_OK) == (k == 1) &&
+                                   (r[1].err == PROVEN_OK) == (k == 1) && has("e/a/x.txt", "AX") && has("e/a/dir/in/g", "AG") && names_count("e/a") == 3,
+                                   "in place under the others: refused or skipped, untouched", NULL);
+            }
+        }
+
+        /* OVERWRITE: files replaced, directories merged; kinds never exchanged; never an earlier item. */
+        ITEM(0, "e/a/x.txt"); ITEM(1, "e/b/x.txt"); ITEM(2, "e/a/dir"); ITEM(3, "e/b/dir");
+        PROVEN_TEST_ASSERT(put("e/to/x.txt", "OLD") && put("e/to/dir/own", "OWN"), "old contents", NULL);
+        o = (proven_fs_op_opts_t){ .clash = PROVEN_FS_CLASH_OVERWRITE };
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 4, at("e/to"), &o, r, &done) == PROVEN_ERR_EXISTS && done == 2 && r[1].err == PROVEN_ERR_EXISTS &&
+                           r[3].err == PROVEN_ERR_EXISTS && has("e/to/x.txt", "AX") && has("e/to/dir/f", "AF") && has("e/to/dir/own", "OWN") && has("e/to/dir/in/g", "AG"),
+                           "OVERWRITE: replaced and merged; the second of a name refused", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_mkdir_all(g_heap, at("e/odd/x.txt")) == PROVEN_OK && put("e/odd/dir", "FILE"), "the other kinds", NULL);
+        for (int mv = 0; mv < 2; ++mv) {
+            ITEM(1, "e/a/dir");
+            PROVEN_TEST_ASSERT((mv ? proven_fs_move_each(g_heap, v, 2, at("e/odd"), &o, r, &done) : proven_fs_copy_each(g_heap, v, 2, at("e/odd"), &o, r, &done)) ==
+                               PROVEN_ERR_INVALID_STATE && done == 0 && r[1].err == PROVEN_ERR_INVALID_STATE && exists("e/odd/x.txt") && has("e/odd/dir", "FILE") &&
+                               has("e/a/x.txt", "AX") && has("e/a/dir/f", "AF"), "a file over a directory and the reverse: refused", NULL);
+            proven_fs_op_opts_t sk = { .clash = PROVEN_FS_CLASH_SKIP };
+            PROVEN_TEST_ASSERT((mv ? proven_fs_move_each(g_heap, v, 2, at("e/odd"), &sk, r, &done) : proven_fs_copy_each(g_heap, v, 2, at("e/odd"), &sk, r, &done)) ==
+                               PROVEN_OK && done == 0 && r[0].skipped && r[1].skipped && has("e/odd/dir", "FILE") && has("e/a/dir/f", "AF"), "... and under SKIP skipped", NULL);
+            /* Into itself and below; the other one goes. */
+            ITEM(0, "e/a/dir"); ITEM(1, mv ? "e/b/x.txt" : "e/a/y.txt");
+            PROVEN_TEST_ASSERT((mv ? proven_fs_move_each(g_heap, v, 2, at("e/a/dir/in"), NULL, r, &done) : proven_fs_copy_each(g_heap, v, 2, at("e/a/dir/in"), NULL, r, &done)) ==
+                               PROVEN_ERR_INVALID_ARG && r[0].err == PROVEN_ERR_INVALID_ARG && r[1].err == PROVEN_OK && done == 1 && !exists("e/a/dir/in/dir") && has("e/a/dir/f", "AF"),
+                               "a directory below itself: refused, the other goes", NULL);
+            ITEM(0, "e/a/x.txt");
+        }
+        PROVEN_TEST_ASSERT(has("e/a/dir/in/x.txt", "BX") && !exists("e/b/x.txt") && has("e/a/dir/in/y.txt", "AY"), "moved and copied there", NULL);
+
+        /* move_each: never merges, never over an earlier item, twice is NOT_FOUND. */
+        PROVEN_TEST_ASSERT(put("e/b/x.txt", "BX") && proven_fs_mkdir(g_heap, at("e/to2")) == PROVEN_OK && put("e/to2/x.txt", "OLD") &&
+                           proven_fs_mkdir(g_heap, at("e/to2/dir")) == PROVEN_OK, "to2", NULL);
+        ITEM(0, "e/a/x.txt"); ITEM(1, "e/b/x.txt"); ITEM(2, "e/b/dir"); ITEM(3, "e/a/y.txt"); ITEM(4, "e/a/y.txt");
+        o = (proven_fs_op_opts_t){ .clash = PROVEN_FS_CLASH_OVERWRITE, .rec_alloc = g_heap };
+        PROVEN_TEST_ASSERT(proven_fs_move_each(g_heap, v, 5, at("e/to2"), &o, r, &done) == PROVEN_ERR_EXISTS && done == 2 && r[0].err == PROVEN_OK &&
+                           r[1].err == PROVEN_ERR_EXISTS && r[2].err == PROVEN_ERR_INVALID_STATE && r[3].err == PROVEN_OK && r[4].err == PROVEN_ERR_NOT_FOUND,
+                           "move_each: each item's result", NULL);
+        PROVEN_TEST_ASSERT(has("e/to2/x.txt", "AX") && has("e/b/x.txt", "BX") && has("e/b/dir/f", "BF") && !exists("e/a/x.txt") && has("e/to2/y.txt", "AY") &&
+                           !r[0].rec.reversible && r[3].rec.reversible && r[3].rec.inverse_op == PROVEN_FS_OP_MOVE, "nothing lost", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_move(g_heap, r[3].rec.dst_path, r[3].rec.src_path, NULL) == PROVEN_OK && has("e/a/y.txt", "AY"), "undone by the receipt", NULL);
+        proven_fs_each_release(g_heap, r, 5);
+        o.clash = PROVEN_FS_CLASH_RENAME_FREE;
+        PROVEN_TEST_ASSERT(proven_fs_move_each(g_heap, v + 1, 2, at("e/to2"), &o, r, &done) == PROVEN_OK && done == 2 && ends(r[0].rec.dst_path, "x (2).txt") &&
+                           has("e/to2/dir (2)/f", "BF") && !exists("e/b/dir"), "move_each, RENAME_FREE", NULL);
+        proven_fs_each_release(g_heap, r, 2);
+
+        /* Links: the policy, for an item that is one. */
+        if (links) {
+            PROVEN_TEST_ASSERT(proven_fs_symlink(g_heap, sv("x.txt"), at("e/to/lnk")) == PROVEN_OK, "a link", NULL);
+            ITEM(0, "e/to/lnk"); ITEM(1, "e/to/y.txt");
+            PROVEN_TEST_ASSERT(proven_fs_mkdir(g_heap, at("e/to3")) == PROVEN_OK &&
+                               proven_fs_copy_each(g_heap, v, 2, at("e/to3"), NULL, r, &done) == PROVEN_ERR_IS_LINK && done == 1 && !exists("e/to3/lnk"), "REFUSE", NULL);
+            o = (proven_fs_op_opts_t){ .links = PROVEN_FS_LINKS_SKIP };
+            PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 1, at("e/to3"), &o, r, &done) == PROVEN_OK && done == 0 && r[0].skipped && !exists("e/to3/lnk"), "SKIP", NULL);
+            o = (proven_fs_op_opts_t){ .links = PROVEN_FS_LINKS_COPY_OR_SKIP, .clash = PROVEN_FS_CLASH_RENAME_FREE, .rec_alloc = g_heap };
+            for (int k = 0; k < 2; ++k) {
+                PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 1, at("e/to3"), &o, r, &done) == PROVEN_OK && done == 1 && !r[0].skipped &&
+                                   ends(r[0].rec.dst_path, k ? "lnk (2)" : "lnk") && link_text_is(k ? "e/to3/lnk (2)" : "e/to3/lnk", "x.txt"), "copied as a link, then a free name", NULL);
+                proven_fs_each_release(g_heap, r, 1);
+            }
+            o = (proven_fs_op_opts_t){ .links = PROVEN_FS_LINKS_COPY, .clash = PROVEN_FS_CLASH_OVERWRITE };
+            PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 1, at("e/to3"), &o, r, &done) == PROVEN_ERR_EXISTS, "a link replaces nothing", NULL);
+            PROVEN_TEST_ASSERT(proven_fs_move_each(g_heap, v, 1, at("e/b"), NULL, r, &done) == PROVEN_OK && done == 1 && link_text_is("e/b/lnk", "x.txt"), "moved as a link", NULL);
+        }
+
+        /* Progress over the whole call; cancelled by the item callback, then by the byte callback. */
+        ITEM(0, "e/to/x.txt"); ITEM(1, "e/to/dir"); ITEM(2, "e/to/y.txt");
+        each_seen_t seen = { .stop_item = (proven_size_t)-1 };
+        o = (proven_fs_op_opts_t){ .progress = each_bytes, .item = each_item, .progress_ctx = &seen };
+        PROVEN_TEST_ASSERT(proven_fs_mkdir(g_heap, at("e/to4")) == PROVEN_OK && proven_fs_copy_each(g_heap, v, 3, at("e/to4"), &o, r, &done) == PROVEN_OK &&
+                           seen.items == 3 && seen.last == 11 && !seen.fell && !seen.total_known, "progress: 11 bytes in three items, never falling", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_remove_tree(g_heap, at("e/to4"), NULL) == PROVEN_OK && proven_fs_mkdir(g_heap, at("e/to4")) == PROVEN_OK, "again", NULL);
+        seen = (each_seen_t){ .stop_item = 1 };
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 3, at("e/to4"), &o, r, &done) == PROVEN_ERR_CANCELLED && done == 1 && r[0].err == PROVEN_OK &&
+                           r[1].err == PROVEN_ERR_CANCELLED && r[2].err == PROVEN_ERR_CANCELLED && seen.items == 2 && names_count("e/to4") == 1, "cancelled before the second", NULL);
+        ITEM(3, "e/a/missing"); ITEM(4, "e/a/y.txt");
+        seen = (each_seen_t){ .stop_item = 1 };
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v + 3, 2, at("e/to4"), &o, r, &done) == PROVEN_ERR_CANCELLED && r[0].err == PROVEN_ERR_NOT_FOUND,
+                           "a cancel is told even after a failure", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_remove(g_heap, at("e/to4/x.txt")) == PROVEN_OK, "again", NULL);
+        seen = (each_seen_t){ .stop_item = (proven_size_t)-1, .stop_bytes = 5 };
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 3, at("e/to4"), &o, r, &done) == PROVEN_ERR_CANCELLED && done == 1 && r[1].err == PROVEN_ERR_CANCELLED &&
+                           r[2].err == PROVEN_ERR_CANCELLED && names_count("e/to4") == 1, "cancelled inside the directory: it is taken away", NULL);
+
+#if !T_WIN
+        /* A failed replacement leaves the old file. */
+        PROVEN_TEST_ASSERT(put("e/to4/x.txt", "OLD") && proven_fs_chmod(g_heap, at("e/to/x.txt"), (proven_fs_perms_t)0) == PROVEN_OK, "an unreadable source", NULL);
+        o = (proven_fs_op_opts_t){ .clash = PROVEN_FS_CLASH_OVERWRITE };
+        if (proven_fs_copy_each(g_heap, v, 1, at("e/to4"), &o, r, &done) != PROVEN_OK)
+            PROVEN_TEST_ASSERT(r[0].err == PROVEN_ERR_PERMISSION && has("e/to4/x.txt", "OLD"), "OVERWRITE that fails loses nothing", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_chmod(g_heap, at("e/to/x.txt"), (proven_fs_perms_t)0644) == PROVEN_OK, "readable", NULL);
+        /* Across volumes: refused without the flag; a directory is not merged there either. */
+        proven_fs_stat_t a, b;
+        if (proven_fs_stat(g_heap, sv("/dev/shm"), &a) == PROVEN_OK && proven_fs_stat(g_heap, sv(g_root), &b) == PROVEN_OK && a.dev != b.dev) {
+            char far_dir[256], far_sub[300];
+            snprintf(far_dir, sizeof far_dir, "/dev/shm/proven_each_test_%llu", (unsigned long long)b.ino);
+            snprintf(far_sub, sizeof far_sub, "%s/dir", far_dir);
+            PROVEN_TEST_ASSERT(proven_fs_mkdir(g_heap, sv(far_dir)) == PROVEN_OK && proven_fs_mkdir(g_heap, sv(far_sub)) == PROVEN_OK, "far", NULL);
+            PROVEN_TEST_ASSERT(proven_fs_move_each(g_heap, v, 3, sv(far_dir), NULL, r, &done) != PROVEN_OK && done == 0 && r[0].err == PROVEN_ERR_UNSUPPORTED &&
+                               r[2].err == PROVEN_ERR_UNSUPPORTED && has("e/to/x.txt", "AX"), "another volume: not allowed", NULL);
+            seen = (each_seen_t){ .stop_item = (proven_size_t)-1 };
+            o = (proven_fs_op_opts_t){ .clash = PROVEN_FS_CLASH_OVERWRITE, .flags = PROVEN_FS_OP_ALLOW_CROSS_VOLUME, .rec_alloc = g_heap,
+                                       .progress = each_bytes, .item = each_item, .progress_ctx = &seen };
+            PROVEN_TEST_ASSERT(proven_fs_move_each(g_heap, v, 3, sv(far_dir), &o, r, &done) == PROVEN_ERR_INVALID_STATE && done == 2 &&
+                               r[1].err == PROVEN_ERR_INVALID_STATE && r[0].rec.cross_volume && seen.last == 4 && !exists("e/to/x.txt") && has("e/to/dir/f", "AF"),
+                               "allowed: the files go, the directory is not merged", NULL);
+            proven_fs_each_release(g_heap, r, 3);
+            PROVEN_TEST_ASSERT(proven_fs_remove_tree(g_heap, sv(far_dir), NULL) == PROVEN_OK, "far away", NULL);
+        } else {
+            PROVEN_TEST_INFO("no second file system at /dev/shm: move_each across volumes not exercised");
+        }
+#endif
+        /* Misuse, nothing to do, and a destination that is not there. */
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 1, at("e/to"), NULL, NULL, &done) == PROVEN_ERR_INVALID_ARG &&
+                           proven_fs_move_each(g_heap, NULL, 1, at("e/to"), NULL, r, &done) == PROVEN_ERR_INVALID_ARG &&
+                           proven_fs_copy_each(g_heap, v, 1, (proven_u8str_view_t){0}, NULL, r, &done) == PROVEN_ERR_INVALID_ARG, "misuse: INVALID_ARG", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, NULL, 0, at("e/to"), NULL, NULL, &done) == PROVEN_OK && done == 0, "nothing: OK", NULL);
+        PROVEN_TEST_ASSERT(proven_fs_copy_each(g_heap, v, 2, at("e/none"), NULL, r, &done) == PROVEN_ERR_NOT_FOUND && r[0].err == PROVEN_ERR_NOT_FOUND &&
+                           r[1].err == PROVEN_ERR_NOT_FOUND && done == 0, "no such directory: every item", NULL);
+        PROVEN_TEST_ASSERT(!has_staging("e/to") && !has_staging("e/to2") && !has_staging("e/to4") && !has_staging("e/a"), "no staging names left", NULL);
+#undef ITEM
+    }
+
     /* ------------------------------------------------------------------ */
     PROVEN_TEST_SECTION("move", "Verify a rename with clash policies, a directory move, refusal of a hard-link alias, and the receipt.", NULL);
     PROVEN_TEST_ASSERT(proven_fs_mkdir(g_heap, at("m")) == PROVEN_OK && put("m/one", "ONE") && put("m/two", "TWO"), "move fixtures", NULL);
@@ -420,6 +767,8 @@ int main(void) {
     }
     PROVEN_TEST_ASSERT(proven_fs_move(g_heap, at("t2 (2)"), at("m/tree"), NULL) == PROVEN_OK && has("m/tree/sub/deep/h", "H"), "a directory moves", NULL);
     PROVEN_TEST_ASSERT(proven_fs_move(g_heap, at("m/nothing"), at("m/x"), NULL) == PROVEN_ERR_NOT_FOUND, "missing source", NULL);
+    PROVEN_TEST_ASSERT(proven_fs_move(g_heap, at("m/tree"), at("m/tree/sub/tree"), NULL) == PROVEN_ERR_INVALID_ARG && has("m/tree/sub/deep/h", "H"),
+                       "a directory below itself: INVALID_ARG", NULL);
 #if !T_WIN
     {
         /* Across file systems: refused unless allowed, then copied and the source removed. */
@@ -544,6 +893,9 @@ int main(void) {
             PROVEN_TEST_ASSERT(proven_fs_scope_copy_file(g_heap, &sc.value, sv("out/secret"), &sc.value, sv("y"), NULL, &deny) != PROVEN_OK &&
                                deny.kind == PROVEN_FS_DENY_SYMLINK_OR_REPARSE && !exists("sc/y"), "through a link: refused", NULL);
             o = (proven_fs_op_opts_t){ .links = PROVEN_FS_LINKS_COPY };
+            PROVEN_TEST_ASSERT(proven_fs_scope_copy_tree(g_heap, &sc.value, sv("a"), &sc2.value, sv("a"), &o, &deny) == PROVEN_ERR_INVALID_ARG &&
+                               !exists("sc2/a"), "a scope makes no link", NULL);
+            o = (proven_fs_op_opts_t){ .links = PROVEN_FS_LINKS_COPY_OR_SKIP };
             PROVEN_TEST_ASSERT(proven_fs_scope_copy_tree(g_heap, &sc.value, sv("a"), &sc2.value, sv("a"), &o, &deny) == PROVEN_ERR_INVALID_ARG &&
                                !exists("sc2/a"), "a scope makes no link", NULL);
         }

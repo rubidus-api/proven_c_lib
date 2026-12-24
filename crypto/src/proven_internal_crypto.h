@@ -253,6 +253,27 @@ void proven_crypto_ed25519_sign(proven_byte_t sig[64], const proven_byte_t seed[
 [[nodiscard]] bool proven_crypto_ed25519_test_base_mul(const proven_byte_t k_le[32]);
 [[nodiscard]] bool proven_crypto_ed25519_test_mul2(const proven_byte_t s_le[32], const proven_byte_t k_le[32], const proven_byte_t q_enc[32]);
 
+/* ---- ristretto255 (RFC 9496), for OPAQUE (RFC-0085): a group of prime order L ----
+ *
+ * Elements are their 32-byte encodings, scalars 32 bytes little-endian; two elements are equal
+ * when their encodings are. Outputs may be inputs. */
+
+/* An element from 64 uniformly random or hashed bytes (SECRET). */
+void proven_crypto_ristretto255_from_uniform(proven_byte_t out[32], const proven_byte_t b[64]);
+/* k times the generator, for any 256-bit k (SECRET). A multiple of L gives the identity, 32 zeros. */
+void proven_crypto_ristretto255_mul_base(proven_byte_t out[32], const proven_byte_t k[32]);
+/* k p, for any 256-bit k (SECRET). False, and zeros, when `p` is not the encoding of an element
+ * or the product is the identity: `p` was the identity, or k is a multiple of L. */
+[[nodiscard]] bool proven_crypto_ristretto255_mul(proven_byte_t out[32], const proven_byte_t k[32], const proven_byte_t p[32]);
+/* 64 bytes modulo L, and 1 / k modulo L (0 for a multiple of L). SECRET. */
+void proven_crypto_ristretto255_scalar_reduce(proven_byte_t out[32], const proven_byte_t b[64]);
+void proven_crypto_ristretto255_scalar_invert(proven_byte_t out[32], const proven_byte_t k[32]);
+/* For the suite: the constants against their definitions; SQRT_RATIO_M1 (r, and whether u / v
+ * is a square); every point of the element `s`, scaled by `z` (not zero) too, encodes to `s`. */
+[[nodiscard]] bool proven_crypto_ristretto255_test_constants(void);
+[[nodiscard]] bool proven_crypto_ristretto255_test_sqrt_ratio(proven_byte_t r[32], const proven_byte_t u[32], const proven_byte_t v[32]);
+[[nodiscard]] bool proven_crypto_ristretto255_test_coset(const proven_byte_t s[32], const proven_byte_t z[32]);
+
 /* The hash block functions tls_legacy.c's constant-time record MAC uses are public since v0.111.0:
  * proven_sha256_compress and proven_sha512_compress (hash.h), proven_sha1_compress and
  * proven_md5_compress (hash_legacy.h). */

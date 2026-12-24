@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.148.0)
+# proven Test Matrix (v0.149.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 182 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 183 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -350,6 +350,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
+v0.149.0, 2026-12-24: the full suite on the release's code (b20e00d4; after it only the version and documents changed) - 515 targets on each word size, tests and manual examples: x86-64 504 PASS, i686 504 PASS, none failed; 11 on each are for other systems and say SKIP.
+
 v0.148.0, 2026-12-24: the full suite on the release's code (9fb6c13a; after it only the version, documents and one test's string initializer changed) - 514 targets on each word size, tests and manual examples: x86-64 503 PASS, i686 503 PASS, none failed; 11 on each are for other systems and say SKIP. `tests/test_unit_memory_views` on x86-64 ended the first time without an exit code to read, and passed three times when run again.
 
 v0.147.0, 2026-12-21: partial run on the release's code (57464a65, its last commit before the version commit; no platform-layer changes, DECISIONS D-64) - x86-64 and i686 cross-builds (512 targets each, system DLLs only) and native Windows execution of `tests/test_unit_aead_stream` and `en/ex_13_aead_stream` all PASS on both word sizes (4/4).
@@ -373,7 +375,7 @@ Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before
 ## Test catalog
 
 
-The hosted full run builds and executes 246 registered tests - 246 executables in all. The manual's 258 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 259 test files: the 246 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 247 registered tests - 247 executables in all. The manual's 258 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 260 test files: the 247 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -692,6 +694,19 @@ Sub-checks:
 - Misuse: wrong lengths, buffers a byte short, overlaps of one byte, null pointers, an unset generator, unknown sets - each its documented error, nothing written and nothing drawn.
 
 Failure tip: a wrong key points at sampling, the NTT or the 12-bit encoding in `crypto/src/mlkem.c`; right keys and a wrong 100-exchange hash at encapsulation or compression; only changed ciphertexts wrong at the comparison in `proven_mlkem_decaps`.
+
+### `tests/test_unit_ristretto255` - ristretto255 (internal)
+
+Intent: hold the internal ristretto255 group, which OPAQUE will use, to RFC 9496's appendix A and to another implementation.
+
+Sub-checks:
+
+- The four constants by their definitions; RFC 9496 A.4 (square root of a ratio), A.1 (0 to 15 times the generator, by the table and by the general walk, read and written back), A.2 (29 encodings refused, the output zeros) and A.3 (eleven elements from 64 bytes). The vectors are in `tests/test_unit_ristretto255_vectors.h`.
+- An element's encoding with the 256th bit set is refused.
+- Scalars count modulo the order L: L, L + 1 and 2^256 - 1 in both multiplications, in reduction and in inversion.
+- 200 elements, scalars, inverses and products hash to what libsodium 1.0.18 computes; 1 / k undoes k each time; the four points of an element, scaled or not, encode alike.
+
+Failure tip: A.4 failing points at `fe_sqrt_ratio`, on which the rest stands; A.1 alone at `ris_encode`, A.2 alone at `ris_decode`, A.3 alone at `ris_map`; only the chain, at the scalar functions.
 
 ### `tests/test_unit_blake2b_argon2` - blake2.h BLAKE2b and argon2.h: Argon2id
 
@@ -3283,15 +3298,15 @@ Failure tip: inspect `fs/src/fs_scope.c` and `fs/include/proven/fs_scope.h`.
 
 ### `tests/test_unit_fs_listing` - bulk enumeration, OS discovery, scoped tree walking, and usage measurement
 
-Intent: verify `proven_fs_roots`, `proven_fs_known_dir`, `proven_fs_is_remote`, `proven_fs_absolute`, single-pass slab/arena listings, index sort/filter, scoped tree walk (`skip_subtree`, symlink skip, cancel), and hardlink-dedup usage measurement.
+Intent: verify `proven_fs_roots`, `proven_fs_known_dir`, `proven_fs_is_remote`, `proven_fs_absolute`, single-pass slab/arena listings, index sort/filter, scoped tree walk (`skip_subtree`, symlink skip, cancel), hardlink-dedup usage measurement, and a name that is not text: the listing fails, or with `PROVEN_FS_DIR_OPT_SKIP_BAD_NAMES` leaves the entry out and counts it (skipped where the file system takes no such name).
 
 Failure tip: inspect `fs/src/fs_walk.c` and `fs/include/proven/fs_walk.h`.
 
 ### `tests/test_unit_fs_ops` - safe file operations and operation receipts
 
-Intent: verify `proven_fs_free_name`; the receipt log line (escaping of quotes, control bytes and bytes that are not UTF-8, a too-small buffer, `proven_fs_op_record_append_log`); `proven_fs_copy_file` (staged, mode and modification time kept, every clash policy, a read-only destination refused without `PROVEN_FS_OP_OVERWRITE_READONLY`, the same file and its hard link refused, a link at the destination never written through, a cancel from the progress callback leaving no file and no staging file, the last progress call reporting done equal to total; on Windows, through `CopyFileExW`, a second data stream copied with the file and a read-only source copied read-only with its time and no staging file left); `proven_fs_remove_tree` (links removed as links with their targets intact, read-only entries need `PROVEN_FS_OP_FORCE_READONLY`); `proven_fs_copy_tree` (link policies, refusal into itself, clash at the top, merge, rollback of what it made); `proven_fs_move` (clash policies, a directory, a hard-link alias refused, across file systems through `/dev/shm` where it is one - a tree holding a FIFO refused with its source whole, and read-only entries, links and staging-named files all moved); `proven_fs_replace_keeping` (backup kept, a read-only stale backup, no target, no backup, a failed swap that keeps the older backup); a copy onto its own name under `PROVEN_FS_CLASH_RENAME_FREE` landing beside it; on Windows a junction removed as a link; and the scoped forms - receipts with scope-relative paths, escapes and links refused with their deny kind, missing capabilities, no link made, a hard-linked file inside a tree refused, a move and a copy between two scopes, replace_keeping, free_name and remove_tree in a scope.
+Intent: verify `proven_fs_free_name`; the receipt log line (escaping of quotes, control bytes and bytes that are not UTF-8, a too-small buffer, `proven_fs_op_record_append_log`); `proven_fs_copy_file` (staged, mode and modification time kept, every clash policy, a read-only destination refused without `PROVEN_FS_OP_OVERWRITE_READONLY`, the same file and its hard link refused, a link at the destination never written through, a cancel from the progress callback leaving no file and no staging file, the last progress call reporting done equal to total; on Windows, through `CopyFileExW`, a second data stream copied with the file and a read-only source copied read-only with its time and no staging file left); `proven_fs_remove_tree` (links removed as links with their targets intact, read-only entries need `PROVEN_FS_OP_FORCE_READONLY`); `proven_fs_copy_tree` (link policies, a link the system refuses left out and counted under `PROVEN_FS_LINKS_COPY_OR_SKIP`, on Windows a junction made again as a junction and a directory link kept one; refusal into itself, clash at the top, merge, rollback of what it made); `proven_fs_copy_each` and `proven_fs_move_each` (files, directories and links mixed, each item's result and name, every clash policy, two items of one name, itself and below itself, progress and cancel, another volume); `proven_fs_move` (clash policies, a directory, a hard-link alias refused, across file systems through `/dev/shm` where it is one - a tree holding a FIFO refused with its source whole, and read-only entries, links and staging-named files all moved); `proven_fs_replace_keeping` (backup kept, a read-only stale backup, no target, no backup, a failed swap that keeps the older backup); a copy onto its own name under `PROVEN_FS_CLASH_RENAME_FREE` landing beside it; on Windows a junction removed as a link; and the scoped forms - receipts with scope-relative paths, escapes and links refused with their deny kind, missing capabilities, no link made, a hard-linked file inside a tree refused, a move and a copy between two scopes, replace_keeping, free_name and remove_tree in a scope.
 
-Failure tip: inspect `fs/src/fs_ops.c` and `fs/include/proven/fs_ops.h`. Link checks are skipped where the host refuses to create symbolic links (the junction check where `mklink /J` is refused); the rollback and failed-swap checks are skipped when the process can read a mode-0 file or write a 0555 directory.
+Failure tip: inspect `fs/src/fs_ops.c` and `fs/include/proven/fs_ops.h`. Link checks are skipped where the host refuses to create symbolic links, and the refused-link check where it makes them without the privilege (the junction check where `mklink /J` is refused); the rollback and failed-swap checks are skipped when the process can read a mode-0 file or write a 0555 directory.
 
 ### `tests/test_unit_fs_trash` - the OS trash, headless
 
@@ -3307,7 +3322,7 @@ Failure tip: inspect `fs/src/fs_watch.c`, `fs/platform/proven_sys_fs_watch.c`, `
 
 ### `tests/test_unit_fs_faults` - proven_fs under a refusing allocator
 
-Intent: verify, for `proven_fs_copy_file`, `proven_fs_copy_tree`, `proven_fs_move`, `proven_fs_replace_keeping`, `proven_fs_remove_tree`, `proven_fs_trash` (a file, and a directory - whose `directorysizes` line, a cache, the refusing allocator leaves unwritten and must leave no half-written file), `proven_fs_trash_each`, `proven_fs_listing_read`, `proven_fs_measure_usage`, `proven_fs_free_name` and `proven_fs_op_record_append_log`, with the allocator refusing from the n-th request on for every n until the call succeeds (RFC-0078 section 10): each refused run is `PROVEN_ERR_NOMEM` with nothing left allocated (`proven_alloc_check`) and the files as they were - no copy and no staging file, a tree copy rolled back whole, a move and a swap not done, a tree removal's top still there, no reserved `.trashinfo` left - and the run that succeeds does what the call promises.
+Intent: verify, for `proven_fs_copy_file`, `proven_fs_copy_tree`, `proven_fs_copy_each`, `proven_fs_move`, `proven_fs_move_each`, `proven_fs_replace_keeping`, `proven_fs_remove_tree`, `proven_fs_trash` (a file, and a directory - whose `directorysizes` line, a cache, the refusing allocator leaves unwritten and must leave no half-written file), `proven_fs_trash_each`, `proven_fs_listing_read`, `proven_fs_measure_usage`, `proven_fs_free_name` and `proven_fs_op_record_append_log`, with the allocator refusing from the n-th request on for every n until the call succeeds (RFC-0078 section 10): each refused run is `PROVEN_ERR_NOMEM` with nothing left allocated (`proven_alloc_check`) and the files as they were - no copy and no staging file, a tree copy rolled back whole, a move and a swap not done, a tree removal's top still there, no reserved `.trashinfo` left - and the run that succeeds does what the call promises.
 
 Failure tip: inspect the operation named in the failing check in `fs/src/fs_ops.c`, `fs/src/fs_trash.c` or `fs/src/fs_walk.c`: an allocation failure ignored, a block freed twice, or a staged file left behind.
 

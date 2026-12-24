@@ -4,6 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32) || defined(_WIN64)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 static proven_allocator_t g_heap;
 static char g_root[512];
@@ -217,6 +221,53 @@ int main(void) {
                        usage.canceled, "measure_usage reports canceled gracefully", NULL);
 
     proven_fs_scope_close(&scope);
+
+    /* A name that is not text: the whole call fails, or the entry is left out and counted. */
+    PROVEN_TEST_ASSERT(proven_fs_mkdir(g_heap, at(p1, "bad")) == PROVEN_OK &&
+                       proven_fs_write_file(g_heap, at(p2, "bad/good"), (proven_mem_view_t){0}) == PROVEN_OK, "a directory for bad names", NULL);
+    {
+        bool made = false;
+#if defined(_WIN32) || defined(_WIN64)
+        wchar_t w[1100];
+        int wn = MultiByteToWideChar(CP_UTF8, 0, (const char *)at(p1, "bad/").ptr, -1, w, 1090);
+        PROVEN_TEST_ASSERT(wn > 0, "wide path", NULL);
+        w[wn - 1] = 0xD800; w[wn] = L'x'; w[wn + 1] = 0;   /* half of a surrogate pair */
+        HANDLE bh = CreateFileW(w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        made = bh != INVALID_HANDLE_VALUE;
+        if (made) CloseHandle(bh);
+#else
+        FILE *bf = fopen((const char *)at(p1, "bad/\xff\xfe").ptr, "wb");
+        made = bf != NULL;
+        if (bf) fclose(bf);
+#endif
+        if (made) {
+            const proven_u32 skip = PROVEN_FS_DIR_OPT_SKIP_BAD_NAMES;
+            proven_fs_listing_t l = {0};
+            PROVEN_TEST_ASSERT(proven_fs_listing_read(g_heap, at(p1, "bad"), PROVEN_FS_DIR_OPT_ALL, &l) == PROVEN_ERR_INVALID_ENCODING && !l.internal,
+                               "a bad name fails the listing, OPT_ALL included", NULL);
+            PROVEN_TEST_ASSERT(proven_fs_listing_read(g_heap, at(p1, "bad"), skip | PROVEN_FS_DIR_OPT_SIZE, &l) == PROVEN_OK && l.count == 1 && l.bad_names == 1 &&
+                               proven_u8str_view_eq(l.items[0].name, sv("good")) && (l.items[0].present & PROVEN_FS_ITEM_HAS_SIZE), "left out and counted, the rest there", NULL);
+            proven_fs_listing_destroy(g_heap, &l);
+            PROVEN_TEST_ASSERT(l.bad_names == 0, "destroy zeroes the count", NULL);
+            proven_result_dirh_t bd = proven_fs_dirh_open(g_heap, at(p1, "bad"));
+            PROVEN_TEST_ASSERT(bd.err == PROVEN_OK && proven_fs_listing_read_dirh(g_heap, bd.value, skip, &l) == PROVEN_OK && l.count == 1 && l.bad_names == 1, "by handle", NULL);
+            proven_fs_listing_destroy(g_heap, &l);
+            proven_fs_dirh_close(bd.value);
+            _Alignas(16) static proven_byte_t mem[65536];
+            proven_arena_t ba = proven_arena_create((proven_mem_mut_t){ .ptr = mem, .size = sizeof mem });
+            PROVEN_TEST_ASSERT(proven_fs_listing_read_arena(&ba, at(p1, "bad"), 0u, &l) == PROVEN_ERR_INVALID_ENCODING, "arena: fails", NULL);
+            PROVEN_TEST_ASSERT(proven_fs_listing_read_arena(&ba, at(p1, "bad"), skip, &l) == PROVEN_OK && l.count == 1 && l.bad_names == 1, "arena: left out", NULL);
+        } else {
+            PROVEN_TEST_INFO("this file system takes no name that is not text: the bad_names checks did not run");
+        }
+#if defined(_WIN32) || defined(_WIN64)
+        if (made) (void)DeleteFileW(w);
+#else
+        if (made) (void)remove((const char *)at(p1, "bad/\xff\xfe").ptr);
+#endif
+    }
+    (void)proven_fs_remove(g_heap, at(p2, "bad/good"));
+    (void)proven_fs_rmdir(g_heap, at(p1, "bad"));
 
     if (have_slink) (void)proven_fs_remove(g_heap, at(p1, "tree/outlink"));
     if (have_hl) (void)proven_fs_remove(g_heap, at(p1, "tree/sub/Beta_hl.bin"));

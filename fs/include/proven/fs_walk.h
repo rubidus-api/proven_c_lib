@@ -100,7 +100,10 @@ typedef enum {
     PROVEN_FS_DIR_OPT_OBJ_ID  = 1u << 3,
     PROVEN_FS_DIR_OPT_FOLLOW  = 1u << 4,
     PROVEN_FS_DIR_OPT_ON_DISK = 1u << 5,
-    PROVEN_FS_DIR_OPT_ALL     = 0x3Fu
+    PROVEN_FS_DIR_OPT_ALL     = 0x3Fu,     /**< every optional field; not the behavior below */
+    PROVEN_FS_DIR_OPT_SKIP_BAD_NAMES = 1u << 6 /**< proven_fs_listing_read and its forms: leave out an entry whose
+                                                    name is not text and count it in `bad_names`, where the call is
+                                                    PROVEN_ERR_INVALID_ENCODING without it (since v0.149.0) */
 } proven_fs_dir_flags_t;
 
 /** @brief Bitmask indicating which optional fields in `proven_fs_item_t` are populated. */
@@ -141,6 +144,7 @@ typedef struct {
     proven_size_t     cap;
     void             *internal;
     bool              arena_backed;
+    proven_size_t     bad_names;    /**< entries left out by PROVEN_FS_DIR_OPT_SKIP_BAD_NAMES (since v0.149.0) */
 } proven_fs_listing_t;
 
 /** @brief Read one directory into a slab-backed `proven_fs_listing_t` in a single pass. */

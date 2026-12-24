@@ -1500,8 +1500,19 @@ bool proven_sys_fs_link(const char *oldpath, const char *newpath) {
     return proven_sys_fs_link_checked(oldpath, newpath) == PROVEN_SYS_FS_OPEN_OK;
 }
 
-proven_sys_fs_open_result_t proven_sys_fs_symlink_checked(const char *target, const char *linkpath) {
 #if defined(_WIN32) || defined(_WIN64)
+static proven_sys_fs_open_result_t win_link_refusal(DWORD e) {
+    switch (e) {
+        case ERROR_PRIVILEGE_NOT_HELD: case ERROR_ACCESS_DENIED: return PROVEN_SYS_FS_OPEN_DENIED;
+        case ERROR_PATH_NOT_FOUND:                               return PROVEN_SYS_FS_OPEN_NOT_FOUND;
+        case ERROR_ALREADY_EXISTS: case ERROR_FILE_EXISTS:       return PROVEN_SYS_FS_OPEN_EXISTS;
+        case ERROR_INVALID_FUNCTION: case ERROR_NOT_SUPPORTED:   return PROVEN_SYS_FS_OPEN_UNSUPPORTED;   /* FAT, exFAT */
+        default:                                                 return PROVEN_SYS_FS_OPEN_ERROR;
+    }
+}
+
+/* A symbolic link to a file (kind 0) or a directory (1); -1 asks what the target is. */
+static proven_sys_fs_open_result_t win_symlink(const char *target, const char *linkpath, int kind) {
     wchar_t *wtarget = utf8_to_wide_plain(target);   /* stored as written, never made absolute */
     wchar_t *wlink = utf8_to_wide_alloc(linkpath);
     if (!wtarget || !wlink) {
@@ -1535,11 +1546,13 @@ proven_sys_fs_open_result_t proven_sys_fs_symlink_checked(const char *target, co
         memcpy(joined + dir_len, target, t_len + 1);
         probe8 = joined;
     }
-    wchar_t *probe = utf8_to_wide_alloc(probe8);
-    DWORD attrs = probe ? GetFileAttributesW(probe) : INVALID_FILE_ATTRIBUTES;
-    if (probe) HeapFree(GetProcessHeap(), 0, probe);
-    DWORD flags = (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY))
-                      ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
+    if (kind < 0) {
+        wchar_t *probe = utf8_to_wide_alloc(probe8);
+        DWORD attrs = probe ? GetFileAttributesW(probe) : INVALID_FILE_ATTRIBUTES;
+        if (probe) HeapFree(GetProcessHeap(), 0, probe);
+        kind = attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
+    }
+    DWORD flags = kind ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
 
     /* ALLOW_UNPRIVILEGED_CREATE lets Developer Mode create links without elevation. Windows
      * before 10 1703 rejects the flag itself as an invalid parameter; retry without it. */
@@ -1554,9 +1567,13 @@ proven_sys_fs_open_result_t proven_sys_fs_symlink_checked(const char *target, co
     HeapFree(GetProcessHeap(), 0, wlink);
     if (ok) return PROVEN_SYS_FS_OPEN_OK;
     SetLastError(e);
-    if (e == ERROR_PRIVILEGE_NOT_HELD || e == ERROR_ACCESS_DENIED) return PROVEN_SYS_FS_OPEN_DENIED;
-    if (e == ERROR_PATH_NOT_FOUND) return PROVEN_SYS_FS_OPEN_NOT_FOUND;
-    return PROVEN_SYS_FS_OPEN_ERROR;
+    return win_link_refusal(e);
+}
+#endif
+
+proven_sys_fs_open_result_t proven_sys_fs_symlink_checked(const char *target, const char *linkpath) {
+#if defined(_WIN32) || defined(_WIN64)
+    return win_symlink(target, linkpath, -1);
 #else
     if (symlink(target, linkpath) == 0) return PROVEN_SYS_FS_OPEN_OK;
     if (errno == ENOENT || errno == ENOTDIR) return PROVEN_SYS_FS_OPEN_NOT_FOUND;
@@ -2014,6 +2031,20 @@ static size_t posix_readlink_impl(bool is_at, int dfd, const char *name, char *o
     }
     if (reason) *reason = PROVEN_SYS_FS_OPEN_ERROR;
     return 0;
+}
+
+proven_sys_fs_open_result_t proven_sys_fs_copy_link_at(proven_sys_dirh_t from, const char *name, const char *target,
+                                                       proven_sys_dirh_t to, const char *new_name, const char *new_path) {
+    (void)from; (void)name; (void)new_path;
+    if (symlinkat(target, to.fd, new_name) == 0) return PROVEN_SYS_FS_OPEN_OK;
+    switch (errno) {
+        case ENOENT: case ENOTDIR:            return PROVEN_SYS_FS_OPEN_NOT_FOUND;
+        case EACCES: case EPERM: case EROFS:  return PROVEN_SYS_FS_OPEN_DENIED;   /* EPERM: a file system without links */
+        case EEXIST:                          return PROVEN_SYS_FS_OPEN_EXISTS;
+        case ENOSPC:                          return PROVEN_SYS_FS_OPEN_NO_SPACE;
+        case ENOSYS: case EOPNOTSUPP:         return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+        default:                              return PROVEN_SYS_FS_OPEN_ERROR;
+    }
 }
 
 size_t proven_sys_fs_readlink_at(proven_sys_dirh_t dir, const char *name, char *out, size_t cap,
@@ -3257,6 +3288,40 @@ static size_t pv_readlink_handle(HANDLE h, char *out, size_t cap, proven_sys_fs_
     }
     if (reason) *reason = PROVEN_SYS_FS_OPEN_OK;
     return res;
+}
+
+#define PV_FSCTL_SET_REPARSE_POINT_CMD 0x000900A4u
+
+/* A junction is made again from its own reparse data, which needs no privilege; a symbolic link
+ * keeps its kind, which cannot be asked of a target that is not there (yet). */
+proven_sys_fs_open_result_t proven_sys_fs_copy_link_at(proven_sys_dirh_t from, const char *name, const char *target,
+                                                       proven_sys_dirh_t to, const char *new_name, const char *new_path) {
+    pv_name_t n, nn;
+    if (!from.handle || !to.handle || !pv_nt() || !pv_name(name, &n) || !pv_name(new_name, &nn)) return PROVEN_SYS_FS_OPEN_ERROR;
+    NTSTATUS st;
+    HANDLE h = pv_open((HANDLE)from.handle, n.w, n.bytes, FILE_READ_ATTRIBUTES, PV_FILE_OPEN, 0, &st);
+    if (!h) return pv_reason(st);
+    const DWORD a = pv_attrs(h);
+    _Alignas(8) unsigned char rbuf[16384];
+    DWORD got = 0;
+    const bool read = DeviceIoControl(h, PV_FSCTL_GET_REPARSE_POINT_CMD, NULL, 0, rbuf, (DWORD)sizeof rbuf, &got, NULL) != 0;
+    CloseHandle(h);
+    if (a == INVALID_FILE_ATTRIBUTES || !read || got < 8u) return PROVEN_SYS_FS_OPEN_ERROR;
+    if (pv_rd_u32(rbuf) != PV_REPARSE_TAG_MOUNT_POINT)
+        return win_symlink(target, new_path, (a & FILE_ATTRIBUTE_DIRECTORY) != 0);
+
+    const proven_sys_fs_open_result_t made = proven_sys_fs_mkdir_at(to, new_name, false);
+    if (made != PROVEN_SYS_FS_OPEN_OK) return made;
+    h = pv_open((HANDLE)to.handle, nn.w, nn.bytes, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, PV_FILE_OPEN, 0, &st);
+    proven_sys_fs_open_result_t why = h ? PROVEN_SYS_FS_OPEN_OK : pv_reason(st);
+    if (h) {
+        DWORD none = 0;
+        if (!DeviceIoControl(h, PV_FSCTL_SET_REPARSE_POINT_CMD, rbuf, 8u + (DWORD)pv_rd_u16(rbuf + 4), NULL, 0, &none, NULL))
+            why = win_link_refusal(GetLastError());
+        CloseHandle(h);
+    }
+    if (why != PROVEN_SYS_FS_OPEN_OK) (void)proven_sys_fs_remove_at(to, new_name, true);   /* the empty directory */
+    return why;
 }
 
 size_t proven_sys_fs_readlink_at(proven_sys_dirh_t dir, const char *name, char *out, size_t cap,
