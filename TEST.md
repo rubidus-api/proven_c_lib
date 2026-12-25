@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.149.0)
+# proven Test Matrix (v0.150.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 183 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 185 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 30 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -350,6 +350,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
+v0.150.0, 2026-12-25: the full suite on the release's code (fcbd6908; after it only the version and documents changed) - 520 targets on each word size, tests and manual examples: x86-64 509 PASS, i686 509 PASS, none failed; 11 on each are for other systems and say SKIP.
+
 v0.149.0, 2026-12-24: the full suite on the release's code (b20e00d4; after it only the version and documents changed) - 515 targets on each word size, tests and manual examples: x86-64 504 PASS, i686 504 PASS, none failed; 11 on each are for other systems and say SKIP.
 
 v0.148.0, 2026-12-24: the full suite on the release's code (9fb6c13a; after it only the version, documents and one test's string initializer changed) - 514 targets on each word size, tests and manual examples: x86-64 503 PASS, i686 503 PASS, none failed; 11 on each are for other systems and say SKIP. `tests/test_unit_memory_views` on x86-64 ended the first time without an exit code to read, and passed three times when run again.
@@ -375,7 +377,7 @@ Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before
 ## Test catalog
 
 
-The hosted full run builds and executes 247 registered tests - 247 executables in all. The manual's 258 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 260 test files: the 247 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 249 registered tests - 249 executables in all. The manual's 260 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 262 test files: the 249 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -707,6 +709,34 @@ Sub-checks:
 - 200 elements, scalars, inverses and products hash to what libsodium 1.0.18 computes; 1 / k undoes k each time; the four points of an element, scaled or not, encode alike.
 
 Failure tip: A.4 failing points at `fe_sqrt_ratio`, on which the rest stands; A.1 alone at `ris_encode`, A.2 alone at `ris_decode`, A.3 alone at `ris_map`; only the chain, at the scalar functions.
+
+### `tests/test_unit_oprf` - OPRF (internal)
+
+Intent: hold the internal OPRF (RFC 9497, mode 0, ristretto255-SHA512), which OPAQUE will use, to the RFC's vectors and to a second writing of it over libsodium.
+
+Sub-checks:
+
+- RFC 9497 A.1.1: the key from the seed, and both exchanges, each message and the output.
+- 201 exchanges, inputs and infos of 0 to 199 bytes and of 65,535, hash to what the same steps over libsodium 1.0.18 give; another blind gives the same output each time.
+- Refused, with outputs of zeros: a blind of zero, an input or an info of 65,536 bytes, an evaluated element that is the identity or no element.
+- Outputs may be written over inputs.
+
+Failure tip: the key alone wrong points at `DST_KEY` or the counter; the blinded element at `expand64` or `DST_GROUP`; the output alone at `proven_crypto_oprf_finalize`; only the chain, at an input's length. If `test_unit_ristretto255` fails too, start there.
+
+### `tests/test_unit_opaque` - opaque.h: OPAQUE
+
+Intent: hold OPAQUE (RFC 9807) to the RFC's vectors, and show that nothing but the right password, on both ends' same terms, ends in a login.
+
+Sub-checks:
+
+- RFC 9807 C.1.1 and C.1.2, every message and key, through the public functions with a generator that gives out the vector's bytes; C.2.1, the answer for an account that does not exist. The vectors are in `tests/test_unit_opaque_vectors.h`.
+- Two logins agree on a different key each; the export key is the registration's; the context is the login's alone.
+- Refused as one error, with zeroed outputs and wiped states: a wrong password, no account, another credential identifier, context or identity, the identities swapped, and each byte of KE1, KE2, KE3 and the stored record with one bit changed.
+- A state used twice, or for the other exchange; the stretching function's error; the identity element wherever one comes in; bad arguments; a generator that gives zeros.
+- The server's secrets written and read back; every byte of the key pair damaged.
+- Argon2id: salt of 16 zeros and 64 bytes out; other parameters end the password.
+
+Failure tip: if `test_unit_oprf` fails too, start there. The record alone wrong points at `open_envelope`, KE2 up to its last 64 bytes at `mask`, the MACs and session key at `key_schedule` in `crypto/src/opaque.c`.
 
 ### `tests/test_unit_blake2b_argon2` - blake2.h BLAKE2b and argon2.h: Argon2id
 
@@ -1255,6 +1285,7 @@ Sub-checks:
 - Early data over TCP, passed over (RFC 8446 section 4.2.10): a client that offers early data (with a ticket that allows it) to a server whose owner did not ask to take it, followed by records of type application_data the server cannot open. Three records are passed over, the client is told its early data was refused, and the handshake resumes and carries data; with a ticket the server cannot open (another server's), a full handshake; through a HelloRetryRequest; three records of the largest size are within the 64 KiB bound and four are not (`record_overflow`, the length being over RFC 8446 section 5.4's inner limit; `unexpected_message` after a HelloRetryRequest); 1,000 empty records pass and 14,000 do not, each record charged its header; after a hello that did not offer early data one such record ends the connection, with and without a HelloRetryRequest.
 - Early data over TCP, taken (RFC-0027): a server that takes early data issues a ticket allowing 16,384 bytes; the next connection's request, written before the handshake, is read by the server as early data, whole, both sides report it accepted, the server answers before the client's Finished (0.5-RTT), EndOfEarlyData and Finished complete the handshake, the client reads the answer, and 30,000 bytes each way follow with nothing marked early. Refused, the handshake still completing and nothing read early: the same ticket again (the register), a server whose owner did not ask, a hello read 12 s after it was made (the 10 s window), a HelloRetryRequest (the second hello in the clear). 20,000 bytes against the 16,384 allowed: `unexpected_message`. A client configuration without `early_data`, or a client not made to offer it, offers none; one that is offers it with 16,384 bytes of room. A server without `early_data` issues tickets that allow none. Five planted breaks (no EndOfEarlyData, no limit, no owner opt-in, early keys kept through a retry, no 0.5-RTT write) each fail one of these.
 - The exporter (v0.133.0, RFC 8446 section 7.5): before the handshake `PROVEN_ERR_INVALID_STATE`; client and server export the same 32 bytes under RFC 9266's label; an empty context is no context; a context, another label or another length (64 bytes do not begin with the 32) changes the bytes; a KeyUpdate does not; a label of 249 bytes is taken and 250 refused; 8,160 bytes under SHA-256 and 12,240 under SHA-384 agree, one more is `PROVEN_ERR_INVALID_ARG`; a resumed connection exports the same on both ends and not what the first did; a TLS 1.2 connection says `PROVEN_ERR_UNSUPPORTED` on both ends.
+- A login tied to its connection (RFC-0085 section 4.4): OPAQUE's three messages as application data, with the exporter's bytes as context. On one connection both sides accept and hold one session key; a relay that passes every message unchanged between two connections is refused by the client and by the server; the same relay succeeds when neither side gives a context, so the context is what stops it; a resumed connection carries a login of its own, and one across it and the connection it resumed is refused.
 - Memory: an idle client and server together hold at most 2,700 bytes (measured and printed; 2,600 before v0.133.0, whose exporter secret is 48 bytes a connection), a TLS 1.2 pair exactly the same, and a destroyed pair has freed everything.
 - A quiet connection gives its keys back (RFC-0025 step 3, `proven_tls_compact_`): a connection with no keys yet refuses; for the three TLS 1.3 suites and three TLS 1.2 AEAD suites, both sides compacted (and a second compaction refused), data both ways remakes the keys and frees nothing more, compacted again a key update (1.3) and data both ways, and a pair destroyed while compact leaves nothing; each connection gives back its two expanded contexts less the seeds it keeps (over 600 bytes; printed).
 - A lying wire: a single-bit change at every seventh byte of each direction of the handshake never leaves both sides established; an HTTP request, a record claiming 65,535 bytes, application data before a handshake, a fatal alert, and a plaintext handshake record on an established connection are each refused with the stated alert; a run of ChangeCipherSpec records is tolerated briefly and then refused; key-update requests (forged under the peer's real keys) are answered, and refused once the unsent answers pass the output limit.

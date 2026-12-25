@@ -18,6 +18,21 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.150.0] - 2026-12-25
+
+### Added
+
+- `opaque.h` (proven_crypto): OPAQUE (RFC 9807), a password login in which the server never sees the
+  password, with ristretto255-SHA512, HKDF- and HMAC-SHA-512 and 3DH. `proven_opaque_register_*` and
+  `proven_opaque_login_*` make and take the messages; `proven_opaque_server_t` holds the server's secrets,
+  with a fake record that answers for accounts that do not exist; the stretching function is the
+  application's, with `proven_opaque_ksf_argon2id` ready made and no default. On the server a login has
+  succeeded only when `proven_opaque_login_check` says so. Freestanding, no allocation of its own. Tested
+  against RFC 9807's vectors and against opaque-ke 4.0.1 in both roles. Not audited (RFC-0085).
+- Manual chapter 14: a password login tied to its TLS connection, with `proven_tls_export`'s bytes as OPAQUE's
+  context, and a compiled example in which a relay between two connections is refused. `test_unit_tls` checks
+  the same, a resumed connection included. No library change.
+
 ## [0.149.0] - 2026-12-24
 
 ### Added

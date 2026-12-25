@@ -312,6 +312,64 @@ static bool transfer(proven_tls_conn_t *from, proven_tls_conn_t *to, proven_size
     return sent == n && received == n && memcmp(data, got, n) == 0;
 }
 
+/* An OPAQUE login whose messages travel as application data (RFC-0085 section 4.4). */
+static proven_chacha_rng_t g_opaque_gen;
+static proven_opaque_server_t g_opaque_server;
+static proven_byte_t g_opaque_record[PROVEN_OPAQUE_RECORD_SIZE];
+static proven_err_t no_stretch(void *ctx, const proven_byte_t in[64], proven_byte_t out[64]) { (void)ctx; memcpy(out, in, 64); return PROVEN_OK; }
+static const proven_opaque_ksf_t NO_STRETCH = { .stretch = no_stretch };
+
+static void opaque_site_setup(void) {
+    proven_opaque_client_state_t state = { 0 };
+    const proven_opaque_ids_t ids = { 0 };
+    proven_byte_t request[PROVEN_OPAQUE_REQUEST_SIZE], response[PROVEN_OPAQUE_RESPONSE_SIZE], export_key[PROVEN_OPAQUE_KEY_SIZE], seed[32];
+    memset(seed, 0x5a, sizeof seed);
+    proven_chacha_rng_seed(&g_opaque_gen, seed);
+    const proven_rng_t rng = proven_chacha_rng(&g_opaque_gen);
+    PROVEN_TEST_ASSERT(proven_opaque_server_create(rng, &g_opaque_server) == PROVEN_OK &&
+                       proven_opaque_register_start(rng, pem("password"), &state, request) == PROVEN_OK &&
+                       proven_opaque_register_answer(&g_opaque_server, pem("account"), request, response) == PROVEN_OK &&
+                       proven_opaque_register_finish(NO_STRETCH, rng, pem("password"), &state, response, &ids, g_opaque_record, export_key) == PROVEN_OK,
+        "an account registered", "");
+}
+
+/* One message over the client's connection and, when there is a relay, over the server's too. */
+static bool tls_pass(proven_tls_conn_t *from, proven_tls_conn_t *relay_in, proven_tls_conn_t *relay_out, proven_tls_conn_t *to, proven_byte_t *m, proven_size_t n) {
+    proven_err_t err = PROVEN_OK;
+    for (int hop = 0; hop < (relay_in == to ? 1 : 2); ++hop) {
+        proven_tls_conn_t *a = hop ? relay_out : from, *b = hop ? to : relay_in;
+        g_stash_len[0] = 0;
+        proven_result_size_t w = proven_tls_write(a, (proven_mem_view_t){ .ptr = m, .size = n });
+        if (w.err != PROVEN_OK || w.value != n || !move(a, b, &err, NULL, 0) || err != PROVEN_OK) return false;
+        memset(m, 0xee, n);
+        proven_result_size_t g = proven_tls_read(b, (proven_mem_mut_t){ .ptr = m, .size = n });
+        if (g.err != PROVEN_OK || g.value != n) return false;
+    }
+    return true;
+}
+
+typedef struct { proven_err_t client, server; bool same_key; } login_t;
+/* The client is on `near`, the server on `far`; not the same, a relay carries every message across unchanged. */
+static login_t tls_login(const pair_t *near, const pair_t *far, bool bound) {
+    login_t r = { PROVEN_ERR_IO, PROVEN_ERR_IO, false };
+    proven_opaque_client_state_t cs = { 0 };
+    proven_opaque_server_state_t ss = { 0 };
+    proven_byte_t ke1[PROVEN_OPAQUE_KE1_SIZE], ke2[PROVEN_OPAQUE_KE2_SIZE], ke3[PROVEN_OPAQUE_KE3_SIZE], ck[PROVEN_OPAQUE_KEY_SIZE], sk[PROVEN_OPAQUE_KEY_SIZE], ek[PROVEN_OPAQUE_KEY_SIZE], cx[32], sx[32];
+    const proven_u8str_view_t label = sv("EXPERIMENTAL-proven-opaque");
+    const proven_rng_t rng = proven_chacha_rng(&g_opaque_gen);
+    if (proven_tls_export(near->c, label, (proven_mem_view_t){ 0 }, (proven_mem_mut_t){ .ptr = cx, .size = 32 }) != PROVEN_OK ||
+        proven_tls_export(far->s, label, (proven_mem_view_t){ 0 }, (proven_mem_mut_t){ .ptr = sx, .size = 32 }) != PROVEN_OK) return r;
+    const proven_opaque_ids_t ci = { .context = { .ptr = cx, .size = bound ? 32 : 0 } }, si = { .context = { .ptr = sx, .size = bound ? 32 : 0 } };
+    if (proven_opaque_login_start(rng, pem("password"), &cs, ke1) != PROVEN_OK || !tls_pass(near->c, near->s, far->c, far->s, ke1, sizeof ke1)) return r;
+    if (proven_opaque_login_answer(rng, &g_opaque_server, (proven_mem_view_t){ .ptr = g_opaque_record, .size = sizeof g_opaque_record }, pem("account"), &si, ke1, &ss, ke2) != PROVEN_OK ||
+        !tls_pass(far->s, far->c, near->s, near->c, ke2, sizeof ke2)) return r;
+    r.client = proven_opaque_login_finish(NO_STRETCH, pem("password"), &cs, ke2, &ci, ke3, ck, ek);
+    if (!tls_pass(near->c, near->s, far->c, far->s, ke3, sizeof ke3)) return r;
+    r.server = proven_opaque_login_check(&ss, ke3, sk);
+    r.same_key = r.server == PROVEN_OK && memcmp(ck, sk, sizeof ck) == 0;
+    return r;
+}
+
 static bool view_same(proven_mem_view_t a, proven_mem_view_t b) { return a.size == b.size && memcmp(a.ptr, b.ptr, a.size) == 0; }
 
 static proven_size_t unhex(const char *hex, proven_byte_t *out) {
@@ -1828,6 +1886,43 @@ int main(void) {
         close_pair(&p);
 #undef EXP_OUT
         proven_tls_config_destroy(c12); proven_tls_config_destroy(sc); proven_tls_config_destroy(cc);
+    }
+
+    // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("a login tied to its connection",
+        "OPAQUE with the exporter's bytes as context (RFC-0085 section 4.4): a login goes through on one connection and is refused, with the right password and no byte changed, when a relay passes it on over another.",
+        "Check proven_tls_export first (the section above), then where opaque.c puts the context into the transcript.");
+    {
+        proven_tls_options_t so = base_options(), co = base_options();
+        so.ticket_lifetime_s = 600;
+        so.min_version = co.min_version = PROVEN_TLS_VERSION_1_3;
+        proven_tls_config_t *cc = client_config(&co), *sc = server_config(TP_SERVER_P256, TP_SERVER_P256_KEY, &so);
+        proven_tls_session_t session = { 0 };
+        opaque_site_setup();
+
+        pair_t near = connect_pair(cc, sc, "example.test", &session, NULL, NULL);
+        bool up = both_up(&near);
+        pair_t far = connect_pair(cc, sc, "example.test", NULL, NULL, NULL);
+        PROVEN_TEST_ASSERT(up && both_up(&far), "two connections", "");
+        login_t r = tls_login(&near, &near, true);
+        PROVEN_TEST_ASSERT(r.client == PROVEN_OK && r.server == PROVEN_OK && r.same_key, "on one connection both sides accept, with one session key", "");
+        r = tls_login(&near, &far, true);
+        PROVEN_TEST_ASSERT(r.client == PROVEN_ERR_UNTRUSTED && r.server == PROVEN_ERR_UNTRUSTED,
+            "relayed over another connection: the client refuses KE2, and the server what is left", "");
+        r = tls_login(&near, &far, false);
+        PROVEN_TEST_ASSERT(r.client == PROVEN_OK && r.server == PROVEN_OK && r.same_key,
+            "the same relay, neither side giving a context, gets its login: the context is what stopped it", "");
+        r = tls_login(&far, &far, true);
+        PROVEN_TEST_ASSERT(r.client == PROVEN_OK && r.server == PROVEN_OK && r.same_key, "the other connection carries a login of its own", "");
+
+        pair_t again = connect_pair(cc, sc, "example.test", &session, NULL, NULL);
+        PROVEN_TEST_ASSERT(both_up(&again) && proven_tls_resumed(again.c), "the first connection resumed", "");
+        r = tls_login(&again, &again, true);
+        PROVEN_TEST_ASSERT(r.client == PROVEN_OK && r.server == PROVEN_OK && r.same_key, "a login on the resumed connection", "");
+        r = tls_login(&near, &again, true);
+        PROVEN_TEST_ASSERT(r.client == PROVEN_ERR_UNTRUSTED && r.server == PROVEN_ERR_UNTRUSTED, "the resumption is another connection: a login across the two is refused", "");
+        close_pair(&again); close_pair(&far); close_pair(&near);
+        proven_tls_config_destroy(sc); proven_tls_config_destroy(cc);
     }
 
     // ---------------------------------------------------------------

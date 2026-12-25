@@ -274,6 +274,24 @@ void proven_crypto_ristretto255_scalar_invert(proven_byte_t out[32], const prove
 [[nodiscard]] bool proven_crypto_ristretto255_test_sqrt_ratio(proven_byte_t r[32], const proven_byte_t u[32], const proven_byte_t v[32]);
 [[nodiscard]] bool proven_crypto_ristretto255_test_coset(const proven_byte_t s[32], const proven_byte_t z[32]);
 
+/* ---- the OPRF (RFC 9497, mode 0, ristretto255-SHA512), for OPAQUE (RFC-0085) ----
+ *
+ * The client gets F(key, input) without the server seeing the input or the client the key:
+ * client blind, server proven_crypto_ristretto255_mul(evaluated, key, blinded) - the RFC's
+ * BlindEvaluate, which refuses what is not an element - and client finalize. False means outputs of
+ * zeros. SECRET: input, blind, seed, key and output, but not the lengths. Outputs may be inputs. */
+#define PROVEN_CRYPTO_OPRF_MAX ((proven_size_t)65535)      /* bytes of an input or an info */
+
+/* `blind` is a scalar the caller draws: 64 random bytes through scalar_reduce, new each time. False
+ * for a longer input, a blind that is zero, and an input whose element is the identity (nobody knows one). */
+[[nodiscard]] bool proven_crypto_oprf_blind(proven_byte_t blinded[32], const proven_byte_t blind[32], proven_mem_view_t input);
+/* With the same input and blind. False when `evaluated` is not an element or is the identity too. */
+[[nodiscard]] bool proven_crypto_oprf_finalize(proven_byte_t out[64], proven_mem_view_t input, const proven_byte_t blind[32],
+                                               const proven_byte_t evaluated[32]);
+/* A key and its public element from a seed and a public `info`. False for a longer info. */
+[[nodiscard]] bool proven_crypto_oprf_derive_key_pair(proven_byte_t sk[32], proven_byte_t pk[32], const proven_byte_t seed[32],
+                                                      proven_mem_view_t info);
+
 /* The hash block functions tls_legacy.c's constant-time record MAC uses are public since v0.111.0:
  * proven_sha256_compress and proven_sha512_compress (hash.h), proven_sha1_compress and
  * proven_md5_compress (hash_legacy.h). */
