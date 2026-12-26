@@ -1,0 +1,33 @@
+/*
+ * Manual-specific additions layered on top of the shared runtime /kit/v1/doc.css
+ * (doc-standard DS-G9, DS-G12, DS-G14). Shared fonts, palette, bar, reading settings,
+ * headings, tables, code blocks, focus outlines, layout rules and print styles live in
+ * doc.css and are not repeated here.
+ */
+
+/* Reference manual paragraphs are unindented, unlike prose books. */
+main p { text-indent: 0; }
+
+/* Edition banner above the chapter title. */
+.masthead { font-size: var(--fs-small); color: var(--muted); margin-bottom: .4rem;
+  font-family: var(--ff-mono); }
+
+/* Hover-revealed heading anchor markers. */
+.anchor { color: var(--muted); text-decoration: none; opacity: 0; padding-left: .35em; font-weight: 400; }
+h1:hover .anchor, h2:hover .anchor, h3:hover .anchor, h4:hover .anchor { opacity: .7; }
+
+/* Search box and section list inside #here-panel (contract v1). */
+.here-panel .searchbox { margin: 0 0 .7rem; }
+.here-panel .searchbox .setlbl { display: block; margin-bottom: .25rem; }
+#qr { max-height: 16rem; overflow-y: auto; }
+.here-sec { margin: 0 0 .7rem; }
+.here-sec .setlbl { margin-bottom: .2rem; }
+
+/* Full contents tree on index.html. */
+nav.contents { margin: 2.4rem 0 0; }
+nav.contents h2 { font-size: 1.05rem; margin: 1.6rem 0 .3rem; border: 0; padding: 0; }
+nav.contents h2 a { text-decoration: none; }
+nav.contents ul { margin: .2rem 0 0; padding-left: 1.1rem; }
+nav.contents li { margin: .15rem 0; }
+nav.contents li a { color: var(--fg); text-decoration: none; }
+nav.contents li a:hover { color: var(--link); text-decoration: underline; }
