@@ -2,6 +2,8 @@
 #include "proven_internal_crypto.h"
 #include "proven/hash.h"
 #include "proven/sha2.h"
+#include "../platform/proven_sys_field.h"
+#include "../platform/proven_sys_mp.h"
 
 /* Curve25519: the field, X25519, Ed25519 and ristretto255.
  *
@@ -321,10 +323,81 @@ static void wipe(void *p, proven_size_t n) { proven_mem_wipe((proven_mem_mut_t){
 
 /* ---- X25519 ---- */
 
-bool proven_crypto_x25519(proven_byte_t out[32], const proven_byte_t scalar[32], const proven_byte_t u[32]) {
-    proven_byte_t k[32];
-    for (int i = 0; i < 32; ++i) k[i] = scalar[i];
-    k[0] &= 248; k[31] &= 127; k[31] |= 64;
+#if PROVEN_SYS_FIELD && PROVEN_CRYPTO_MP_LIMB_BITS == 64
+
+static bool g_25519_no_asm;                      /* tests: the C code where the assembly would be used */
+bool proven_crypto_25519_force_c_(bool on) { g_25519_no_asm = on; return proven_sys_mp_available(); }
+static bool x25519_has_asm(void) { return !g_25519_no_asm && proven_sys_mp_available(); }
+
+/* The whole exchange on the assembly's field: its ladder, then X / Z by the chain of fe_invert.
+ * k is clamped. */
+static void x25519_asm(proven_byte_t out[32], const proven_byte_t k[32], const proven_byte_t u[32]) {
+    enum { X, Z, Z11, A, B, C, NUMBERS };
+    proven_u64 v[4 * NUMBERS], point[4];
+#define SQN(o, a, n) proven_sys_25519_sqr_n(v + 4 * (o), v + 4 * (a), n)
+#define MUL(o, a, b) proven_sys_25519_mul(v + 4 * (o), v + 4 * (a), v + 4 * (b))
+    for (int i = 0; i < 4; ++i) {
+        point[i] = 0;
+        for (int b = 0; b < 8; ++b) point[i] |= (proven_u64)u[8 * i + b] << (8 * b);
+    }
+    point[3] &= ~(proven_u64)0 >> 1;             /* the 256th bit is not part of the number */
+    proven_sys_x25519_ladder(v, k, point);       /* X and Z */
+    SQN(A, Z, 1); SQN(B, A, 2); MUL(B, Z, B);    /* 2; 9 */
+    MUL(Z11, A, B); SQN(C, Z11, 1);              /* 11; 22 */
+    MUL(B, B, C);                                /* 2^5 - 1 */
+    SQN(C, B, 5); MUL(B, C, B);                  /* 2^10 - 1 */
+    SQN(C, B, 10); MUL(C, C, B);                 /* 2^20 - 1 */
+    SQN(A, C, 20); MUL(C, A, C);                 /* 2^40 - 1 */
+    SQN(C, C, 10); MUL(B, C, B);                 /* 2^50 - 1 */
+    SQN(C, B, 50); MUL(C, C, B);                 /* 2^100 - 1 */
+    SQN(A, C, 100); MUL(C, A, C);                /* 2^200 - 1 */
+    SQN(C, C, 50); MUL(C, C, B);                 /* 2^250 - 1 */
+    SQN(C, C, 5); MUL(C, C, Z11);                /* 2^255 - 21 = p - 2 */
+    MUL(X, X, C);
+#undef SQN
+#undef MUL
+    /* Below 2^256, not below p: the 256th bit is worth 19, and fe_tobytes does the rest. */
+    proven_byte_t bytes[32];
+    for (int i = 0; i < 32; ++i) bytes[i] = (proven_byte_t)(v[i / 8] >> (8 * (i % 8)));
+    fe_t x;
+    fe_frombytes(x, bytes);
+    x[0] += 19 * (v[3] >> 63);
+    fe_tobytes(out, x);
+    wipe(v, sizeof v); wipe(bytes, sizeof bytes); wipe(x, sizeof x);
+}
+
+/* 256 bits, any of them, into a carried element */
+static void x25519_test_load(fe_t h, const proven_u64 w[4]) {
+    proven_byte_t bytes[32];
+    for (int i = 0; i < 32; ++i) bytes[i] = (proven_byte_t)(w[i / 8] >> (8 * (i % 8)));
+    fe_frombytes(h, bytes);
+    h[0] += 19 * (w[3] >> 63);
+    fe_carry(h);
+}
+
+int proven_crypto_25519_test_asm(const proven_u64 a[4], const proven_u64 b[4]) {
+    if (!proven_sys_mp_available()) return -1;
+    proven_u64 o[4];
+    fe_t x, y, want, got;
+    x25519_test_load(x, a); x25519_test_load(y, b);
+    proven_sys_25519_mul(o, a, b); x25519_test_load(got, o); fe_mul(want, x, y);
+    bool same = fe_equal(got, want);
+    for (int n = 1; n < 4; ++n) {
+        proven_sys_25519_sqr_n(o, a, (proven_size_t)n); x25519_test_load(got, o); fe_sqn(want, x, n);
+        same = same && fe_equal(got, want);
+    }
+    return same;
+}
+
+#else
+int proven_crypto_25519_test_asm(const proven_u64 a[4], const proven_u64 b[4]) { (void)a; (void)b; return -1; }
+bool proven_crypto_25519_force_c_(bool on) { (void)on; return false; }
+static bool x25519_has_asm(void) { return false; }
+static void x25519_asm(proven_byte_t out[32], const proven_byte_t k[32], const proven_byte_t u[32]) { (void)out; (void)k; (void)u; }
+#endif
+
+/* The exchange in C. k is clamped. */
+static void x25519_c(proven_byte_t out[32], const proven_byte_t k[32], const proven_byte_t u[32]) {
     fe_t x1, x2, z2, x3, z3, a, aa, b, bb, e, c, d, da, cb, t;
     fe_frombytes(x1, u);
     fe_one(x2); fe_zero(z2); fe_copy(x3, x1); fe_one(z3);
@@ -348,11 +421,20 @@ bool proven_crypto_x25519(proven_byte_t out[32], const proven_byte_t scalar[32],
     fe_invert(z2, z2);
     fe_mul(x2, x2, z2);
     fe_tobytes(out, x2);
-    proven_byte_t acc = 0;
-    for (int i = 0; i < 32; ++i) acc |= out[i];
-    wipe(k, sizeof k); wipe(x2, sizeof(fe_t)); wipe(z2, sizeof(fe_t)); wipe(x3, sizeof(fe_t)); wipe(z3, sizeof(fe_t));
+    wipe(x2, sizeof(fe_t)); wipe(z2, sizeof(fe_t)); wipe(x3, sizeof(fe_t)); wipe(z3, sizeof(fe_t));
     wipe(a, sizeof(fe_t)); wipe(b, sizeof(fe_t)); wipe(aa, sizeof(fe_t)); wipe(bb, sizeof(fe_t)); wipe(e, sizeof(fe_t));
     wipe(c, sizeof(fe_t)); wipe(d, sizeof(fe_t)); wipe(da, sizeof(fe_t)); wipe(cb, sizeof(fe_t)); wipe(t, sizeof(fe_t));
+}
+
+bool proven_crypto_x25519(proven_byte_t out[32], const proven_byte_t scalar[32], const proven_byte_t u[32]) {
+    proven_byte_t k[32];
+    for (int i = 0; i < 32; ++i) k[i] = scalar[i];
+    k[0] &= 248; k[31] &= 127; k[31] |= 64;
+    if (x25519_has_asm()) x25519_asm(out, k, u);
+    else x25519_c(out, k, u);
+    wipe(k, sizeof k);
+    proven_byte_t acc = 0;
+    for (int i = 0; i < 32; ++i) acc |= out[i];
     /* Whether the shared value is zero is revealed, as it must be: the exchange is refused. */
     bool nonzero = acc != 0;
     PROVEN_CT_PUBLIC(&nonzero, sizeof nonzero);

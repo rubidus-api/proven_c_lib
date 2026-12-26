@@ -77,6 +77,10 @@ For each library the project needs, add its `include` directory to the include p
 its `src/*.c` and `platform/*.c` with the base sources. Link flags are unchanged (`-pthread` on
 POSIX; on Windows `-lbcrypt` and `-lcrypt32`, and `-lws2_32` for the network library).
 
+On x86-64, P-256 and RSA signatures are about twice as fast, and X25519 1.3 times, with the three
+assembly files of proven_crypto: add `crypto/platform/*.S` to the sources and `-DPROVEN_CRYPTO_ASM=1` to the flags
+(GCC or Clang; in CMake, `enable_language(ASM)`). Without them the C code does the same work.
+
 Examples, with the copy at `vendor/proven` and all four libraries:
 
 ```sh

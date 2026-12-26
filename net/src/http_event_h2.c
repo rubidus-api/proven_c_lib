@@ -4,6 +4,7 @@
 #include "proven_internal_http_event.h"
 #include "proven_internal_http_coding.h"
 #include "proven_internal_h2.h"
+#include "proven_internal_http_priority.h"
 #include "proven_internal_net.h"
 
 #if !defined(PROVEN_FREESTANDING) && !defined(PROVEN_NO_NET)
@@ -81,13 +82,28 @@ static proven_u64 h2_lent_sum(proven_mem_view_t m) {
 
 typedef struct h2s {
     proven_ev_head_t h;                       /* first: what http_event.c reads */
+    /* What d_next reads of every stream each time it chooses, together: one line of the cache. */
+    struct h2s *next;
+    proven_size_t out_len, out_off;
+    proven_u32 id;
+    proven_u32 mark;                   /* the driver's round in which this stream had a turn and could not move */
+    proven_u32 served;                 /* when its last turn ended (h2d_t.serial): the incremental ones take turns by it */
+    proven_u32 turn;                   /* bytes moved in the turn it is having: a turn cut short for want of room goes on */
+    proven_u8 urgency;                 /* RFC 9218: 0 first, 7 last */
+    bool incremental;                  /* ... and whether it shares its turn with others as urgent */
+    bool waits;                        /* counted in h2d_t.waiting (s_note) */
+    bool window_shut;                  /* the engine took less than it was offered: the peer's window, and only the engine knows when it opens */
+    bool end_asked;                    /* END_STREAM goes when `out` has drained */
+    bool want_writable;
+    bool tunnel;                       /* an extended CONNECT (RFC 8441): what follows the head is a protocol's, not a body */
+    bool prio_set;                     /* the priority is the handler's: what the client says later does not count */
     h2d_t *d;                          /* not to be followed once `dead` */
-    struct h2s *prev, *next;
+    struct h2s *prev;
     void *user;
     proven_byte_t *held;               /* request body that arrived while the handler had paused */
     proven_size_t held_len, held_cap;
-    proven_byte_t *out;                /* response body made and not yet taken by the engine */
-    proven_size_t out_len, out_off, out_cap;
+    proven_byte_t *out;                /* response body made and not yet taken by the engine: [out_off, out_len) */
+    proven_size_t out_cap;
     h2_lent_t *lent;                   /* `out` is lent to the engine: it may not change (s_out_own) */
     h2_lent_t *borrow;                 /* the handler's body, lent: on_done waits for it (s_finish) */
     proven_http_compressor_t_ *zip;
@@ -96,21 +112,16 @@ typedef struct h2s {
     proven_u64 max_body_bytes;
     proven_u64 content_length;
     proven_time_t body_due;            /* when a request whose body is owed has been silent too long; 0: nothing is owed, or the handler paused it */
-    proven_u32 id;
-    proven_u32 mark;                   /* the driver's round in which this stream was last looked at */
     proven_http_method_t method;
     bool active;                       /* on_request was delivered and on_done has not been */
     bool response_begun, response_ended, bodiless, paused, dead;
-    bool want_writable, compress_asked;
+    bool compress_asked;
     proven_u8 compress_coding;         /* what a response asked to be compressed would go in: identity, gzip or zstd */
     bool in_done;                      /* the request's end has arrived */
     bool has_length;
     bool body_over_limit;
     bool held_last;                    /* ... while paused: it is delivered with what is held */
-    bool end_asked;                    /* END_STREAM goes when `out` has drained */
     bool engine_done;                  /* the engine has seen this side's end already (a response with no body) */
-    bool window_shut;                  /* the engine took less than it was offered: the peer's window, and only the engine knows when it opens */
-    bool tunnel;                       /* an extended CONNECT (RFC 8441): what follows the head is a protocol's, not a body */
     bool early;                        /* its request arrived in early data (RFC-0027) */
     /* A WebSocket on this stream, once its handler accepted the extended CONNECT: its object,
      * whose first member is its operations (proven_internal_http_event.h), and its timer. Null
@@ -129,9 +140,13 @@ struct h2d {
     proven_http_event_server_t *server;
     proven_h2_conn_t *engine;
     proven_h2s_t *streams;
-    proven_h2s_t *turn;                       /* the stream whose output was moved last in a round: the next round goes on behind it */
+    proven_u32 serial;                 /* turns given so far */
+    proven_u32 waiting;                /* streams that hold output, or whose handler was refused: nobody can be ahead of anybody while it is 0 */
     proven_size_t share;               /* while `sharing`: how much more the stream whose turn it is may move */
     bool sharing;
+    bool shared_last;                  /* the last turn went to an incremental stream: one that is not is next, if both wait */
+    bool turn_shares;                  /* the kind of what moved last, */
+    proven_u32 kind_turn;              /* ... and the bytes its kind has moved in the turn it is having: the two kinds share by bytes too */
     proven_size_t stream_count;
     proven_u32 depth, round;
     bool dead;                         /* the transport is gone, or was let go of */
@@ -274,7 +289,7 @@ static void s_finish(proven_h2s_t *s, proven_err_t why) {
     h2d_t *d = s->d;
     s_enter(s);
     s->dead = true;
-    if (d->turn == s) d->turn = s->prev;
+    if (s->waits) { s->waits = false; d->waiting--; }
     if (s->prev) s->prev->next = s->next;
     else d->streams = s->next;
     if (s->next) s->next->prev = s->prev;
@@ -392,10 +407,77 @@ static proven_size_t s_out_pending(const proven_h2s_t *s) { return s->out_len - 
  * alone would, and is told when it may write like any other.) */
 #define H2_TURN_BYTES ((proven_size_t)65536)
 
+/* What the system may hold of a connection's output unsent, while responses go by priority: these
+ * bytes have left our hands, and an urgent response waits behind them. Left to itself Linux takes a
+ * megabyte and more before the first of it is sent (measured: RFC-0087). */
+#define H2_UNSENT_MAX 131072u
+
 static proven_size_t d_room(const h2d_t *d) {
     const proven_size_t held = proven_h2_conn_pending_bytes_(d->engine), bound = d->server->cfg.max_buffered_output;
     const proven_size_t room = held < bound ? bound - held : 0;
     return d->sharing && d->share < room ? d->share : room;
+}
+
+/* Keep `waiting` true to what a stream holds. After anything that may have changed it. */
+static void s_note(proven_h2s_t *s) {
+    if (s->dead) return;
+    const bool waits = s_out_pending(s) > 0 || (s->want_writable && !s->raw);
+    if (waits == s->waits) return;
+    s->waits = waits;
+    if (waits) s->d->waiting++;
+    else s->d->waiting--;
+}
+
+/* A stream that is a pipe for another protocol: it always has a share of the line, however
+ * urgent the responses beside it are (RFC 9218, section 10.1). */
+static bool s_is_tunnel(const proven_h2s_t *s) { return s->tunnel; }
+
+/* Whether another stream's output goes before this one's (RFC 9218, section 10): a more urgent
+ * one, or one as urgent and older when neither is incremental. One that cannot be sent - its
+ * window is shut - is ahead of nobody. */
+static bool s_outranked(const proven_h2s_t *s) {
+    const h2d_t *d = s->d;
+    if (d->waiting == 0 || (d->waiting == 1 && s->waits) || s_is_tunnel(s)) return false;
+    for (const proven_h2s_t *t = d->streams; t; t = t->next) {
+        if (t == s || !t->waits || t->window_shut || s_is_tunnel(t)) continue;
+        if (t->urgency < s->urgency || (t->urgency == s->urgency && !t->incremental && !s->incremental && t->id < s->id)) return true;
+    }
+    return false;
+}
+
+/* Of two that share: whether `a` was served before `b`. (Turns are counted in 32 bits: only the
+ * difference is looked at.) */
+static bool s_longer_ago(const proven_h2s_t *a, const proven_h2s_t *b) {
+    return a->served != b->served ? (proven_i32)(a->served - b->served) < 0 : a->id < b->id;
+}
+
+/* The stream whose turn it is, or null: of those that can use one, and have not tried in vain
+ * this round. An end with nothing before it takes no room and goes at once. Then the most
+ * urgent; among those the oldest that is not incremental, until it is done, or the incremental
+ * one served longest ago - a turn to each kind alternately when both wait. A tunnel is among
+ * the incremental ones whatever is the most urgent. */
+static proven_h2s_t *d_next(const h2d_t *d) {
+    const bool room = d_room(d) > 0;
+    proven_h2s_t *whole = (void *)0, *shared = (void *)0, *tunnel = (void *)0;
+    proven_u8 best = 8;
+    for (proven_h2s_t *s = d->streams; s; s = s->next) {
+        const bool holds = s_out_pending(s) > 0;
+        if (s->mark == d->round || s->window_shut || !(holds || s->end_asked || s->want_writable)) continue;
+        if (s->end_asked && !holds) return s;
+        if (!room) continue;
+        if (s->urgency < best) { best = s->urgency; whole = shared = (void *)0; }
+        if (s_is_tunnel(s)) {
+            if (!tunnel || s_longer_ago(s, tunnel)) tunnel = s;
+        } else if (s->urgency > best) {
+            continue;
+        } else if (s->incremental) {
+            if (!shared || s_longer_ago(s, shared)) shared = s;
+        } else if (!whole || s->id < whole->id) {
+            whole = s;
+        }
+    }
+    if (tunnel && (!shared || s_longer_ago(tunnel, shared))) shared = tunnel;
+    return whole && (!shared || d->shared_last) ? whole : shared;
 }
 
 /* Move what a stream has made towards the engine; send its end when all of it has gone; tell
@@ -448,12 +530,22 @@ static void s_push(proven_h2s_t *s) {
                 proven_http_event_raw_again_(d->conn);
             } else {
                 s->want_writable = false;
+                s_note(s);
                 if (s->raw) (*(const proven_http_event_raw_ops_t *const *)s->raw)->on_progress(s->raw);
                 else if (sv->cfg.on.on_writable) sv->cfg.on.on_writable(sv->cfg.ctx, (proven_http_stream_t *)(void *)s);
             }
         }
     }
+    s_note(s);
     s_leave(s);
+}
+
+/* The same from a call of the handler's: only if nothing goes before it. What stays is taken up
+ * by the round (d_pump), in its turn. */
+static void s_push_in_turn(proven_h2s_t *s) {
+    s->mark = 0;                                   /* it has something new: worth another look in the round now on */
+    s_note(s);
+    if (s_out_pending(s) == 0 || !s_outranked(s)) s_push(s);
 }
 
 // -----------------------------------------------------------------------------
@@ -464,6 +556,20 @@ static void s_push(proven_h2s_t *s) {
 static void d_refuse(h2d_t *d, proven_u32 id, const char status[4]) {
     proven_http_header_t h[1] = { { .name = PROVEN_LIT(":status"), .value = proven_u8str_view_from_bytes(status, 3) } };
     if (proven_h2_conn_submit_response(d->engine, id, h, 1, true) != PROVEN_OK) (void)proven_h2_conn_reset(d->engine, id, PROVEN_H2_REFUSED_STREAM);
+}
+
+/* What the client says of the response's priority: a PRIORITY_UPDATE that came first, or the
+ * request's field; nothing said, the default. With `no_priorities` every stream is alike, and a
+ * tunnel is always one that shares. */
+static void s_priority(proven_h2s_t *s, const proven_h2_request_head_t *rq) {
+    proven_u8 prio = PROVEN_HTTP_PRIO_DEFAULT;
+    if (s->tunnel || s->h.server->cfg.no_priorities) {
+        prio |= PROVEN_HTTP_PRIO_INCREMENTAL;
+    } else if (!proven_h2_conn_take_priority_(s->d->engine, s->id, &prio)) {
+        prio = proven_http_priority_of_(rq->fields, rq->field_count);
+    }
+    s->urgency = prio & PROVEN_HTTP_PRIO_URGENCY;
+    s->incremental = (prio & PROVEN_HTTP_PRIO_INCREMENTAL) != 0;
 }
 
 static void d_request(h2d_t *d, const proven_h2_event_t *ev) {
@@ -536,6 +642,8 @@ static void d_request(h2d_t *d, const proven_h2_event_t *ev) {
     s->body_over_limit = false;
     s->tunnel = tunnel;
     s->early = d->early_now;
+    s->served = d->serial;                         /* behind those already waiting for a turn */
+    s_priority(s, rq);
     s_expect_body(s);
     s->active = true;
     s->next = d->streams;
@@ -617,6 +725,13 @@ static void d_body(h2d_t *d, proven_h2s_t *s, proven_mem_view_t piece, bool last
 
 static void d_event(h2d_t *d, const proven_h2_event_t *ev) {
     proven_h2s_t *s = ev->user;
+    if (ev->kind == PROVEN_H2_EVENT_PRIORITY_) {
+        if (s && !s->tunnel && !s->prio_set) {
+            s->urgency = (proven_u8)(ev->code & PROVEN_HTTP_PRIO_URGENCY);
+            s->incremental = (ev->code & PROVEN_HTTP_PRIO_INCREMENTAL) != 0;
+        }
+        return;
+    }
     switch (ev->kind) {
         case PROVEN_H2_EVENT_HEADERS: d_request(d, ev); break;
         case PROVEN_H2_EVENT_DATA:
@@ -631,7 +746,7 @@ static void d_event(h2d_t *d, const proven_h2_event_t *ev) {
             if (s) d_body(d, s, (proven_mem_view_t){ .ptr = (void *)0, .size = 0 }, true);
             break;
         case PROVEN_H2_EVENT_STREAM_RESET: if (s) { s->engine_done = true; s_finish(s, PROVEN_ERR_RESET); } break;
-        case PROVEN_H2_EVENT_STREAM_WRITABLE: if (s) { s->window_shut = false; s_push(s); } break;
+        case PROVEN_H2_EVENT_STREAM_WRITABLE: if (s) { s->window_shut = false; s->mark = 0; } break;      /* the round gives it its turn: every caller goes on to one */
         case PROVEN_H2_EVENT_CLOSED:
             d->over = true;
             d_end_streams(d, PROVEN_ERR_RESET);
@@ -736,32 +851,33 @@ static void d_pump(h2d_t *d) {
             if (d->dead) break;
         }
         if (d->dead) break;
-        /* And what this driver itself held back for the output bound: each stream that holds
-         * some has a turn of H2_TURN_BYTES, beginning behind the one that had the last turn.
-         * (From the list's head every time, the newest streams took all the room there was
-         * and an older one waited for as long as they had something to send.) A handler's
-         * callback may end any stream, so the list is searched again after each. */
-        d->round++;
-        for (bool again = true; again && !d->dead;) {
-            again = false;
-            proven_h2s_t *const first = d->turn && d->turn->next ? d->turn->next : d->streams;
-            for (proven_h2s_t *s = first; s; ) {
-                proven_h2s_t *const after = s->next ? s->next : d->streams;
-                if (!(s->mark == d->round || s->window_shut || !(s_out_pending(s) > 0 || s->end_asked || s->want_writable))) {
-                    s->mark = d->round;
-                    if (!(d_room(d) == 0 && !(s->end_asked && s_out_pending(s) == 0))) {
-                        const proven_size_t before = proven_h2_conn_pending_bytes_(d->engine);
-                        d->turn = s;
-                        d->sharing = true; d->share = H2_TURN_BYTES;
-                        s_push(s);
-                        d->sharing = false;
-                        if (!d->dead && proven_h2_conn_pending_bytes_(d->engine) != before) progress = true;
-                        again = true;
-                        break;
-                    }
-                }
-                s = after == first ? (void *)0 : after;
+        /* And what this driver itself held back for the output bound, or because something
+         * went before it: turns of at most H2_TURN_BYTES, each to the stream d_next names. A
+         * handler's callback may end any stream, so the list is searched again after each. One
+         * that had a turn and moved nothing has no other this round. */
+        if (++d->round == 0) d->round = 1;                 /* a stream's `mark` of 0 is none */
+        for (proven_h2s_t *s; !d->dead && (s = d_next(d)) != (void *)0;) {
+            const proven_size_t before = proven_h2_conn_pending_bytes_(d->engine);
+            const bool shares = s->incremental || s_is_tunnel(s);
+            const proven_u32 kind = d->turn_shares == shares ? d->kind_turn : 0;
+            s->mark = d->round;
+            s_enter(s);
+            d->sharing = true; d->share = H2_TURN_BYTES - (shares ? s->turn : kind);
+            s_push(s);
+            d->sharing = false;
+            const proven_size_t after = d->dead ? before : proven_h2_conn_pending_bytes_(d->engine);
+            if (after != before) {
+                /* Turns are of bytes, not of times: how much the engine had room for is chance. */
+                const proven_size_t moved = after > before ? after - before : 0;
+                progress = true;
+                s->mark = 0;
+                d->turn_shares = shares;
+                if (moved >= H2_TURN_BYTES - kind) { d->kind_turn = 0; d->shared_last = shares; }
+                else d->kind_turn = kind + (proven_u32)moved;
+                if (shares && moved >= H2_TURN_BYTES - s->turn) { s->turn = 0; s->served = ++d->serial; }
+                else if (shares) s->turn += (proven_u32)moved;
             }
+            s_leave(s);
         }
         if (d->dead || !progress || yielded) break;
     }
@@ -1002,6 +1118,12 @@ proven_err_t proven_http_event_h2_take_(proven_http_stream_t *conn) {
     if (sv->cfg.http2_window_bytes == 0) proven_h2_conn_grow_(d->engine, 16384, 24576, h2_now_us);
     if (sv->window_now) proven_h2_conn_cap_window_(d->engine, sv->window_now);   /* proven_http_event_server_set_window */
     proven_h2_conn_heads_past_bound_(d->engine);
+    if (!sv->cfg.no_priorities && !proven_h2_conn_priorities_(d->engine)) {
+        proven_h2_conn_destroy(d->engine);
+        sv->alloc.free_fn(sv->alloc.ctx, d);
+        return PROVEN_ERR_NOMEM;
+    }
+    if (!sv->cfg.no_priorities) (void)proven_net_conn_set_unsent_max_(&conn->sock, H2_UNSENT_MAX);   /* where the system can; without it only the wait is longer */
     d->ops = &h2_ops;
     d->conn = conn;
     d->server = sv;
@@ -1186,11 +1308,13 @@ proven_result_size_t proven_http_event_h2_write_(proven_http_stream_t *stream, p
     bool alive = true;
     for (int tries = 0; alive && done < data.size && tries < 2;) {
         /* What this stream made earlier goes first; while any of that waits, nothing new is taken. */
-        if (s_out_pending(s) > 0) { s_push(s); if (s->dead) { alive = false; break; } }
-        proven_size_t room = s_out_pending(s) > 0 ? 0 : d_room(d);
+        if (s_out_pending(s) > 0) { s_push_in_turn(s); if (s->dead) { alive = false; break; } }
+        proven_size_t room = s_out_pending(s) > 0 || s_outranked(s) ? 0 : d_room(d);
         if (room == 0) {
-            /* A refusal must mean that the client is not taking more: look once more after
-             * offering what is queued to the transport. */
+            /* A refusal must mean that the client is not taking more, or is still being sent
+             * what goes before this: look once more after offering what is queued to the
+             * transport. on_writable follows it: d_next comes to this stream when those before
+             * it are done, or cannot go on. */
             tries++;
             d_pump(d);
             if (s->dead) alive = false;
@@ -1205,14 +1329,16 @@ proven_result_size_t proven_http_event_h2_write_(proven_http_stream_t *stream, p
             if (r.err != PROVEN_OK) { s_finish(s, PROVEN_ERR_RESET); alive = false; break; }
             s->window_shut = r.value < n;                  /* the peer's window: on_writable then waits for the engine's word */
             n = r.value;
+            if (d->sharing) d->share -= n < d->share ? n : d->share;      /* written from on_writable: of the turn, like the rest */
             if (s->window_shut) { if (s->response_left != PROVEN_HTTP_EVENT_LENGTH_UNKNOWN) s->response_left -= n; done += n; break; }
         }
         if (s->response_left != PROVEN_HTTP_EVENT_LENGTH_UNKNOWN) s->response_left -= n;
         done += n;
     }
     if (alive && !s->dead) {
-        if (s_out_pending(s) > 0) s_push(s);
-        if (!s->dead && done < data.size) s->want_writable = true;
+        if (s_out_pending(s) > 0) s_push_in_turn(s);
+        if (!s->dead && done < data.size) { s->want_writable = true; s->mark = 0; }
+        s_note(s);
     }
     d_pump(d);
     alive = alive && !s->dead;                     /* after the pump, which may end the stream */
@@ -1231,6 +1357,8 @@ proven_err_t proven_http_event_h2_flush_(proven_http_stream_t *stream) {
     d_enter(d);
     d->calls++;
     if (!s_zip(s, (void *)0, 0, PROVEN_DEFLATE_FLUSH_SYNC)) s_reset(s, PROVEN_H2_INTERNAL_ERROR, PROVEN_ERR_NOMEM);
+    s->mark = 0;
+    s_note(s);
     d_pump(d);
     const bool alive = !s->dead;
     d->calls--;
@@ -1272,7 +1400,7 @@ proven_err_t proven_http_event_h2_end_(proven_http_stream_t *stream, const prove
         }
         if (!s->dead) {
             s->end_asked = true;
-            s_push(s);                             /* the end goes with, or after, what is queued */
+            s_push_in_turn(s);                     /* the end goes with, or after, what is queued */
         }
     }
     d_pump(d);
@@ -1329,7 +1457,7 @@ static proven_err_t h2_respond(proven_http_stream_t *stream, proven_u16 status, 
             /* Offered only as far as the bound on body bytes: the engine's own bound is twice
              * that, and the other half is for heads - another stream's response must be able
              * to begin while this one's body waits. */
-            const proven_size_t room = d_room(d);
+            const proven_size_t room = s_outranked(s) ? 0 : d_room(d);
             const proven_mem_view_t now = { .ptr = body.ptr, .size = body.size < room ? body.size : room };
             proven_result_size_t r = now.size == body.size ? proven_h2_conn_send_data(d->engine, s->id, body, true)
                                    : now.size > 0 ? proven_h2_conn_send_data(d->engine, s->id, now, false)
@@ -1338,7 +1466,7 @@ static proven_err_t h2_respond(proven_http_stream_t *stream, proven_u16 status, 
             else if (r.value == body.size) s->engine_done = true;
             else if (!s_out_own(s) || !h2_append(sv->alloc, &s->out, &s->out_len, &s->out_cap, body.ptr + r.value, body.size - r.value)) { s_reset(s, PROVEN_H2_INTERNAL_ERROR, PROVEN_ERR_NOMEM); e = PROVEN_ERR_NOMEM; }
         }
-        if (!s->dead) s_push(s);
+        if (!s->dead) s_push_in_turn(s);
     }
     if (packed) sv->alloc.free_fn(sv->alloc.ctx, packed);
     d_pump(d);
@@ -1520,7 +1648,7 @@ bool proven_http_event_h2_raw_send_(proven_http_stream_t *stream, proven_mem_vie
     /* Both parts are queued together, so that a frame's header and payload stay in order. */
     const bool ok = s_out_own(s) && h2_append(al, &s->out, &s->out_len, &s->out_cap, a.ptr, a.size) && h2_append(al, &s->out, &s->out_len, &s->out_cap, b.ptr, b.size);
     if (!ok) s_reset(s, PROVEN_H2_INTERNAL_ERROR, PROVEN_ERR_NOMEM);
-    else s_push(s);
+    else s_push_in_turn(s);
     d_pump(d);
     const bool alive = ok && !s->dead;
     d->calls--;
@@ -1624,6 +1752,21 @@ void proven_http_event_h2_set_max_streams_(proven_http_event_server_t *sv, prove
         d_pump(d);
         d_leave(d);
     }
+}
+
+proven_http_priority_t proven_http_event_h2_priority_(const proven_http_stream_t *stream) {
+    const proven_h2s_t *s = h2s_of_const(stream);
+    return (proven_http_priority_t){ .urgency = s->urgency, .incremental = s->incremental };
+}
+
+proven_err_t proven_http_event_h2_set_priority_(proven_http_stream_t *stream, proven_http_priority_t priority) {
+    proven_h2s_t *s = h2s_of(stream);
+    if (s->dead) return PROVEN_ERR_INVALID_STATE;
+    if (s->h.server->cfg.no_priorities || s->tunnel) return PROVEN_OK;
+    s->urgency = priority.urgency;
+    s->incremental = priority.incremental;
+    s->prio_set = true;
+    return PROVEN_OK;
 }
 
 bool proven_http_event_h2_early_(const proven_http_stream_t *stream) {

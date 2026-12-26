@@ -3,6 +3,7 @@
 #include "proven/bit.h"
 #include "proven/hpack.h"
 #include "proven_internal_h2.h"
+#include "proven_internal_http_priority.h"
 #include "../platform/proven_sys_net_mem.h"
 
 /*
@@ -58,6 +59,11 @@ typedef enum { RS_PREFACE = 0, RS_HDR, RS_FIXED, RS_DATA, RS_BLOCK, RS_SKIP, RS_
 
 /* How much of a GOAWAY frame's debug text is kept for the event. */
 #define H2C_TEXT_KEEP 256u
+/* PRIORITY_UPDATE frames for streams not open yet: the most kept, whatever number of streams
+ * is allowed (RFC 9218 section 7 leaves the bound to this side). */
+#define H2C_PRIO_KEEP 256u
+
+typedef struct { proven_u32 id, prio; } proven_h2c_prio_t;
 
 /* A payload lent to the engine (RFC-0053): it is sent after out[at - 1], and before out[at]. */
 typedef struct {
@@ -67,12 +73,15 @@ typedef struct {
 } proven_h2c_seg_t;
 
 /* What few connections need, apart so that every connection stays 400 bytes: the peer's GOAWAY
- * text and the lent payloads waiting, in order, seg[seg_head .. seg_count). */
+ * text (and, while one is read, a PRIORITY_UPDATE's), the lent payloads waiting, in order,
+ * seg[seg_head .. seg_count), and the priorities of streams to come. */
 typedef struct {
     proven_byte_t text[H2C_TEXT_KEEP];
     proven_u32 text_len;                   /* how much of `text` the last GOAWAY filled */
     proven_h2c_seg_t *seg;
     proven_size_t seg_head, seg_count, seg_cap, seg_bytes;
+    proven_h2c_prio_t *prio;               /* what PRIORITY_UPDATE said of streams still idle */
+    proven_u32 prio_count, prio_cap;
 } proven_h2c_aux_t;
 
 struct proven_h2_conn {
@@ -141,6 +150,7 @@ struct proven_h2_conn {
     bool hbuf_lent : 1;                    /* hbuf is the caller's, and stays */
     bool self_dep : 1;                     /* the block being read came with a priority that names its own stream */
     bool sweep_goaway : 1, sweep_writable : 1;
+    bool priorities : 1;                   /* proven_h2_conn_priorities_: PRIORITY_UPDATE is read */
     bool heads_free : 1;                   /* proven_h2_conn_heads_past_bound_: a response head is not refused for the output bound */
     proven_u32 sweep_at;                   /* where the search for a stream that may send again goes on from: each in its turn */
     /* Windows that grow while they are read (RFC-0019 section 10; proven_h2_conn_grow_): the caps in
@@ -864,6 +874,66 @@ static void h2c_goaway_event(proven_h2_conn_t *c, proven_h2_event_t *ev) {
                                .data = { .ptr = c->aux && c->aux->text_len > 0 ? c->aux->text : (void *)0, .size = c->aux ? c->aux->text_len : 0 } };
 }
 
+/* The priorities kept for streams that are no longer to come go. How many are left. */
+static proven_u32 h2c_prio_sweep(proven_h2_conn_t *c) {
+    proven_h2c_aux_t *x = c->aux;
+    if (!x) return 0;
+    proven_u32 n = 0;
+    for (proven_u32 i = 0; i < x->prio_count; i++)
+        if (x->prio[i].id > c->last_peer_id) x->prio[n++] = x->prio[i];
+    return x->prio_count = n;
+}
+
+static proven_h2c_prio_t *h2c_prio_find(const proven_h2_conn_t *c, proven_u32 id) {
+    for (proven_u32 i = 0; c->aux && i < c->aux->prio_count; i++)
+        if (c->aux->prio[i].id == id) return &c->aux->prio[i];
+    return (void *)0;
+}
+
+/* A PRIORITY_UPDATE's stream is known (RFC 9218 section 7.1); its text is still to come. */
+static void h2c_prio_id(proven_h2_conn_t *c, proven_u32 id) {
+    if (id == 0) { h2c_fail(c, PROVEN_H2_PROTOCOL_ERROR); return; }
+    if ((id & 1u) == 0) { h2c_fail(c, PROVEN_H2_PROTOCOL_ERROR); return; }       /* a push stream, and this side never opens one */
+    c->cur = id;
+    /* Idle streams given a priority, with the active ones, stay under the limit on streams -
+     * once the client can know what that is. */
+    if (c->settings_acked && h2c_is_idle(c, id)) {
+        const proven_u32 kept = h2c_prio_sweep(c), limit = c->acked_streams > c->adv_streams ? (proven_u32)c->acked_streams : (proven_u32)c->adv_streams;
+        if (!h2c_prio_find(c, id) && (proven_u64)kept + c->stream_count + 1 > limit) h2c_fail(c, PROVEN_H2_PROTOCOL_ERROR);
+    }
+}
+
+/* And its text has been read. One that does not parse, or is longer than any that means
+ * something, is dropped: it is a hint, not worth the connection. */
+static void h2c_prio_text(proven_h2_conn_t *c, proven_mem_view_t text, proven_h2_event_t *ev) {
+    proven_u8 prio = PROVEN_HTTP_PRIO_DEFAULT;                                    /* the frame says all of it: what it leaves out is the default */
+    if (!proven_http_priority_read_(text, &prio)) return;
+    proven_h2c_stream_t *s = h2c_find(c, c->cur);
+    if (s) {
+        h2c_event_stream(ev, PROVEN_H2_EVENT_PRIORITY_, s);
+        ev->code = prio;
+        return;
+    }
+    if (!h2c_is_idle(c, c->cur)) return;                                          /* it has ended */
+    proven_h2c_prio_t *e = h2c_prio_find(c, c->cur);
+    if (e) { e->prio = prio; return; }
+    proven_h2c_aux_t *x = h2c_aux(c);
+    if (!x) return;
+    if (x->prio_count == x->prio_cap) {
+        if (h2c_prio_sweep(c) == x->prio_cap) {
+            if (x->prio_cap >= H2C_PRIO_KEEP) return;
+            const proven_u32 cap = x->prio_cap ? x->prio_cap * 2 : 8;
+            proven_result_mem_mut_t m = x->prio
+                ? c->alloc.realloc_fn(c->alloc.ctx, x->prio, x->prio_cap * sizeof *x->prio, cap * sizeof *x->prio, alignof(proven_h2c_prio_t))
+                : c->alloc.alloc_fn(c->alloc.ctx, cap * sizeof *x->prio, alignof(proven_h2c_prio_t));
+            if (m.err != PROVEN_OK) return;
+            x->prio = (proven_h2c_prio_t *)(void *)m.value.ptr;
+            x->prio_cap = cap;
+        }
+    }
+    x->prio[x->prio_count++] = (proven_h2c_prio_t){ .id = c->cur, .prio = prio };
+}
+
 /* A frame header has been read. */
 static void h2c_on_header(proven_h2_conn_t *c, proven_h2_event_t *ev) {
     const proven_h2_frame_t f = c->f;
@@ -958,6 +1028,13 @@ static void h2c_on_header(proven_h2_conn_t *c, proven_h2_event_t *ev) {
             return;
         case PROVEN_H2_PRIORITY:
             h2c_to_fixed(c, 5);
+            return;
+        case PROVEN_H2_PRIORITY_UPDATE:
+            if (!c->server) { h2c_fail(c, PROVEN_H2_PROTOCOL_ERROR); return; }    /* RFC 9218, section 7.1: only a client sends it */
+            if (!c->priorities) { h2c_to_skip(c, f.length); return; }
+            if (f.stream_id != 0) { h2c_fail(c, PROVEN_H2_PROTOCOL_ERROR); return; }
+            if (f.length < 4) { h2c_fail(c, PROVEN_H2_FRAME_SIZE_ERROR); return; }
+            h2c_to_fixed(c, 4);
             return;
         default:
             /* Every type this side does not know. */
@@ -1059,6 +1136,19 @@ static void h2c_on_fixed(proven_h2_conn_t *c, proven_h2_event_t *ev) {
             h2c_to_skip(c, 0);
             if ((proven_load_u32_be(b) & 0x7fffffffu) == f.stream_id) h2c_stream_fault(c, f.stream_id, h2c_find(c, f.stream_id), PROVEN_H2_PROTOCOL_ERROR, false, ev);
             return;
+        case PROVEN_H2_PRIORITY_UPDATE: {
+            const proven_u32 n = f.length - 4;
+            h2c_to_skip(c, n);
+            h2c_prio_id(c, proven_load_u32_be(b) & 0x7fffffffu);
+            if (c->closed || n > H2C_TEXT_KEEP) return;
+            if (n == 0) { h2c_prio_text(c, (proven_mem_view_t){ .ptr = (void *)0, .size = 0 }, ev); return; }
+            if (!h2c_aux(c)) return;
+            c->aux->text_len = 0;
+            c->content_left = n;
+            c->pad_left = 0;
+            c->rs = RS_TEXT;
+            return;
+        }
         case PROVEN_H2_PING:
             h2c_to_skip(c, 0);
             if ((f.flags & PROVEN_H2_FLAG_ACK) == 0) { h2c_q_empty(c, PROVEN_H2_PING, PROVEN_H2_FLAG_ACK, b, 8); return; }
@@ -1226,7 +1316,12 @@ static proven_err_t h2c_read(proven_h2_conn_t *c, proven_mem_view_t in, proven_s
                 *used += n;
                 if (c->content_left > 0) return PROVEN_OK;
                 c->rs = RS_SKIP;                               /* what is not kept; pad_left was set with the state */
-                h2c_goaway_event(c, ev);
+                if (c->f.type == PROVEN_H2_PRIORITY_UPDATE) {
+                    h2c_prio_text(c, (proven_mem_view_t){ .ptr = c->aux->text, .size = c->aux->text_len }, ev);
+                    c->aux->text_len = 0;
+                } else {
+                    h2c_goaway_event(c, ev);
+                }
                 break;
             }
             case RS_SKIP: {
@@ -1323,6 +1418,7 @@ void proven_h2_conn_destroy(proven_h2_conn_t *c) {
             if (g.size > 0) g.lend->returned(g.lend, g.size);
         }
         h2c_free(c, c->aux->seg);
+        h2c_free(c, c->aux->prio);
         h2c_free(c, c->aux);
     }
     if (!c->hbuf_lent) h2c_free(c, c->hbuf);
@@ -1751,6 +1847,32 @@ void proven_h2_conn_stream_set_user(proven_h2_conn_t *c, proven_u32 stream_id, v
 void *proven_h2_conn_stream_user(const proven_h2_conn_t *c, proven_u32 stream_id) {
     const proven_h2c_stream_t *s = c ? h2c_peek(c, stream_id) : (void *)0;
     return s ? s->user : (void *)0;
+}
+
+bool proven_h2_conn_priorities_(proven_h2_conn_t *c) {
+    if (!c || !c->server || c->priorities || c->out_off != 0) return true;
+    if (!h2c_out_reserve(c, 6)) { c->oom = false; c->closed = false; return false; }
+    /* Into the opening's SETTINGS frame, at its end: a window update may follow it. */
+    proven_byte_t *p = c->out;
+    const proven_size_t len = (proven_size_t)p[0] << 16 | (proven_size_t)p[1] << 8 | p[2], end = 9 + len;
+    h2c_move(p + end + 6, p + end, c->out_len - end);
+    p[end] = 0;
+    p[end + 1] = PROVEN_H2_SETTINGS_NO_RFC7540_PRIORITIES;
+    proven_store_u32_be(p + end + 2, 1);
+    p[0] = (proven_byte_t)((len + 6) >> 16);
+    p[1] = (proven_byte_t)((len + 6) >> 8);
+    p[2] = (proven_byte_t)(len + 6);
+    c->out_len += 6;
+    c->priorities = true;
+    return true;
+}
+
+bool proven_h2_conn_take_priority_(proven_h2_conn_t *c, proven_u32 stream_id, proven_u8 *prio) {
+    proven_h2c_prio_t *e = h2c_prio_find(c, stream_id);
+    if (!e) return false;
+    *prio = (proven_u8)e->prio;
+    *e = c->aux->prio[--c->aux->prio_count];
+    return true;
 }
 
 /* For the event-driven server (declared in proven_internal_http_event.h): a response head is

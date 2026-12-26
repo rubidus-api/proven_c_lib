@@ -1,5 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/sha2.h"
+#include "proven_internal_crypto.h"
+#ifndef PROVEN_FREESTANDING
+#include <stdatomic.h>
+#include "../platform/proven_sys_sha.h"
+#endif
 
 // =============================================================================
 // SHA-256 (FIPS 180-4) - cryptographic digest
@@ -20,7 +25,7 @@ static proven_u32 sha_rotr(proven_u32 x, int n) {
     return (x >> n) | (x << (32 - n));
 }
 
-static void sha256_compress(proven_u32 state[8], const proven_byte_t block[64]) {
+static void sha256_portable(proven_u32 state[8], const proven_byte_t block[64]) {
     proven_u32 w[64];
     for (int i = 0; i < 16; ++i) {
         w[i] = ((proven_u32)block[i * 4] << 24) | ((proven_u32)block[i * 4 + 1] << 16) |
@@ -49,8 +54,34 @@ static void sha256_compress(proven_u32 state[8], const proven_byte_t block[64]) 
     state[4] += e; state[5] += f; state[6] += g; state[7] += h;
 }
 
+#ifndef PROVEN_FREESTANDING
+/* Whether the processor has SHA-256 instructions (proven_sys_sha.h), asked once. */
+static _Atomic int g_sha256_hw;              /* 0 not asked, 1 no, 2 yes: every thread finds the same */
+static bool sha256_hw(void) {
+    int v = atomic_load_explicit(&g_sha256_hw, memory_order_relaxed);
+    if (v == 0) { v = proven_sys_sha256_available() ? 2 : 1; atomic_store_explicit(&g_sha256_hw, v, memory_order_relaxed); }
+    return v == 2;
+}
+
+bool proven_crypto_sha256_force_portable(bool on) {
+    const bool has = proven_sys_sha256_available();
+    atomic_store_explicit(&g_sha256_hw, has && !on ? 2 : 1, memory_order_relaxed);
+    return has;
+}
+#else
+bool proven_crypto_sha256_force_portable(bool on) { (void)on; return false; }
+#endif
+
+/* `n` whole blocks at `p`. */
+static void sha256_blocks(proven_u32 state[8], const proven_byte_t *p, proven_size_t n) {
+#ifndef PROVEN_FREESTANDING
+    if (sha256_hw()) { proven_sys_sha256_blocks(state, p, n, sha256_k); return; }
+#endif
+    for (; n > 0; --n, p += 64) sha256_portable(state, p);
+}
+
 /* The block function by itself, for the legacy TLS unit (see hash_legacy.c). */
-void proven_sha256_compress(proven_u32 state[8], const proven_byte_t block[64]) { sha256_compress(state, block); }
+void proven_sha256_compress(proven_u32 state[8], const proven_byte_t block[64]) { sha256_blocks(state, block, 1); }
 
 void proven_sha256_init(proven_sha256_t *ctx) {
     if (!ctx) return;
@@ -79,13 +110,13 @@ void proven_sha256_update(proven_sha256_t *ctx, proven_mem_view_t data) {
         p += take;
         n -= take;
         if (ctx->block_len < 64u) return;
-        sha256_compress(ctx->state, ctx->block);
+        sha256_blocks(ctx->state, ctx->block, 1);
         ctx->block_len = 0;
     }
-    while (n >= 64u) {
-        sha256_compress(ctx->state, p);
-        p += 64;
-        n -= 64;
+    if (n >= 64u) {
+        sha256_blocks(ctx->state, p, n / 64u);
+        p += n & ~(proven_size_t)63;
+        n &= 63;
     }
     for (proven_size_t i = 0; i < n; ++i) ctx->block[i] = p[i];
     ctx->block_len = n;

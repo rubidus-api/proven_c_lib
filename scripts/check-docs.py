@@ -211,7 +211,7 @@ def main() -> None:
         r"BEGIN\s+[A-Z0-9\s]*PRI" + r"VATE\s+KEY)"
     )
     for path in candidate_files():
-        if path.suffix.lower() not in {".c", ".h", ".md", ".txt", ".py", ".sh"}:
+        if path.suffix.lower() not in {".c", ".h", ".s", ".md", ".txt", ".py", ".sh"}:
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
         if private_pattern.search(text):

@@ -129,6 +129,8 @@ proven_u64 proven_qpack_decoder_stream_feed(proven_qpack_stream_t *s, proven_mem
 #define PROVEN_H3_FRAME_PUSH_PROMISE 0x05
 #define PROVEN_H3_FRAME_GOAWAY       0x07
 #define PROVEN_H3_FRAME_MAX_PUSH_ID  0x0d
+#define PROVEN_H3_FRAME_PRIORITY_UPDATE      0xf0700   /* RFC 9218: for a request stream */
+#define PROVEN_H3_FRAME_PRIORITY_UPDATE_PUSH 0xf0701   /* for a push */
 
 #define PROVEN_H3_SETTING_QPACK_MAX_TABLE_CAPACITY 0x01
 #define PROVEN_H3_SETTING_MAX_FIELD_SECTION_SIZE   0x06
@@ -165,6 +167,7 @@ typedef enum {
     PROVEN_H3_EV_STREAM_WRITABLE,                  /* a send that was cut short can go on */
     PROVEN_H3_EV_GOAWAY,                           /* the peer will take no new request: `id` (from a server, the first request stream not acted on) */
     PROVEN_H3_EV_QUIC,                             /* a QUIC event HTTP does not consume: `quic` (ESTABLISHED, CID_NEW, CID_RETIRED) */
+    PROVEN_H3_EV_PRIORITY,                         /* a server after proven_h3_conn_priorities_: the client changed an open request's priority (`code`: the byte) */
     PROVEN_H3_EV_CLOSED                            /* the connection is over: `code`, `app` (an application's code), `remote` (the peer closed). Every stream with it */
 } proven_h3_event_kind_t;
 
@@ -191,6 +194,12 @@ void proven_h3_conn_destroy(proven_h3_conn_t *h);
 /* The next event; false when there is none until the QUIC connection is given a datagram or
  * a timeout. Call it after each of those, until it says false. */
 bool proven_h3_conn_poll(proven_h3_conn_t *h, proven_h3_event_t *ev);
+/* RFC-0087, a server, before the first poll: PRIORITY_UPDATE frames are read (they are skipped
+ * otherwise), and the QUIC connection sends by its streams' priorities, the control and QPACK
+ * streams first. */
+void proven_h3_conn_priorities_(proven_h3_conn_t *h);
+/* What a frame has said of a request stream so far, once: false when there was none. */
+bool proven_h3_conn_take_priority_(proven_h3_conn_t *h, proven_u64 stream_id, proven_u8 *prio);
 /* For tests: this side's QPACK encoder - entries inserted and acknowledged - and decoder -
  * entries inserted by the peer (RFC-0032). */
 void proven_h3_conn_test_qpack_(const proven_h3_conn_t *h, proven_u64 *enc_inserts, proven_u64 *enc_known, proven_u64 *dec_inserts);

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven_internal_h3.h"
+#include "proven_internal_http_priority.h"
 #include "../platform/proven_sys_net_mem.h"
 
 #ifndef PROVEN_NO_HTTP3
@@ -30,6 +31,8 @@
 
 #define H3_NO_LENGTH (~(proven_u64)0)
 #define H3_READ_BUF 16384u
+#define H3_PRIO_TEXT 256u                  /* a PRIORITY_UPDATE's value longer than this is passed over */
+#define H3_PRIO_KEPT 256u                  /* values kept for streams not yet open */
 #define H3_CONTROL_MAX 16384u              /* a control frame's payload (SETTINGS) */
 
 enum { K_REQ = 1, K_UNI_NEW, K_CONTROL, K_QENC, K_QDEC };
@@ -64,7 +67,11 @@ typedef struct {
     bool ev_rejected;                       /* a client: STREAM_RESET with H3_REQUEST_REJECTED owed (GOAWAY) */
     int qwait;                              /* its held field section waits for inserts: 1 a head, 2 trailers */
     proven_u64 qric;                        /* how many */
+    bool prio_told;                         /* a PRIORITY_UPDATE's value waits to be taken: `prio` */
+    proven_u8 prio;
 } proven_h3s_t;
+
+typedef struct { proven_u64 id; proven_u8 prio; } proven_h3prio_t;
 
 struct proven_h3_conn {
     proven_allocator_t alloc;
@@ -84,6 +91,10 @@ struct proven_h3_conn {
     proven_u64 peer_list;                   /* the peer's SETTINGS_MAX_FIELD_SECTION_SIZE */
     bool have_max_push;
     proven_u64 max_push;
+    /* Priorities (RFC 9218), a server's */
+    bool prios;
+    proven_h3prio_t *early;                 /* for streams not yet open: H3_PRIO_KEPT of them, made on first use */
+    proven_size_t nearly;
     /* Goodbye */
     bool goaway_sent, goaway_recv;
     bool goaway_early;                  /* a server's first goodbye of two: the ID said is not the last */
@@ -168,6 +179,9 @@ static void h3_fail(proven_h3_conn_t *h, proven_u64 code) {
 // -----------------------------------------------------------------------------
 // Streams
 // -----------------------------------------------------------------------------
+
+/* A stream of this side's own, which others wait for: ahead of every response. */
+static void st_first(proven_h3_conn_t *h, proven_u64 id) { if (h->prios) proven_quic_stream_set_priority_(h->q, id, PROVEN_QUIC_PRIO_FIRST); }
 
 static proven_h3s_t *st_find(const proven_h3_conn_t *h, proven_u64 id) {
     for (proven_size_t i = 0; i < h->nst; ++i) if (h->st[i]->id == id) return h->st[i];
@@ -481,6 +495,9 @@ static int req_frame_start(proven_h3_conn_t *h, proven_h3s_t *s, proven_h3_event
     case 0x02: case 0x06: case 0x08: case 0x09:            /* HTTP/2's, reserved (RFC 9114 section 7.2.8) */
         h3_fail(h, PROVEN_H3_FRAME_UNEXPECTED);
         return -1;
+    case PROVEN_H3_FRAME_PRIORITY_UPDATE: case PROVEN_H3_FRAME_PRIORITY_UPDATE_PUSH:   /* the control stream's */
+        if (!h->server || h->prios) { h3_fail(h, PROVEN_H3_FRAME_UNEXPECTED); return -1; }
+        [[fallthrough]];
     default:
         s->fmode = 2;
         return 0;
@@ -623,6 +640,7 @@ static void h3_start_encoder(proven_h3_conn_t *h) {
     if (e == PROVEN_ERR_NOMEM) { h->oom = true; return; }
     if (e != PROVEN_OK) { proven_qpack_enc_destroy(h->qenc); h->qenc = NULL; return; }   /* no stream for it: the table is not used */
     h->enc_open = true;
+    st_first(h, h->enc_id);
     const proven_byte_t type = PROVEN_H3_STREAM_QPACK_ENCODER;
     if (!buf_put(h, &h->enc_out, &h->enc_off, &h->enc_n, &h->enc_cap, &type, 1)) return;
     enc_flush(h);
@@ -640,10 +658,53 @@ static void h3_rejected_from(proven_h3_conn_t *h, proven_u64 id) {
     }
 }
 
+/* A value for a stream not yet open: the newest is kept. With no room left for it the hint is lost. */
+static void prio_keep(proven_h3_conn_t *h, proven_u64 id, proven_u8 prio) {
+    for (proven_size_t i = 0; i < h->nearly; ++i) if (h->early[i].id == id) { h->early[i].prio = prio; return; }
+    if (!h->early) {
+        h->early = (proven_h3prio_t *)h3_alloc(h, H3_PRIO_KEPT * sizeof *h->early, alignof(proven_h3prio_t));
+        if (!h->early) { h->oom = false; return; }
+    }
+    if (h->nearly < H3_PRIO_KEPT) h->early[h->nearly++] = (proven_h3prio_t){ .id = id, .prio = prio };
+}
+
+/* PRIORITY_UPDATE for a request stream (RFC 9218 section 7.2). A value that does not parse says nothing. */
+static bool prio_frame(proven_h3_conn_t *h, proven_mem_view_t p, proven_h3_event_t *ev) {
+    proven_quic_rd_t r = { p.ptr, p.size, true };
+    const proven_u64 id = proven_quic_rd_varint(&r);
+    if (!r.ok) { h3_fail(h, PROVEN_H3_FRAME_ERROR); return false; }
+    const int state = is_bidi(id) ? proven_quic_conn_peer_stream_(h->q, id) : -1;
+    if (state < 0) { h3_fail(h, PROVEN_H3_ID_ERROR); return false; }
+    proven_u8 prio = PROVEN_HTTP_PRIO_DEFAULT;
+    if (state == 0 || !proven_http_priority_read_((proven_mem_view_t){ .ptr = r.p, .size = r.n }, &prio)) return false;
+    if (state == 2) { prio_keep(h, id, prio); return false; }
+    proven_quic_stream_ask_priority_(h->q, id, prio);
+    proven_h3s_t *s = st_find(h, id);
+    if (!s) return false;                       /* its response is written, and going out */
+    s->prio_told = !s->known;
+    s->prio = prio;
+    if (s->known) *ev = (proven_h3_event_t){ .kind = PROVEN_H3_EV_PRIORITY, .stream_id = id, .code = prio };
+    return s->known;
+}
+
+void proven_h3_conn_priorities_(proven_h3_conn_t *h) {
+    h->prios = true;
+    proven_quic_conn_rank_streams_(h->q);
+}
+
+bool proven_h3_conn_take_priority_(proven_h3_conn_t *h, proven_u64 stream_id, proven_u8 *prio) {
+    proven_h3s_t *s = st_find(h, stream_id);
+    if (!s || !s->prio_told) return false;
+    s->prio_told = false;
+    *prio = s->prio;
+    return true;
+}
+
 /* A complete control frame. */
 static bool ctl_frame(proven_h3_conn_t *h, proven_h3s_t *s, proven_h3_event_t *ev) {
     const proven_mem_view_t p = { .ptr = s->fbuf, .size = s->fbuf_n };
     proven_u64 v = 0;
+    if (s->ftype == PROVEN_H3_FRAME_PRIORITY_UPDATE) return prio_frame(h, p, ev);
     if (s->ftype != PROVEN_H3_FRAME_SETTINGS) {
         /* One varint exactly. */
         proven_quic_rd_t r = { p.ptr, p.size, true };
@@ -705,6 +766,14 @@ static bool ctl_step(proven_h3_conn_t *h, proven_h3s_t *s, proven_h3_event_t *ev
                 if (s->fleft > H3_CONTROL_MAX) { h3_fail(h, PROVEN_H3_EXCESSIVE_LOAD); return false; }
                 if (s->fleft == 0 || s->fleft > 8) { h3_fail(h, PROVEN_H3_FRAME_ERROR); return false; }
                 s->fmode = 1;
+                break;
+            case PROVEN_H3_FRAME_PRIORITY_UPDATE: case PROVEN_H3_FRAME_PRIORITY_UPDATE_PUSH:
+                if (!h->server) { h3_fail(h, PROVEN_H3_FRAME_UNEXPECTED); return false; }
+                s->fmode = 2;
+                if (!h->prios) break;
+                if (s->ftype == PROVEN_H3_FRAME_PRIORITY_UPDATE_PUSH) { h3_fail(h, PROVEN_H3_ID_ERROR); return false; }   /* nothing was promised */
+                if (s->fleft == 0) { h3_fail(h, PROVEN_H3_FRAME_ERROR); return false; }
+                if (s->fleft <= 8 + H3_PRIO_TEXT) s->fmode = 1;
                 break;
             case PROVEN_H3_FRAME_DATA: case PROVEN_H3_FRAME_HEADERS: case PROVEN_H3_FRAME_PUSH_PROMISE:
             case 0x02: case 0x06: case 0x08: case 0x09:
@@ -851,6 +920,7 @@ static void h3_open_control(proven_h3_conn_t *h) {
     /* A peer must let each side open three (RFC 9114 section 6.2). */
     if (e != PROVEN_OK) { h3_fail(h, PROVEN_H3_GENERAL_PROTOCOL_ERROR); return; }
     h->ctl_open = true;
+    st_first(h, h->ctl_id);
     proven_byte_t type = PROVEN_H3_STREAM_CONTROL, settings[48];
     proven_size_t n = proven_quic_varint_put(PROVEN_H3_SETTING_MAX_FIELD_SECTION_SIZE, settings);
     n += proven_quic_varint_put(h->cfg_list, settings + n);
@@ -868,6 +938,7 @@ static void h3_open_control(proven_h3_conn_t *h) {
         if (d == PROVEN_ERR_NOMEM) { h->oom = true; return; }
         if (d != PROVEN_OK) { h3_fail(h, PROVEN_H3_GENERAL_PROTOCOL_ERROR); return; }
         h->dec_open = true;
+        st_first(h, h->dec_id);
         /* Instructions owed before the stream could be opened (0-RTT) go after its type. */
         proven_byte_t *held = h->dec_out;
         const proven_size_t held_off = h->dec_off, held_n = h->dec_n, held_cap = h->dec_cap;
@@ -926,6 +997,11 @@ static bool h3_quic_event(proven_h3_conn_t *h, const proven_quic_event_t *q, pro
                 return false;
             }
             s = st_add(h, q->stream_id, K_REQ);
+            for (proven_size_t i = 0; s && i < h->nearly; ++i) if (h->early[i].id == s->id) {
+                s->prio_told = true;
+                s->prio = h->early[i].prio;
+                h->early[i] = h->early[--h->nearly];
+            }
         } else {
             s = st_add(h, q->stream_id, K_UNI_NEW);
             if (s) s->tx_done = true;
@@ -1302,6 +1378,7 @@ void proven_h3_conn_destroy(proven_h3_conn_t *h) {
     while (h->nst > 0) st_free(h, h->st[h->nst - 1]);
     h3_free(h, h->st, h->cap_st * sizeof(proven_h3s_t *));
     h3_free(h, h->ctl_out, h->ctl_cap);
+    h3_free(h, h->early, H3_PRIO_KEPT * sizeof *h->early);
     h3_free(h, h->dec_out, h->dec_cap);
     proven_qpack_dec_destroy(h->qdec);
     h->qdec = NULL;

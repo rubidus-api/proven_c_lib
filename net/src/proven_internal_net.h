@@ -16,6 +16,9 @@
 #define PROVEN_NET_VEC_MAX 16
 #define PROVEN_NET_VEC_WIDE_ 128
 proven_err_t proven_net_write_vec_(proven_net_conn_t *conn, const proven_mem_view_t *bufs, proven_size_t count, proven_size_t *sent);
+/* RFC-0087: have the system hold no more than about `bytes` of this connection's output unsent.
+ * PROVEN_ERR_UNSUPPORTED on a Unix-domain connection and where there is no such option (Windows). */
+proven_err_t proven_net_conn_set_unsent_max_(proven_net_conn_t *conn, proven_u32 bytes);
 /* How a connect begun by proven_net_connect_start stands, as proven_net_connect_finish says,
  * except that a failed one is not closed: the loop closes nothing of its caller's. */
 proven_err_t proven_net_connect_result_(const proven_net_conn_t *conn);

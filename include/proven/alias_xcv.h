@@ -300,6 +300,7 @@
 #define XCV_H2_PREFACE PROVEN_H2_PREFACE
 #define XCV_H2_PREFACE_SIZE PROVEN_H2_PREFACE_SIZE
 #define XCV_H2_PRIORITY PROVEN_H2_PRIORITY
+#define XCV_H2_PRIORITY_UPDATE PROVEN_H2_PRIORITY_UPDATE
 #define XCV_H2_PROTOCOL_ERROR PROVEN_H2_PROTOCOL_ERROR
 #define XCV_H2_PUSH_PROMISE PROVEN_H2_PUSH_PROMISE
 #define XCV_H2_REFUSED_STREAM PROVEN_H2_REFUSED_STREAM
@@ -312,6 +313,7 @@
 #define XCV_H2_SETTINGS_MAX_CONCURRENT_STREAMS PROVEN_H2_SETTINGS_MAX_CONCURRENT_STREAMS
 #define XCV_H2_SETTINGS_MAX_FRAME_SIZE PROVEN_H2_SETTINGS_MAX_FRAME_SIZE
 #define XCV_H2_SETTINGS_MAX_HEADER_LIST_SIZE PROVEN_H2_SETTINGS_MAX_HEADER_LIST_SIZE
+#define XCV_H2_SETTINGS_NO_RFC7540_PRIORITIES PROVEN_H2_SETTINGS_NO_RFC7540_PRIORITIES
 #define XCV_H2_SETTINGS_TIMEOUT PROVEN_H2_SETTINGS_TIMEOUT
 #define XCV_H2_STREAM_CLOSED PROVEN_H2_STREAM_CLOSED
 #define XCV_H2_WINDOW_UPDATE PROVEN_H2_WINDOW_UPDATE
@@ -1304,6 +1306,7 @@
 #define xcv_http_multipart_write_part_end proven_http_multipart_write_part_end
 #define xcv_http_parse_request proven_http_parse_request
 #define xcv_http_parse_response proven_http_parse_response
+#define xcv_http_priority_t proven_http_priority_t
 #define xcv_http_range_parse proven_http_range_parse
 #define xcv_http_range_parse_list proven_http_range_parse_list
 #define xcv_http_range_t proven_http_range_t
@@ -1337,10 +1340,12 @@
 #define xcv_http_stream_flush proven_http_stream_flush
 #define xcv_http_stream_pause proven_http_stream_pause
 #define xcv_http_stream_peer proven_http_stream_peer
+#define xcv_http_stream_priority proven_http_stream_priority
 #define xcv_http_stream_protocol proven_http_stream_protocol
 #define xcv_http_stream_respond proven_http_stream_respond
 #define xcv_http_stream_respond_borrowed proven_http_stream_respond_borrowed
 #define xcv_http_stream_resume proven_http_stream_resume
+#define xcv_http_stream_set_priority proven_http_stream_set_priority
 #define xcv_http_stream_set_user proven_http_stream_set_user
 #define xcv_http_stream_t proven_http_stream_t
 #define xcv_http_stream_trailers proven_http_stream_trailers

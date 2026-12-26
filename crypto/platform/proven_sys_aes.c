@@ -350,13 +350,122 @@ AES_TARGET static void ctr_rest(const proven_aes_keys_t *keys, int rounds, __m12
     aes_forget(b, sizeof b);
 }
 
+#if defined(__x86_64__)
+/* ---- GCM, two blocks to a register ---- */
+
+#include <cpuid.h>
+#include <stdatomic.h>
+
+#define AES_WIDE_TARGET __attribute__((target("avx2,vaes,vpclmulqdq,aes,pclmul,ssse3,sse4.1")))
+
+/* Whether the processor has VAES and VPCLMULQDQ (CPUID leaf 7, ECX bits 9 and 10, which have no name in
+ * every compiler's __builtin_cpu_supports), and the system saves the wide registers (AVX2's
+ * answer includes that). Asked once: CPUID is slow, and slower in a virtual machine. */
+static _Atomic int g_aes_wide;               /* 0 not asked, 1 no, 2 yes: every thread finds the same */
+
+static int aes_wide_ask(void) {
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    if (!__builtin_cpu_supports("avx2") || !__get_cpuid_count(7, 0, &a, &b, &c, &d)) return 1;
+    return (c >> 9 & 1u) != 0 && (c >> 10 & 1u) != 0 ? 2 : 1;
+}
+
+static bool aes_wide(void) {
+    int v = atomic_load_explicit(&g_aes_wide, memory_order_relaxed);
+    if (v == 0) { v = aes_wide_ask(); atomic_store_explicit(&g_aes_wide, v, memory_order_relaxed); }
+    return v == 2;
+}
+
+bool proven_sys_aes_force_narrow(bool on) {
+    const int has = aes_wide_ask();
+    atomic_store_explicit(&g_aes_wide, on ? 1 : has, memory_order_relaxed);
+    return has == 2;
+}
+
+typedef struct { __m256i lo, mid, hi; } proven_gf_wide_t;
+
+/* Two blocks times two powers of H, added to the sums. */
+AES_WIDE_TARGET __attribute__((always_inline)) static inline void gf_wide_add(proven_gf_wide_t *s, __m256i x, __m256i g) {
+    s->lo = _mm256_xor_si256(s->lo, _mm256_clmulepi64_epi128(x, g, 0x00));
+    s->hi = _mm256_xor_si256(s->hi, _mm256_clmulepi64_epi128(x, g, 0x11));
+    s->mid = _mm256_xor_si256(s->mid, _mm256_xor_si256(_mm256_clmulepi64_epi128(x, g, 0x10), _mm256_clmulepi64_epi128(x, g, 0x01)));
+}
+
+AES_WIDE_TARGET __attribute__((always_inline)) static inline __m128i gf_wide_reduce(const proven_gf_wide_t *s) {
+    const __m128i lo = _mm_xor_si128(_mm256_castsi256_si128(s->lo), _mm256_extracti128_si256(s->lo, 1));
+    const __m128i mid = _mm_xor_si128(_mm256_castsi256_si128(s->mid), _mm256_extracti128_si256(s->mid, 1));
+    const __m128i hi = _mm_xor_si128(_mm256_castsi256_si128(s->hi), _mm256_extracti128_si256(s->hi, 1));
+    return gf_reduce(_mm_xor_si128(lo, _mm_slli_si128(mid, 8)), _mm_xor_si128(hi, _mm_srli_si128(mid, 8)));
+}
+
+/* The groups of sixteen blocks of a message, counter mode and GHASH together, as aes_gcm_pass does with
+ * eight: `len` is a multiple of 256, at least 256, and `*y` ends with all of it hashed. The powers
+ * of H go to H^8, so a group is two folds. `base` has the first round key in it already. */
+AES_WIDE_TARGET static void aes_gcm_wide(const proven_aes_keys_t *keys, int rounds, const __m128i hp[8], __m128i base, uint32_t counter,
+                                         const uint8_t *in, uint8_t *out, size_t len, bool decrypt, __m128i *y) {
+    const __m256i rev = _mm256_broadcastsi128_si256(_mm_set_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15));
+    const __m256i swap = _mm256_broadcastsi128_si256(_mm_set_epi8(12, 13, 14, 15, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0));   /* the counter's word alone */
+    const __m256i base2 = _mm256_broadcastsi128_si256(base), two = _mm256_set_epi32(2, 0, 0, 0, 2, 0, 0, 0);
+    __m256i ctr = _mm256_set_epi32((int)(counter + 1), 0, 0, 0, (int)counter, 0, 0, 0);
+    __m256i k[15], g[4];
+    for (int r = 0; r <= rounds; ++r) k[r] = _mm256_broadcastsi128_si256(keys->k[r]);
+    for (int i = 0; i < 4; ++i) g[i] = _mm256_set_m128i(hp[6 - 2 * i], hp[7 - 2 * i]);
+    __m128i yv = *y;
+    const uint8_t *prev = NULL;                  /* sealing: the group written last, not yet hashed */
+    do {
+        const uint8_t *hsrc = decrypt ? in : prev;
+        __m256i b[8];
+        proven_gf_wide_t s = { _mm256_setzero_si256(), _mm256_setzero_si256(), _mm256_setzero_si256() };
+#pragma GCC unroll 8
+        for (int i = 0; i < 8; ++i) {
+            b[i] = _mm256_xor_si256(base2, _mm256_shuffle_epi8(ctr, swap));
+            ctr = _mm256_add_epi32(ctr, two);
+        }
+#pragma GCC unroll 8
+        for (int r = 1; r <= 8; ++r) {
+#pragma GCC unroll 8
+            for (int i = 0; i < 8; ++i) b[i] = _mm256_aesenc_epi128(b[i], k[r]);
+            if (hsrc) {
+                __m256i x = _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i *)(hsrc + 32 * (r - 1))), rev);
+                if (r == 5) {                    /* the first eight blocks are in: y, and the sums start again */
+                    yv = gf_wide_reduce(&s);
+                    s.lo = s.mid = s.hi = _mm256_setzero_si256();
+                }
+                if (r == 1 || r == 5) x = _mm256_xor_si256(x, _mm256_inserti128_si256(_mm256_setzero_si256(), yv, 0));
+                gf_wide_add(&s, x, g[(r - 1) & 3]);
+            }
+        }
+        if (hsrc) yv = gf_wide_reduce(&s);
+        for (int r = 9; r < rounds; ++r) {
+#pragma GCC unroll 8
+            for (int i = 0; i < 8; ++i) b[i] = _mm256_aesenc_epi128(b[i], k[r]);
+        }
+#pragma GCC unroll 8
+        for (int i = 0; i < 8; ++i) {
+            b[i] = _mm256_aesenclast_epi128(b[i], k[rounds]);
+            _mm256_storeu_si256((__m256i *)(out + 32 * i), _mm256_xor_si256(b[i], _mm256_loadu_si256((const __m256i *)(in + 32 * i))));
+        }
+        prev = out;
+        in += 256; out += 256; len -= 256;
+    } while (len >= 256);
+    if (!decrypt) {
+        const __m128i rev1 = _mm256_castsi256_si128(rev);
+        yv = gf_fold(gf_fold(yv, hp, prev, 8, rev1), hp, prev + 128, 8, rev1);
+    }
+    *y = yv;
+    aes_forget(k, sizeof k);
+    aes_forget(g, sizeof g);
+}
+#else
+bool proven_sys_aes_force_narrow(bool on) { (void)on; return false; }
+#endif
+
 /* Each group of AES_WIDE counter blocks goes through its rounds while AES_WIDE ciphertext
  * blocks are multiplied, one product a round: the cipher's instructions and the carry-less
  * multiply use different execution units, so the two halves overlap instead of following each
  * other. Sealing hashes the group before (the one just written); opening hashes the group's
  * own ciphertext, read before its plaintext is stored over it. */
 AES_TARGET __attribute__((always_inline)) static inline bool aes_gcm_pass(const uint8_t *rk, int rounds, const uint8_t h[16], const uint8_t hpow[112], const uint8_t nonce[12],
-                                   const uint8_t *aad, size_t aad_len, const uint8_t *in, uint8_t *out, size_t len, bool decrypt, uint8_t tag[16]) {
+                                   const uint8_t *aad, size_t aad_len, const uint8_t *in, uint8_t *out, size_t len, bool decrypt, uint8_t tag[16], bool wide) {
     const __m128i rev = _mm_set_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
     proven_aes_keys_t keys;
     aes_keys_load(&keys, rk, rounds);
@@ -373,6 +482,16 @@ AES_TARGET __attribute__((always_inline)) static inline bool aes_gcm_pass(const 
     __m128i y = _mm_setzero_si128();
     if (aad_len > 0) y = gf_absorb(y, hp, aad, aad_len, NULL, rev);
     uint32_t counter = 2;
+#if defined(__x86_64__)
+    if (wide && len >= 256) {
+        const size_t whole = len & ~(size_t)255;
+        aes_gcm_wide(&keys, rounds, hp, base, counter, in, out, whole, decrypt, &y);
+        counter += (uint32_t)(whole / 16);
+        in += whole; out += whole; len -= whole;
+    }
+#else
+    (void)wide;
+#endif
     const uint8_t *prev = NULL;                  /* sealing: the group written last, not yet hashed */
     while (len >= 16 * AES_WIDE) {
         const uint8_t *hsrc = decrypt ? in : prev;
@@ -438,12 +557,17 @@ AES_TARGET __attribute__((always_inline)) static inline bool aes_gcm_pass(const 
 __attribute__((target("aes,pclmul,ssse3,sse4.1,avx")))
 static bool aes_gcm_avx(const uint8_t *rk, int rounds, const uint8_t h[16], const uint8_t hpow[112], const uint8_t nonce[12],
                         const uint8_t *aad, size_t aad_len, const uint8_t *in, uint8_t *out, size_t len, bool decrypt, uint8_t tag[16]) {
-    return aes_gcm_pass(rk, rounds, h, hpow, nonce, aad, aad_len, in, out, len, decrypt, tag);
+    #if defined(__x86_64__)
+    const bool wide = aes_wide();
+#else
+    const bool wide = false;
+#endif
+    return aes_gcm_pass(rk, rounds, h, hpow, nonce, aad, aad_len, in, out, len, decrypt, tag, wide);
 }
 
 AES_TARGET static bool aes_gcm_sse(const uint8_t *rk, int rounds, const uint8_t h[16], const uint8_t hpow[112], const uint8_t nonce[12],
                                    const uint8_t *aad, size_t aad_len, const uint8_t *in, uint8_t *out, size_t len, bool decrypt, uint8_t tag[16]) {
-    return aes_gcm_pass(rk, rounds, h, hpow, nonce, aad, aad_len, in, out, len, decrypt, tag);
+    return aes_gcm_pass(rk, rounds, h, hpow, nonce, aad, aad_len, in, out, len, decrypt, tag, false);
 }
 
 AES_ALIGN bool proven_sys_aes_gcm(const uint8_t *rk, int rounds, const uint8_t h[16], const uint8_t hpow[112], const uint8_t nonce[12],
@@ -565,6 +689,8 @@ AES_TARGET void proven_sys_aes_ghash(uint8_t y[16], const uint8_t h[16], const u
     vst1q_u8(y, vrbitq_u8(yv));
 }
 
+bool proven_sys_aes_force_narrow(bool on) { (void)on; return false; }
+
 bool proven_sys_aes_expand(uint8_t *rk, int rounds, const uint8_t *key, size_t key_len) {
     (void)rk; (void)rounds; (void)key; (void)key_len;
     return false;                                  /* the portable schedule: no AArch64 code yet */
@@ -589,6 +715,8 @@ bool proven_sys_aes_gcm(const uint8_t *rk, int rounds, const uint8_t h[16], cons
 #else
 
 bool proven_sys_aes_available(void) { return false; }
+
+bool proven_sys_aes_force_narrow(bool on) { (void)on; return false; }
 
 bool proven_sys_aes_expand(uint8_t *rk, int rounds, const uint8_t *key, size_t key_len) {
     (void)rk; (void)rounds; (void)key; (void)key_len;

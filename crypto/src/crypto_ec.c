@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven_internal_crypto.h"
+#include "crypto_ec_tables.h"
+#include "../platform/proven_sys_field.h"
+#include "../platform/proven_sys_mp.h"
 #include "proven/hmac.h"
 
 /* P-256 and P-384: ECDH, ECDSA signing and verification.
@@ -13,305 +16,34 @@
  * sequence of operations for every scalar.
  *
  * A multiple of the generator - a public key, the first half of a signature - is taken from
- * a table of sixteen fixed points a curve (a signed comb of five teeth), which leaves a fifth
- * of the doublings. A multiple of any other point walks a table made for that point.
+ * a table of fixed points (signed combs; crypto_ec_tables.h), which leaves few or none of the
+ * doublings. A multiple of any other point walks a table made for that point, and it alone
+ * doubles with the shorter Jacobian formula: its walk cannot reach the point at infinity
+ * before the last addition (ec_mul says why).
  *
  * Signature verification is the exception to all of this, and only it: it has no secret, and
  * takes its two multiples in one variable-time pass with formulas that are not complete (the
  * section "Verification, in variable time" below). */
 
 #define EC_LIMBS PROVEN_CRYPTO_MP_LIMBS(PROVEN_CRYPTO_EC_MAX_BYTES)   /* P-384 */
-#define EC_NIBBLES (PROVEN_CRYPTO_MP_LIMB_BITS / 4)                  /* in a limb */
 
 typedef struct {
     proven_size_t limbs;
     proven_size_t bytes;
     proven_crypto_mp_mod_t p;                     /* the field */
     proven_crypto_mp_mod_t n;                     /* the group order */
-    proven_crypto_limb_t a[EC_LIMBS];                       /* -3, Montgomery form: the curve check alone uses it */
-    proven_crypto_limb_t b[EC_LIMBS];
-    proven_crypto_limb_t one[EC_LIMBS];
-    proven_crypto_limb_t gx[EC_LIMBS], gy[EC_LIMBS];
-    const proven_byte_t *gtab;                              /* EC_GTAB_POINTS entries of 2 * bytes: x then y, plain, big-endian */
+    const proven_crypto_limb_t *a, *b, *one, *gx, *gy;      /* Montgomery form; a = -3 is the curve check's alone */
+    const proven_crypto_limb_t *gtab;                       /* the generator's table: x then y, Montgomery form */
+    proven_size_t teeth, blocks, spacing;                   /* its shape (crypto_ec_tables.h) */
     bool p256;                                              /* the field code of P-256 alone may be used */
+    bool p256_asm;                                          /* and is the processor's own (proven_sys_field.h) */
 } proven_ec_curve_t;
-
-#define EC_GTAB_POINTS 16
-#define EC_COMB_TEETH 5
 
 typedef struct { proven_crypto_limb_t x[EC_LIMBS], y[EC_LIMBS], z[EC_LIMBS]; } proven_ec_point_t;
 
-static const proven_byte_t EC_P256_P[32] = {
-    0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
-    0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff };
-static const proven_byte_t EC_P256_N[32] = {
-    0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
-    0xbc,0xe6,0xfa,0xad,0xa7,0x17,0x9e,0x84,0xf3,0xb9,0xca,0xc2,0xfc,0x63,0x25,0x51 };
-static const proven_byte_t EC_P256_B[32] = {
-    0x5a,0xc6,0x35,0xd8,0xaa,0x3a,0x93,0xe7,0xb3,0xeb,0xbd,0x55,0x76,0x98,0x86,0xbc,
-    0x65,0x1d,0x06,0xb0,0xcc,0x53,0xb0,0xf6,0x3b,0xce,0x3c,0x3e,0x27,0xd2,0x60,0x4b };
-static const proven_byte_t EC_P256_GX[32] = {
-    0x6b,0x17,0xd1,0xf2,0xe1,0x2c,0x42,0x47,0xf8,0xbc,0xe6,0xe5,0x63,0xa4,0x40,0xf2,
-    0x77,0x03,0x7d,0x81,0x2d,0xeb,0x33,0xa0,0xf4,0xa1,0x39,0x45,0xd8,0x98,0xc2,0x96 };
-static const proven_byte_t EC_P256_GY[32] = {
-    0x4f,0xe3,0x42,0xe2,0xfe,0x1a,0x7f,0x9b,0x8e,0xe7,0xeb,0x4a,0x7c,0x0f,0x9e,0x16,
-    0x2b,0xce,0x33,0x57,0x6b,0x31,0x5e,0xce,0xcb,0xb6,0x40,0x68,0x37,0xbf,0x51,0xf5 };
-
-static const proven_byte_t EC_P384_P[48] = {
-    0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
-    0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xfe,
-    0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff };
-static const proven_byte_t EC_P384_N[48] = {
-    0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
-    0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xc7,0x63,0x4d,0x81,0xf4,0x37,0x2d,0xdf,
-    0x58,0x1a,0x0d,0xb2,0x48,0xb0,0xa7,0x7a,0xec,0xec,0x19,0x6a,0xcc,0xc5,0x29,0x73 };
-static const proven_byte_t EC_P384_B[48] = {
-    0xb3,0x31,0x2f,0xa7,0xe2,0x3e,0xe7,0xe4,0x98,0x8e,0x05,0x6b,0xe3,0xf8,0x2d,0x19,
-    0x18,0x1d,0x9c,0x6e,0xfe,0x81,0x41,0x12,0x03,0x14,0x08,0x8f,0x50,0x13,0x87,0x5a,
-    0xc6,0x56,0x39,0x8d,0x8a,0x2e,0xd1,0x9d,0x2a,0x85,0xc8,0xed,0xd3,0xec,0x2a,0xef };
-static const proven_byte_t EC_P384_GX[48] = {
-    0xaa,0x87,0xca,0x22,0xbe,0x8b,0x05,0x37,0x8e,0xb1,0xc7,0x1e,0xf3,0x20,0xad,0x74,
-    0x6e,0x1d,0x3b,0x62,0x8b,0xa7,0x9b,0x98,0x59,0xf7,0x41,0xe0,0x82,0x54,0x2a,0x38,
-    0x55,0x02,0xf2,0x5d,0xbf,0x55,0x29,0x6c,0x3a,0x54,0x5e,0x38,0x72,0x76,0x0a,0xb7 };
-static const proven_byte_t EC_P384_GY[48] = {
-    0x36,0x17,0xde,0x4a,0x96,0x26,0x2c,0x6f,0x5d,0x9e,0x98,0xbf,0x92,0x92,0xdc,0x29,
-    0xf8,0xf4,0x1d,0xbd,0x28,0x9a,0x14,0x7c,0xe9,0xda,0x31,0x13,0xb5,0xf0,0xb8,0xc0,
-    0x0a,0x60,0xb1,0xce,0x1d,0x7e,0x81,0x9d,0x7a,0x43,0x1d,0x7c,0x90,0xea,0x0e,0x5f };
-
-/* The generator's table, for a signed comb of five teeth d = ceil(bits / 5) apart (52 for
- * P-256, 77 for P-384). Entry i, for i = 0 to 15, is
- *     2^(4d) G + the sum over b = 0..3 of (+1 if bit b of i is set, else -1) 2^(b d) G,
- * plain affine coordinates. The values were computed by another implementation;
- * proven_crypto_ec_test_generator_table recomputes each with the general code below, and the
- * suite runs it. */
-static const proven_byte_t EC_P256_GTAB[16][64] = {
-    { /* 0 */
-        0x84,0x29,0xdf,0xdd,0x7f,0xd0,0x81,0xc5,0xc7,0x0c,0x60,0xad,0x4a,0xcd,0xa0,0xcb,
-        0xf8,0x8c,0x60,0xc8,0x3a,0x22,0xaa,0xd4,0xf9,0x52,0x76,0xd2,0xc7,0xe5,0x4b,0xee,
-        0xc0,0x56,0xe5,0x44,0x85,0x18,0x97,0xe6,0x8b,0xae,0x07,0x1e,0x20,0xf9,0xff,0x59,
-        0x26,0xd8,0x2c,0x6b,0x13,0x13,0x88,0x32,0xb6,0xe0,0x09,0x49,0x53,0x87,0x30,0x20
-    },
-    { /* 1 */
-        0x2e,0x8f,0x84,0xba,0xdf,0x5a,0xd6,0xe9,0x74,0xa9,0x5e,0x72,0x92,0xd8,0x1b,0x88,
-        0xbd,0x56,0x92,0x74,0x2a,0x56,0x6f,0xc8,0xaa,0x44,0x31,0x4c,0xea,0x4b,0x56,0x4a,
-        0xd4,0x4a,0xc5,0x5d,0x54,0x38,0xfb,0xad,0x45,0xda,0x91,0x65,0xcd,0x48,0x2e,0xca,
-        0x41,0x1f,0x1c,0xcd,0xb1,0x58,0x43,0xf8,0xd3,0xf6,0xbb,0xe9,0x93,0x5c,0x5d,0xad
-    },
-    { /* 2 */
-        0x57,0x2d,0x60,0x7b,0x2a,0xc9,0xce,0x9f,0xeb,0x66,0x2c,0xf0,0x7d,0xa8,0x1d,0xca,
-        0x3b,0x08,0x6f,0x1f,0x36,0xe6,0x5e,0xb5,0x0e,0x64,0x5a,0xc3,0x16,0x74,0xdc,0xab,
-        0x12,0x5e,0xb4,0xaa,0x1b,0xcc,0x94,0x55,0x15,0x28,0xeb,0x2d,0xdd,0x40,0xce,0x47,
-        0x5f,0x60,0x20,0xd9,0xe1,0x45,0x1f,0x4e,0xda,0xc5,0xf4,0xc1,0x25,0xdd,0xa5,0x60
-    },
-    { /* 3 */
-        0xa4,0xf9,0xf3,0x67,0x2c,0x06,0xe4,0xea,0xbe,0x4f,0xa3,0x09,0x25,0x0a,0x69,0x32,
-        0x7b,0x6d,0x23,0x4e,0xc3,0xda,0x30,0xbb,0x41,0x61,0x83,0x05,0xbc,0xb7,0x05,0x52,
-        0xf7,0x6f,0x53,0x48,0x25,0xc4,0x42,0xe4,0x5a,0xf9,0x50,0x1f,0xa5,0xd9,0x8e,0x06,
-        0x90,0x09,0x7c,0xb6,0x05,0x2a,0x14,0xae,0xb8,0xeb,0xea,0x26,0xf6,0x8d,0x98,0x1b
-    },
-    { /* 4 */
-        0x3f,0x0c,0x96,0xe6,0xcf,0xef,0x22,0x13,0x4c,0xfb,0x0e,0x28,0x64,0x6d,0xb6,0x07,
-        0x89,0xae,0x78,0x8c,0x22,0xbd,0x69,0x11,0xba,0x93,0x14,0xd9,0x33,0x8e,0x58,0xda,
-        0xdb,0xfb,0x71,0x91,0x92,0xcc,0xc3,0x5c,0x15,0xf3,0xf0,0x2b,0x21,0x87,0x6f,0xc4,
-        0xde,0x2e,0x23,0x7a,0xfd,0x66,0x57,0xfa,0xf9,0x66,0xd2,0xb0,0xf3,0x50,0x10,0x83
-    },
-    { /* 5 */
-        0x79,0x18,0xb0,0x3b,0xde,0x55,0xc5,0xed,0xd9,0xfd,0x0d,0xa1,0x64,0x39,0x66,0xb8,
-        0x10,0x65,0xae,0x57,0xcc,0x8e,0xa3,0x58,0x3e,0x95,0x56,0x41,0xb2,0x58,0xfb,0xba,
-        0x61,0x4a,0xf4,0x53,0x51,0xea,0x04,0x8b,0xfb,0x2b,0x86,0x3e,0xcd,0xdb,0x93,0x09,
-        0x54,0x3b,0x7d,0xd0,0x8e,0x46,0xe9,0x93,0xbc,0x3b,0xae,0xe5,0xb6,0x87,0x0e,0x88
-    },
-    { /* 6 */
-        0xaf,0x21,0xe4,0x9c,0x72,0xb2,0x24,0x79,0x41,0xfb,0xa4,0x9e,0x8e,0x9e,0x8b,0xf3,
-        0xc5,0xd1,0x5a,0x99,0x9b,0x4a,0xd9,0xfd,0x0a,0x3e,0x34,0x94,0x10,0x32,0x66,0x11,
-        0xb0,0x11,0x0f,0xe5,0xfc,0xae,0x53,0x6c,0xd2,0x00,0xd6,0xff,0xcf,0x1d,0x41,0x05,
-        0xd1,0x43,0xd5,0x9d,0x3e,0xa1,0x11,0x6a,0xf9,0x41,0x49,0x62,0x13,0xa4,0xb5,0x2a
-    },
-    { /* 7 */
-        0xd5,0x58,0x8a,0x0d,0xc9,0x48,0x56,0x1b,0x98,0x46,0x5d,0xd3,0xf4,0x7b,0xf8,0xea,
-        0x0f,0x09,0x1a,0x2f,0x86,0xfb,0x87,0x97,0xcf,0x04,0x27,0x14,0x99,0x4a,0x5b,0x6e,
-        0xda,0xa9,0x4e,0x8f,0xa3,0x5c,0x55,0x1a,0xe9,0xf6,0x49,0xda,0xc7,0xf7,0xa9,0x2f,
-        0x47,0xf5,0xcb,0x7d,0x42,0xdd,0xc4,0x96,0xde,0x5b,0x9a,0x41,0x9b,0xc7,0x49,0x03
-    },
-    { /* 8 */
-        0x01,0xe0,0xde,0x74,0xd8,0x6d,0x9b,0xc0,0x59,0x24,0xf7,0xf0,0x90,0xe7,0xf7,0xf9,
-        0xa8,0xea,0x75,0x89,0x4d,0x6e,0x17,0x37,0x09,0x68,0xaa,0xa0,0x9c,0x6d,0xe2,0xf0,
-        0xdb,0xbd,0x89,0x1f,0x48,0x8b,0x2f,0x0a,0xdb,0xb4,0xca,0x96,0x0a,0xa4,0x4e,0x5d,
-        0x51,0x22,0x67,0xad,0x4a,0x0a,0x4a,0xef,0x9b,0x06,0xbf,0x92,0x68,0xaf,0x55,0x2b
-    },
-    { /* 9 */
-        0x2b,0x51,0xf0,0x9a,0x3b,0xd7,0x36,0x79,0xdb,0x3c,0xd8,0xf0,0x79,0xc1,0xa3,0xab,
-        0xa0,0x7e,0xde,0xc9,0x98,0x05,0x68,0x27,0xe7,0xda,0x7a,0x30,0x3e,0xf6,0xf4,0xc1,
-        0xad,0x9c,0xe7,0xab,0x33,0x2a,0xb9,0x12,0x96,0x6b,0x6b,0xd4,0x09,0x31,0x50,0x57,
-        0x61,0xa5,0x24,0xf3,0xdf,0xd9,0xfe,0x28,0x6b,0x4b,0xa1,0x9f,0xa4,0x5f,0x02,0xe8
-    },
-    { /* 10 */
-        0xeb,0x34,0xf0,0x80,0x24,0x37,0x3a,0x17,0xd3,0x31,0xbc,0xdc,0xc3,0xf5,0xec,0xec,
-        0xae,0x16,0x00,0xab,0xc0,0x01,0x57,0xb9,0x0a,0xbb,0x92,0x6b,0x85,0x45,0x43,0x8a,
-        0x75,0x8f,0xe2,0x59,0xa8,0xf9,0x30,0x55,0x5f,0xe2,0x4b,0xa3,0xaa,0xdb,0x79,0x2e,
-        0xf0,0x2c,0xa1,0x0a,0xcf,0x0d,0x91,0xcd,0x57,0x10,0x00,0x75,0xb1,0xef,0x8e,0x14
-    },
-    { /* 11 */
-        0xda,0xb8,0xdd,0xdc,0x24,0xda,0x64,0x38,0x1a,0xeb,0xf4,0x3c,0xdd,0x9e,0xbe,0x66,
-        0x0c,0x0b,0xf6,0x13,0x8b,0x38,0x43,0xd5,0x3b,0x9e,0x5a,0x25,0x32,0x03,0x04,0xd1,
-        0x9e,0xb0,0xef,0xbf,0x9e,0x4e,0x37,0x0c,0x76,0x50,0xec,0x55,0x8d,0x31,0x5e,0xf7,
-        0x64,0x77,0x97,0xc6,0x48,0xca,0x98,0x37,0xf6,0x54,0x1c,0x56,0x08,0xba,0x5b,0x92
-    },
-    { /* 12 */
-        0x52,0x78,0x84,0x40,0x96,0xc4,0xff,0x9c,0x89,0x61,0x6c,0xb1,0xe7,0x9e,0x07,0xdd,
-        0xdc,0x8f,0x13,0xbf,0xca,0xed,0xdb,0x83,0x8c,0x3d,0x52,0x02,0x79,0x8f,0x31,0x6d,
-        0x4d,0x3d,0x59,0x23,0xa6,0x1a,0xe1,0xb4,0xde,0xd0,0xd1,0x5b,0xbf,0x2d,0xd8,0x34,
-        0x80,0xb8,0x66,0xfe,0x6c,0x50,0xa1,0xef,0xa2,0x09,0x99,0xf6,0xa9,0x34,0xb6,0x69
-    },
-    { /* 13 */
-        0x79,0x2f,0x29,0xf8,0x67,0x69,0x84,0xa9,0x4f,0x52,0x39,0xd9,0x79,0x15,0x51,0xab,
-        0xc2,0x95,0x20,0xb8,0xbf,0x0a,0xb9,0x11,0xf3,0x17,0xd3,0x2c,0x9b,0xf1,0x74,0xbf,
-        0xf0,0xd8,0xce,0x8b,0x3b,0x28,0xe9,0x4a,0x35,0x6f,0xdd,0x6d,0xc9,0xd4,0xb1,0xc1,
-        0x9a,0xb2,0xfa,0xf2,0x39,0xb9,0x6d,0x8b,0x08,0xf2,0x67,0xf2,0xa6,0xfb,0x03,0x6b
-    },
-    { /* 14 */
-        0xad,0x7f,0x1b,0x10,0xb6,0x32,0x36,0x54,0xab,0x7d,0x90,0x07,0x69,0xdd,0xab,0xe5,
-        0x1c,0x28,0xa6,0x36,0xd0,0x74,0x61,0x91,0xf1,0xb2,0xfb,0x60,0x2c,0x26,0x03,0xd7,
-        0x12,0x7f,0x9b,0x5d,0x07,0xbd,0xe2,0x55,0x3f,0xac,0xbe,0x89,0xfd,0xe4,0x78,0x3f,
-        0x4a,0x77,0x65,0xa1,0xbe,0x18,0x1b,0xea,0x09,0xb9,0xd1,0x96,0x16,0xbc,0xeb,0x7d
-    },
-    { /* 15 */
-        0x82,0x5f,0x01,0x94,0x8e,0x83,0x1d,0x5b,0x76,0xc4,0xc1,0x80,0x42,0x86,0xfb,0x42,
-        0x1a,0x25,0x30,0xb0,0x5a,0x00,0x16,0x9c,0x2e,0x75,0xa2,0x66,0x5b,0x69,0x65,0x27,
-        0x43,0x58,0x72,0xfe,0xbc,0x72,0x3a,0x17,0x61,0x79,0x4c,0x4f,0x24,0x11,0x11,0x50,
-        0x10,0x6f,0x9b,0xc4,0xce,0x5b,0x10,0x6a,0xdb,0xf0,0xa1,0x1f,0xef,0x70,0x37,0x39
-    }
-};
-static const proven_byte_t EC_P384_GTAB[16][96] = {
-    { /* 0 */
-        0x84,0x4d,0x1e,0x18,0x2d,0xbc,0x97,0xb6,0x99,0x8a,0x97,0xe0,0x6e,0x77,0x22,0x71,
-        0xde,0x7e,0xc4,0xf6,0x95,0xf1,0xc2,0xa9,0x38,0x2c,0x10,0xc8,0x79,0x46,0x0e,0x15,
-        0xce,0xa9,0x4a,0xdd,0xb6,0x69,0x15,0x19,0x4c,0x3d,0x58,0x11,0xa0,0x45,0x1c,0x3c,
-        0x19,0x40,0x26,0x95,0x92,0xd9,0x2f,0x18,0x32,0x46,0x9e,0x18,0x47,0x92,0x9d,0x92,
-        0x1b,0x90,0x01,0x28,0x8f,0xe6,0xb9,0xe0,0x55,0xda,0xf5,0xa9,0x3e,0x4b,0x16,0x56,
-        0x02,0x6a,0x47,0x8f,0x2c,0x1d,0xbf,0xb1,0x6d,0x42,0x35,0x33,0xab,0xc2,0xf1,0x19
-    },
-    { /* 1 */
-        0x2b,0x73,0x63,0x19,0xd1,0x90,0x3d,0xef,0xf7,0xc3,0x43,0x87,0xa0,0xde,0xf4,0xfb,
-        0x08,0x42,0xb9,0x90,0xfa,0x67,0xf4,0x0f,0xbf,0x14,0xc9,0x0b,0x6b,0xbd,0x1d,0xa4,
-        0x7f,0x59,0xd9,0x01,0x03,0x58,0x26,0x6a,0x13,0x9d,0xc5,0xe5,0xc2,0x44,0x27,0x24,
-        0xc5,0xef,0x58,0xe6,0xd5,0xea,0x67,0xb2,0x0a,0x5f,0xd8,0x4b,0x7e,0xa8,0x52,0xf4,
-        0xa4,0x93,0x9f,0x16,0xc0,0xfa,0xdc,0xe3,0x8b,0x05,0x01,0x32,0x7e,0xc8,0x6a,0x6c,
-        0xf7,0xb5,0x4e,0x04,0xdd,0x89,0x23,0x63,0xf0,0xb2,0xa2,0xa3,0x01,0x17,0x6c,0x16
-    },
-    { /* 2 */
-        0xde,0xca,0x9c,0xe7,0x80,0x43,0x7f,0x9b,0x05,0x15,0xb3,0x53,0xf8,0x06,0x7e,0x9a,
-        0x6b,0x59,0x1a,0xfb,0x26,0x0a,0x63,0xb5,0x82,0x58,0xc9,0xf0,0xba,0x9a,0x45,0x2b,
-        0x17,0xc4,0x19,0x5b,0xe8,0x2c,0xef,0x62,0x1e,0x05,0x92,0x08,0xc8,0xff,0x92,0xb3,
-        0xa8,0xa6,0x0e,0x57,0xd4,0x23,0xf5,0xb9,0x7b,0xfc,0xee,0x7c,0xea,0x51,0x95,0x31,
-        0x22,0xb3,0x2a,0x03,0x6d,0x99,0x67,0xfa,0x6b,0xe5,0x72,0x91,0xa6,0x3f,0xb5,0x74,
-        0xf0,0xab,0xc3,0x36,0xa8,0x03,0x29,0xaf,0x5a,0x11,0xcb,0x7b,0x85,0x49,0xfb,0xac
-    },
-    { /* 3 */
-        0xc1,0x87,0xa7,0x63,0xcb,0xec,0x7e,0xf0,0xfb,0x0c,0x80,0x28,0x49,0x40,0x6e,0x48,
-        0xf7,0xb0,0x0f,0xa9,0xcd,0xba,0x28,0x58,0xe5,0xea,0x31,0xcd,0x9f,0xb3,0xda,0xfc,
-        0xed,0xa5,0xdc,0x70,0x1e,0x33,0xc9,0x78,0xc4,0x9c,0x93,0xf7,0xc0,0xc5,0x64,0x2f,
-        0xb2,0x0c,0x5c,0x85,0xc2,0x6e,0x7c,0x2e,0xd8,0xb1,0x02,0x1c,0xa7,0x45,0x4f,0xe7,
-        0xc8,0x55,0x88,0x7d,0x4a,0x3d,0x4e,0x99,0x49,0x6e,0x88,0x82,0xd0,0x92,0xc5,0x52,
-        0xca,0xfd,0x8b,0xd2,0x3f,0xe8,0xc2,0xd4,0x75,0x0b,0x15,0xfd,0xfc,0xf6,0xe7,0x6a
-    },
-    { /* 4 */
-        0x90,0x83,0x2e,0xb2,0x06,0xd5,0x5c,0x11,0xdf,0x5e,0x80,0x41,0x34,0x40,0x6b,0x6d,
-        0x65,0x1b,0x26,0xb0,0x79,0x30,0x21,0x0a,0x34,0xea,0xec,0x4d,0xe7,0xcd,0x55,0xd7,
-        0xe0,0xce,0xe4,0xbc,0xde,0x8c,0x94,0xd8,0xf8,0x75,0xaa,0x79,0x1b,0x7a,0x42,0xc2,
-        0x7b,0xb8,0x0d,0xa2,0xb4,0x28,0xfa,0x83,0xcd,0x44,0xdf,0x7e,0x1e,0x89,0xa9,0x03,
-        0xc1,0xcb,0xd3,0x9e,0x3a,0xf4,0x80,0x12,0xa4,0xea,0x0c,0x98,0x97,0x5b,0xc2,0xfb,
-        0xfc,0x8d,0x8c,0x20,0xad,0x67,0xf3,0xf3,0x99,0x44,0xc3,0xec,0xc7,0x0b,0x0e,0x66
-    },
-    { /* 5 */
-        0x18,0x53,0xa7,0x28,0x5d,0xdd,0x8b,0x13,0xfa,0xb5,0x81,0xd6,0xd4,0x7f,0xee,0xd0,
-        0xc2,0x90,0x6f,0x35,0x79,0xff,0xe7,0x0c,0x25,0xd4,0x58,0x6f,0x59,0xae,0x96,0x4c,
-        0x0b,0x83,0x93,0x3e,0x79,0xc4,0x62,0x89,0x02,0x2d,0xf5,0x7e,0xf9,0x73,0x8b,0xe3,
-        0x3b,0x23,0x1d,0xac,0x8b,0x1f,0x97,0x26,0x48,0xe5,0xaf,0xdb,0xf9,0x2c,0xd5,0xfb,
-        0xee,0xbe,0xa3,0x13,0xc8,0x6e,0x4c,0xb7,0x19,0xf7,0x5e,0x6f,0x07,0x64,0x45,0xc4,
-        0x0e,0x06,0x68,0xb1,0xd8,0x68,0xd2,0x5b,0x6c,0xc9,0xc2,0x0d,0xdc,0x94,0xc2,0xb5
-    },
-    { /* 6 */
-        0xcb,0x5a,0x08,0xde,0x0b,0x19,0xce,0x3d,0x8c,0x2b,0x9b,0xe0,0x1d,0xef,0x22,0xa8,
-        0x9f,0x52,0xf5,0xc1,0xf0,0xe7,0x50,0xa3,0xf1,0xbf,0x96,0x65,0x6e,0xb2,0x76,0xff,
-        0xf3,0x17,0xf5,0x8a,0x21,0x15,0x27,0xe8,0xb0,0x6e,0x2b,0x57,0xd8,0x52,0xfe,0xed,
-        0x60,0xe5,0xcd,0x53,0xbd,0xd6,0x4c,0x9d,0x19,0xa6,0xae,0x15,0xe7,0x3a,0x9a,0x81,
-        0xb7,0xdf,0x75,0x96,0x09,0xdd,0x1a,0x3e,0xdb,0xf2,0x7b,0x9e,0xb9,0x30,0x3a,0x92,
-        0x8f,0x42,0xe0,0x5e,0xff,0x40,0x66,0x47,0x86,0x80,0xec,0xe9,0xb5,0x82,0xd8,0xe6
-    },
-    { /* 7 */
-        0xad,0xe5,0x2a,0x01,0x69,0x8e,0x32,0x60,0x03,0x84,0x3e,0x08,0x75,0x60,0x6f,0x48,
-        0xc3,0x44,0x53,0x55,0x88,0xa9,0x51,0x5e,0x41,0x4b,0xd2,0xcc,0x9d,0x92,0x2d,0xcc,
-        0x3c,0x67,0xaf,0xd2,0x03,0xf2,0xc1,0xd0,0x94,0x55,0x80,0x01,0x67,0x1c,0x56,0x41,
-        0x63,0xe1,0x7d,0x2a,0x64,0xbf,0x06,0xb2,0xb5,0xad,0x2c,0x1a,0xae,0xcf,0xdf,0x9a,
-        0xf4,0x14,0x37,0x60,0x52,0x6e,0x19,0xcf,0x86,0xa3,0x65,0xd3,0xe9,0x35,0x62,0x53,
-        0x9c,0xde,0xb7,0xdf,0x4f,0x94,0xf8,0x09,0x60,0x9c,0xdf,0x32,0x97,0x94,0xd1,0x21
-    },
-    { /* 8 */
-        0x30,0x40,0xd5,0x54,0xb4,0xfc,0xec,0x5e,0xa4,0x05,0xec,0xe9,0xb0,0x8d,0x22,0x3e,
-        0xce,0xc4,0x30,0xa8,0x1a,0x39,0x9e,0xfd,0xfb,0xfa,0xe0,0x11,0xdf,0xd6,0xa0,0xf8,
-        0x60,0x42,0x3e,0xf9,0x18,0x51,0x20,0x9c,0x72,0x2d,0x6e,0xd6,0x71,0xc1,0x74,0xa0,
-        0xfb,0x26,0x8c,0x65,0xec,0xbf,0x42,0x22,0x76,0xf7,0x22,0x1f,0x7f,0xaa,0x35,0xa8,
-        0xba,0xf8,0xa1,0x5f,0x35,0x49,0x0e,0x0d,0xe6,0x48,0xdf,0x63,0xab,0x7b,0x7e,0x58,
-        0xf0,0x03,0x18,0xa4,0xb9,0x43,0x99,0xfb,0x65,0x9d,0xa7,0xf7,0xa7,0x3d,0x13,0x17
-    },
-    { /* 9 */
-        0xcf,0xb0,0x87,0x31,0xe7,0x27,0xef,0xb7,0x6e,0x3c,0x1f,0x6f,0xf5,0x9e,0x22,0x11,
-        0xc3,0x76,0x3e,0x48,0x87,0x61,0xec,0x44,0x9c,0x16,0xbc,0xd1,0xad,0x4f,0x7a,0x45,
-        0xf9,0xe5,0x37,0x3c,0xec,0xe4,0x64,0x46,0xfa,0x8b,0xf9,0x5b,0x42,0xbc,0x52,0x44,
-        0x6a,0xa5,0xaa,0xef,0x5d,0xe2,0xc4,0x94,0x5e,0xbe,0xa8,0x51,0xe6,0x1d,0xc5,0x7b,
-        0xd4,0x1d,0x26,0x0b,0x89,0x63,0x30,0x88,0xc1,0x4e,0xd3,0x26,0xe4,0x48,0x8d,0xc7,
-        0x2c,0x8d,0x34,0xec,0xb2,0x6a,0x46,0xc3,0xb6,0xa5,0x0f,0x58,0x5d,0x48,0x60,0x45
-    },
-    { /* 10 */
-        0x72,0x1a,0xf7,0x6a,0x41,0x05,0x7b,0x31,0x1a,0x74,0x57,0xcb,0xb7,0x87,0x89,0x84,
-        0xf1,0x4f,0xaf,0xf4,0x99,0xe5,0xad,0xc2,0xff,0xc2,0xf0,0x73,0x09,0x8c,0x67,0x69,
-        0x8e,0xc5,0xe6,0x99,0xad,0xe7,0x8c,0x80,0x0e,0x35,0x03,0x6d,0x94,0xf2,0x97,0xab,
-        0x59,0x19,0x70,0x9b,0x34,0x06,0xbb,0xe4,0x81,0x6e,0x54,0xaa,0x81,0xd8,0xe1,0x07,
-        0xb2,0xfa,0xd8,0x86,0x6b,0xa5,0x0b,0xef,0xec,0xfe,0x25,0x35,0x6a,0xdb,0x83,0xe0,
-        0x59,0xda,0x09,0x7a,0x4b,0x99,0x0c,0xc2,0x66,0x8f,0xe5,0xf7,0x3f,0xfa,0xbb,0xcb
-    },
-    { /* 11 */
-        0x5a,0x86,0x15,0x3a,0x85,0x7e,0x01,0xe4,0x25,0x6f,0x29,0x97,0xb5,0xe6,0xad,0x5c,
-        0xd9,0x9c,0x94,0x65,0x74,0x8d,0x72,0x79,0x0a,0x7c,0xf1,0x53,0x41,0x99,0xb5,0x83,
-        0x4e,0x9a,0x7d,0xf0,0x28,0x24,0xfa,0x5e,0x5c,0x10,0x2c,0x92,0x05,0xbf,0x56,0x03,
-        0xbc,0x02,0x46,0x71,0x81,0xae,0xb0,0x14,0x2a,0x01,0x41,0xb0,0xa3,0x3a,0xbb,0x66,
-        0x2f,0x0a,0xf5,0x53,0x84,0xe0,0x25,0x6c,0x73,0x4e,0xc7,0xf6,0x3e,0x7b,0x9c,0x04,
-        0xbc,0xa3,0xae,0x17,0xa7,0xf7,0xdd,0x1f,0x4e,0x86,0x50,0x22,0xd9,0x9b,0x8e,0xc6
-    },
-    { /* 12 */
-        0x93,0xdf,0xd4,0xd7,0xd8,0x6c,0x6e,0xa6,0xcf,0xc0,0x67,0xe4,0x9b,0x4a,0xfe,0x2d,
-        0x77,0x23,0xae,0x4a,0x6b,0x07,0xa5,0x2c,0x6b,0x9a,0xac,0x6b,0xf2,0x6b,0xfc,0x86,
-        0x01,0x11,0xf8,0xf6,0xa0,0x36,0x26,0x69,0x59,0x5c,0x08,0x6d,0xea,0x49,0x71,0x74,
-        0x30,0xa0,0x7b,0xd5,0xd4,0x96,0xd9,0x48,0x93,0x50,0x7b,0x6a,0x61,0x31,0x70,0x9d,
-        0xf3,0xdb,0x3f,0xc1,0x48,0x58,0xca,0x3e,0x09,0x10,0x5d,0x4a,0x33,0x2a,0x35,0x0d,
-        0x31,0xee,0x5c,0xbd,0x8e,0x41,0x38,0xb3,0x65,0xe1,0xe3,0xae,0x07,0x71,0xbd,0x37
-    },
-    { /* 13 */
-        0xb9,0x96,0xdb,0x7a,0xdc,0xe2,0x9d,0x2c,0x3a,0x45,0xa0,0x26,0x8f,0x3b,0xc7,0x7f,
-        0x6c,0xd7,0xea,0xae,0x70,0xab,0x9d,0x71,0xff,0xf7,0x30,0x12,0xc4,0xf7,0xed,0x22,
-        0x2e,0x37,0x8f,0x2b,0xab,0x3b,0x49,0x4b,0xf3,0x74,0x10,0x8e,0x77,0xc0,0x67,0x9e,
-        0x59,0x78,0x17,0x0d,0x5b,0x48,0x9a,0x2c,0xb3,0xd7,0xf8,0xb0,0x24,0xd4,0xc6,0xbf,
-        0xaf,0xa6,0xe7,0x1a,0x40,0xe3,0x07,0x7c,0xef,0x8d,0x34,0x1c,0x97,0xf7,0xac,0xae,
-        0x74,0x34,0x2e,0x29,0xdb,0x3c,0x77,0x09,0x8d,0x2f,0x92,0xb1,0x9e,0x7f,0x7c,0xc3
-    },
-    { /* 14 */
-        0x68,0xe7,0x34,0xb4,0x81,0x83,0xb9,0x0e,0x3b,0x20,0x7d,0x50,0xf0,0x78,0x6f,0xd2,
-        0x08,0x85,0xc3,0x36,0xba,0x6e,0x76,0x0b,0x88,0x1c,0xb3,0xda,0x09,0xc1,0x08,0x4a,
-        0x85,0x84,0x29,0x93,0x25,0x89,0x28,0xe4,0x29,0xf6,0x3e,0x66,0xf2,0x5a,0xd6,0x2d,
-        0xb1,0xb9,0xcf,0xd2,0x6c,0x63,0x88,0x30,0x04,0xfa,0x46,0xdd,0x62,0xe2,0x3d,0x33,
-        0x8c,0xe3,0x05,0x69,0x2c,0x2f,0x42,0xbd,0x49,0xd5,0x4a,0x7d,0x27,0x85,0xd0,0x0d,
-        0xae,0x98,0x5d,0x44,0x5e,0x5b,0xe9,0x2b,0xaa,0xec,0x3d,0xe1,0xc9,0x88,0x2a,0xd3
-    },
-    { /* 15 */
-        0x25,0xe2,0x09,0xc5,0x9d,0xa9,0x12,0x1c,0x15,0x79,0x81,0x46,0x91,0xdb,0xe6,0x68,
-        0xe8,0xc6,0x63,0xc5,0xcb,0x12,0x99,0xc9,0xfd,0xa0,0x47,0xeb,0x72,0x49,0x57,0x66,
-        0x31,0xb9,0x2b,0x91,0x7f,0xa0,0x18,0x80,0x96,0xed,0xf5,0x0f,0x67,0x9a,0x2a,0xba,
-        0x55,0x32,0x00,0xb9,0xda,0x09,0xfb,0x6a,0xda,0x53,0xb0,0x69,0xfe,0x5d,0x66,0x97,
-        0x6c,0x27,0x90,0x54,0x6e,0x6c,0xe7,0x44,0x96,0x05,0x2f,0x28,0xe9,0x10,0x31,0x89,
-        0x63,0x66,0xe8,0xf3,0xd8,0x2a,0xdb,0x97,0x9a,0xd0,0x33,0xa2,0xf6,0x9b,0x64,0xda
-    }
-};
+/* A Jacobian point (X : Y : Z), x = X / Z^2 and y = Y / Z^3: a type of its own, so that it
+ * cannot be passed where the complete formulas expect theirs, x = X / Z and y = Y / Z. */
+typedef struct { proven_crypto_limb_t x[EC_LIMBS], y[EC_LIMBS], z[EC_LIMBS]; } proven_ec_jac_t;
 
 /* ---- The field of P-256 alone (RFC-0028 S-6, RFC-0014 C-7) ----
  *
@@ -335,6 +67,10 @@ static const proven_byte_t EC_P384_GTAB[16][96] = {
 
 #if PROVEN_CRYPTO_MP_LIMB_BITS == 64 && defined(__SIZEOF_INT128__)
 #define EC_P256_FIELD 1
+#if PROVEN_SYS_FIELD
+#define EC_P256_ASM 1
+static_assert(EC_LIMBS * sizeof(proven_u64) == PROVEN_SYS_P256_STRIDE, "the assembly's points have the layout of proven_ec_point_t");
+#endif
 __extension__ typedef unsigned __int128 ec_u128;
 #define P256_P3 0xffffffff00000001ull
 static const proven_u64 P256_P[4] = { 0xffffffffffffffffull, 0x00000000ffffffffull, 0, P256_P3 };
@@ -409,43 +145,52 @@ static inline void p256_reduce8(proven_u64 o[4], proven_u64 t0, proven_u64 t1, p
     o[3] = (d3 & keep) | (t7 & ~keep);
 }
 
+/* The product a b, and the square a^2, in eight words t0..t7 it declares: the field's and the
+ * order's differ in the reduction alone. Macros and not functions, so that the words stay in
+ * registers. */
+#define P256_PRODUCT(a, b)                                                            \
+    const proven_u64 a0 = (a)[0], a1 = (a)[1], a2 = (a)[2], a3 = (a)[3];              \
+    proven_u64 t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4, t5, t6, t7, c, bi;                 \
+    bi = (b)[0]; c = 0;                                                               \
+    P256_MAC(t0, a0, bi, c); P256_MAC(t1, a1, bi, c); P256_MAC(t2, a2, bi, c); P256_MAC(t3, a3, bi, c); t4 = c; \
+    bi = (b)[1]; c = 0;                                                               \
+    P256_MAC(t1, a0, bi, c); P256_MAC(t2, a1, bi, c); P256_MAC(t3, a2, bi, c); P256_MAC(t4, a3, bi, c); t5 = c; \
+    bi = (b)[2]; c = 0;                                                               \
+    P256_MAC(t2, a0, bi, c); P256_MAC(t3, a1, bi, c); P256_MAC(t4, a2, bi, c); P256_MAC(t5, a3, bi, c); t6 = c; \
+    bi = (b)[3]; c = 0;                                                               \
+    P256_MAC(t3, a0, bi, c); P256_MAC(t4, a1, bi, c); P256_MAC(t5, a2, bi, c); P256_MAC(t6, a3, bi, c); t7 = c
+
 static void p256_mul(proven_u64 o[4], const proven_u64 a[4], const proven_u64 b[4]) {
-    const proven_u64 a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
-    proven_u64 t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4, t5, t6, t7, c, bi;
-    bi = b[0]; c = 0;
-    P256_MAC(t0, a0, bi, c); P256_MAC(t1, a1, bi, c); P256_MAC(t2, a2, bi, c); P256_MAC(t3, a3, bi, c); t4 = c;
-    bi = b[1]; c = 0;
-    P256_MAC(t1, a0, bi, c); P256_MAC(t2, a1, bi, c); P256_MAC(t3, a2, bi, c); P256_MAC(t4, a3, bi, c); t5 = c;
-    bi = b[2]; c = 0;
-    P256_MAC(t2, a0, bi, c); P256_MAC(t3, a1, bi, c); P256_MAC(t4, a2, bi, c); P256_MAC(t5, a3, bi, c); t6 = c;
-    bi = b[3]; c = 0;
-    P256_MAC(t3, a0, bi, c); P256_MAC(t4, a1, bi, c); P256_MAC(t5, a2, bi, c); P256_MAC(t6, a3, bi, c); t7 = c;
+    P256_PRODUCT(a, b);
     p256_reduce8(o, t0, t1, t2, t3, t4, t5, t6, t7);
 }
 
+#define P256_SQUARE(a) \
+    const proven_u64 a0 = (a)[0], a1 = (a)[1], a2 = (a)[2], a3 = (a)[3]; \
+    /* the six products of different limbs once, doubled, then the four squares */ \
+    proven_u64 t1 = 0, t2 = 0, t3 = 0, t4, t5, t6, t7, c; \
+    c = 0; P256_MAC(t1, a0, a1, c); P256_MAC(t2, a0, a2, c); P256_MAC(t3, a0, a3, c); t4 = c; \
+    c = 0; P256_MAC(t3, a1, a2, c); P256_MAC(t4, a1, a3, c); t5 = c; \
+    c = 0; P256_MAC(t5, a2, a3, c); t6 = c; \
+    t7 = t6 >> 63; \
+    t6 = (t6 << 1) | (t5 >> 63); t5 = (t5 << 1) | (t4 >> 63); t4 = (t4 << 1) | (t3 >> 63); \
+    t3 = (t3 << 1) | (t2 >> 63); t2 = (t2 << 1) | (t1 >> 63); t1 <<= 1; \
+    proven_u64 t0; \
+    ec_u128 sq, v; \
+    sq = (ec_u128)a0 * a0; t0 = (proven_u64)sq; \
+    v = (ec_u128)t1 + (proven_u64)(sq >> 64); t1 = (proven_u64)v; \
+    sq = (ec_u128)a1 * a1; \
+    v = (ec_u128)t2 + (proven_u64)sq + (proven_u64)(v >> 64); t2 = (proven_u64)v; \
+    v = (ec_u128)t3 + (proven_u64)(sq >> 64) + (proven_u64)(v >> 64); t3 = (proven_u64)v; \
+    sq = (ec_u128)a2 * a2; \
+    v = (ec_u128)t4 + (proven_u64)sq + (proven_u64)(v >> 64); t4 = (proven_u64)v; \
+    v = (ec_u128)t5 + (proven_u64)(sq >> 64) + (proven_u64)(v >> 64); t5 = (proven_u64)v; \
+    sq = (ec_u128)a3 * a3; \
+    v = (ec_u128)t6 + (proven_u64)sq + (proven_u64)(v >> 64); t6 = (proven_u64)v; \
+    v = (ec_u128)t7 + (proven_u64)(sq >> 64) + (proven_u64)(v >> 64); t7 = (proven_u64)v
+
 static void p256_sqr(proven_u64 o[4], const proven_u64 a[4]) {
-    const proven_u64 a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
-    /* The six products of different limbs once, doubled, then the four squares. */
-    proven_u64 t1 = 0, t2 = 0, t3 = 0, t4, t5, t6, t7, c;
-    c = 0; P256_MAC(t1, a0, a1, c); P256_MAC(t2, a0, a2, c); P256_MAC(t3, a0, a3, c); t4 = c;
-    c = 0; P256_MAC(t3, a1, a2, c); P256_MAC(t4, a1, a3, c); t5 = c;
-    c = 0; P256_MAC(t5, a2, a3, c); t6 = c;
-    t7 = t6 >> 63;
-    t6 = (t6 << 1) | (t5 >> 63); t5 = (t5 << 1) | (t4 >> 63); t4 = (t4 << 1) | (t3 >> 63);
-    t3 = (t3 << 1) | (t2 >> 63); t2 = (t2 << 1) | (t1 >> 63); t1 <<= 1;
-    proven_u64 t0;
-    ec_u128 sq, v;
-    sq = (ec_u128)a0 * a0; t0 = (proven_u64)sq;
-    v = (ec_u128)t1 + (proven_u64)(sq >> 64); t1 = (proven_u64)v;
-    sq = (ec_u128)a1 * a1;
-    v = (ec_u128)t2 + (proven_u64)sq + (proven_u64)(v >> 64); t2 = (proven_u64)v;
-    v = (ec_u128)t3 + (proven_u64)(sq >> 64) + (proven_u64)(v >> 64); t3 = (proven_u64)v;
-    sq = (ec_u128)a2 * a2;
-    v = (ec_u128)t4 + (proven_u64)sq + (proven_u64)(v >> 64); t4 = (proven_u64)v;
-    v = (ec_u128)t5 + (proven_u64)(sq >> 64) + (proven_u64)(v >> 64); t5 = (proven_u64)v;
-    sq = (ec_u128)a3 * a3;
-    v = (ec_u128)t6 + (proven_u64)sq + (proven_u64)(v >> 64); t6 = (proven_u64)v;
-    v = (ec_u128)t7 + (proven_u64)(sq >> 64) + (proven_u64)(v >> 64); t7 = (proven_u64)v;
+    P256_SQUARE(a);
     p256_reduce8(o, t0, t1, t2, t3, t4, t5, t6, t7);
 }
 
@@ -501,23 +246,32 @@ static void p256_sqr_n(proven_u64 o[4], const proven_u64 a[4], int n) {
     while (--n > 0) p256_sqr(o, o);
 }
 
+/* A square and a product by the assembly where `hw` says so. */
+#if defined(EC_P256_ASM)
+#define P256_SQN(o, a, n) do { if (hw) proven_sys_p256_sqr_n(o, a, n); else p256_sqr_n(o, a, n); } while (0)
+#define P256_MU(o, a, b) do { if (hw) proven_sys_p256_mul(o, a, b); else p256_mul(o, a, b); } while (0)
+#else
+#define P256_SQN(o, a, n) p256_sqr_n(o, a, n)
+#define P256_MU(o, a, b) p256_mul(o, a, b)
+#endif
 /* x^(p - 2) = 1 / x (0 for 0): 255 squarings and 12 multiplications over the fixed chain of
  * p - 2's bits (its 32-bit words from the top: FFFFFFFF 00000001 0 0 0 FFFFFFFF FFFFFFFF
  * FFFFFFFD). The exponent is public; the chain is the same for every x. */
-static void p256_inv(proven_u64 o[4], const proven_u64 x[4]) {
+static void p256_inv(proven_u64 o[4], const proven_u64 x[4], bool hw) {
+    (void)hw;                                              /* used only where there is assembly */
     proven_u64 x2[4], x3[4], x6[4], x12[4], x15[4], x30[4], x32[4], t[4];
-    p256_sqr(t, x); p256_mul(x2, t, x);                    /* 2^2 - 1 */
-    p256_sqr(t, x2); p256_mul(x3, t, x);                   /* 2^3 - 1 */
-    p256_sqr_n(t, x3, 3); p256_mul(x6, t, x3);             /* 2^6 - 1 */
-    p256_sqr_n(t, x6, 6); p256_mul(x12, t, x6);            /* 2^12 - 1 */
-    p256_sqr_n(t, x12, 3); p256_mul(x15, t, x3);           /* 2^15 - 1 */
-    p256_sqr_n(t, x15, 15); p256_mul(x30, t, x15);         /* 2^30 - 1 */
-    p256_sqr_n(t, x30, 2); p256_mul(x32, t, x2);           /* 2^32 - 1: FFFFFFFF */
-    p256_sqr_n(t, x32, 32); p256_mul(t, t, x);             /* 00000001 */
-    p256_sqr_n(t, t, 96 + 32); p256_mul(t, t, x32);        /* 0 0 0, FFFFFFFF */
-    p256_sqr_n(t, t, 32); p256_mul(t, t, x32);             /* FFFFFFFF */
-    p256_sqr_n(t, t, 30); p256_mul(t, t, x30);             /* FFFFFFFD: 2^30 - 1, then */
-    p256_sqr_n(t, t, 2); p256_mul(o, t, x);                /* times 4, plus 1 */
+    P256_SQN(t, x, 1); P256_MU(x2, t, x);                  /* 2^2 - 1 */
+    P256_SQN(t, x2, 1); P256_MU(x3, t, x);                 /* 2^3 - 1 */
+    P256_SQN(t, x3, 3); P256_MU(x6, t, x3);                /* 2^6 - 1 */
+    P256_SQN(t, x6, 6); P256_MU(x12, t, x6);               /* 2^12 - 1 */
+    P256_SQN(t, x12, 3); P256_MU(x15, t, x3);              /* 2^15 - 1 */
+    P256_SQN(t, x15, 15); P256_MU(x30, t, x15);            /* 2^30 - 1 */
+    P256_SQN(t, x30, 2); P256_MU(x32, t, x2);              /* 2^32 - 1: FFFFFFFF */
+    P256_SQN(t, x32, 32); P256_MU(t, t, x);                /* 00000001 */
+    P256_SQN(t, t, 96 + 32); P256_MU(t, t, x32);           /* 0 0 0, FFFFFFFF */
+    P256_SQN(t, t, 32); P256_MU(t, t, x32);                /* FFFFFFFF */
+    P256_SQN(t, t, 30); P256_MU(t, t, x30);                /* FFFFFFFD: 2^30 - 1, then */
+    P256_SQN(t, t, 2); P256_MU(o, t, x);                   /* times 4, plus 1 */
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)x2, .size = sizeof x2 });
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)x3, .size = sizeof x3 });
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)x6, .size = sizeof x6 });
@@ -526,6 +280,86 @@ static void p256_inv(proven_u64 o[4], const proven_u64 x[4]) {
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)x30, .size = sizeof x30 });
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)x32, .size = sizeof x32 });
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)t, .size = sizeof t });
+}
+
+/* ---- The order of P-256, for the inverse of a nonce and of s ----
+ *
+ * The same product and square, Montgomery form with R = 2^256 as the general code's. The
+ * order has no shape to use, so a step of the reduction is four multiplications. */
+
+/* t0..t7, a value below n 2^256: t / 2^256 mod n into o, fully reduced. */
+static inline void p256n_reduce8(proven_u64 o[4], proven_u64 t0, proven_u64 t1, proven_u64 t2, proven_u64 t3,
+                                 proven_u64 t4, proven_u64 t5, proven_u64 t6, proven_u64 t7) {
+    proven_u64 top = 0, c, m;
+    ec_u128 v;
+#define P256N_RED(t0, t1, t2, t3, t4) do {                                            \
+        m = (t0) * EC_P256_N_N0INV; c = 0;                                            \
+        P256_MAC(t0, m, EC_P256_N[0], c); P256_MAC(t1, m, EC_P256_N[1], c);           \
+        P256_MAC(t2, m, EC_P256_N[2], c); P256_MAC(t3, m, EC_P256_N[3], c);           \
+        v = (ec_u128)(t4) + c + top; (t4) = (proven_u64)v; top = (proven_u64)(v >> 64); \
+    } while (0)
+    P256N_RED(t0, t1, t2, t3, t4);
+    P256N_RED(t1, t2, t3, t4, t5);
+    P256N_RED(t2, t3, t4, t5, t6);
+    P256N_RED(t3, t4, t5, t6, t7);
+#undef P256N_RED
+    /* t4..t7 and top: below 2n. One subtraction, chosen by mask. */
+    v = (ec_u128)t4 - EC_P256_N[0];
+    const proven_u64 d0 = (proven_u64)v;
+    v = (ec_u128)t5 - EC_P256_N[1] - ((proven_u64)(v >> 64) & 1u);
+    const proven_u64 d1 = (proven_u64)v;
+    v = (ec_u128)t6 - EC_P256_N[2] - ((proven_u64)(v >> 64) & 1u);
+    const proven_u64 d2 = (proven_u64)v;
+    v = (ec_u128)t7 - EC_P256_N[3] - ((proven_u64)(v >> 64) & 1u);
+    const proven_u64 d3 = (proven_u64)v, borrow = (proven_u64)(v >> 64) & 1u;
+    const proven_u64 keep = PROVEN_CT_OPAQUE((proven_u64)0 - ((top | (borrow ^ 1u)) & 1u));       /* all ones: take d */
+    o[0] = (d0 & keep) | (t4 & ~keep);
+    o[1] = (d1 & keep) | (t5 & ~keep);
+    o[2] = (d2 & keep) | (t6 & ~keep);
+    o[3] = (d3 & keep) | (t7 & ~keep);
+}
+
+static void p256n_mul(proven_u64 o[4], const proven_u64 a[4], const proven_u64 b[4]) {
+    P256_PRODUCT(a, b);
+    p256n_reduce8(o, t0, t1, t2, t3, t4, t5, t6, t7);
+}
+
+static void p256n_sqr_n(proven_u64 o[4], const proven_u64 x[4], int n) {
+    proven_u64 r[4] = { x[0], x[1], x[2], x[3] };
+    while (n-- > 0) {
+        P256_SQUARE(r);
+        p256n_reduce8(r, t0, t1, t2, t3, t4, t5, t6, t7);
+    }
+    for (int i = 0; i < 4; ++i) o[i] = r[i];
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)r, .size = sizeof r });
+}
+
+/* x^(n - 2) = 1 / x mod n (0 for 0), Montgomery form in and out. The exponent is public and so
+ * is the chain: its upper half, FFFFFFFF 00000000 FFFFFFFF FFFFFFFF, from x^(2^32 - 1); its
+ * lower half, BCE6FAAD A7179E84 F3B9CAC2 FC63254F, in steps of {squarings, odd digit}. */
+static void p256n_inv(proven_u64 o[4], const proven_u64 x[4]) {
+    static const proven_byte_t STEP[][2] = {
+        { 4, 11 }, { 2, 3 }, { 5, 7 }, { 6, 13 }, { 4, 15 }, { 4, 5 }, { 5, 11 }, { 5, 13 }, { 5, 7 },
+        { 7, 11 }, { 2, 3 }, { 6, 15 }, { 2, 1 }, { 8, 9 }, { 3, 7 }, { 5, 7 }, { 4, 7 }, { 5, 7 },
+        { 5, 5 }, { 3, 3 }, { 8, 11 }, { 4, 15 }, { 5, 3 }, { 5, 3 }, { 6, 9 }, { 4, 5 }, { 6, 15 }
+    };
+    proven_u64 odd[8][4], t[4], x32[4];                    /* odd[i] = x^(2i + 1) */
+    for (int i = 0; i < 4; ++i) odd[0][i] = x[i];
+    p256n_sqr_n(t, x, 1);
+    for (int i = 1; i < 8; ++i) p256n_mul(odd[i], odd[i - 1], t);
+    p256n_sqr_n(t, odd[7], 4); p256n_mul(x32, t, odd[7]);            /* 2^8 - 1 */
+    p256n_sqr_n(t, x32, 8); p256n_mul(x32, t, x32);                  /* 2^16 - 1 */
+    p256n_sqr_n(t, x32, 16); p256n_mul(x32, t, x32);                 /* 2^32 - 1: FFFFFFFF */
+    p256n_sqr_n(t, x32, 64); p256n_mul(t, t, x32);                   /* 00000000 FFFFFFFF */
+    p256n_sqr_n(t, t, 32); p256n_mul(t, t, x32);                     /* FFFFFFFF */
+    for (proven_size_t i = 0; i < sizeof STEP / sizeof STEP[0]; ++i) {
+        p256n_sqr_n(t, t, STEP[i][0]);
+        p256n_mul(t, t, odd[STEP[i][1] / 2]);
+    }
+    for (int i = 0; i < 4; ++i) o[i] = t[i];
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)odd, .size = sizeof odd });
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)t, .size = sizeof t });
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)x32, .size = sizeof x32 });
 }
 #else
 #define EC_P256_FIELD 0
@@ -542,8 +376,18 @@ static bool g_ec_general;                        /* tests: the general code for 
 
 void proven_crypto_ec_force_general_(bool on) { g_ec_general = on; }
 
+#if defined(EC_P256_ASM)
+static bool g_ec_no_asm;                         /* tests: the C code where the assembly would be used */
+bool proven_crypto_ec_force_c_(bool on) { g_ec_no_asm = on; return proven_sys_mp_available(); }
+#else
+bool proven_crypto_ec_force_c_(bool on) { (void)on; return false; }
+#endif
+
 static inline void ec_fmul(const proven_ec_curve_t *c, const proven_crypto_mp_mod_t *f, proven_crypto_limb_t *o, const proven_crypto_limb_t *a, const proven_crypto_limb_t *b) {
 #if EC_P256_FIELD
+#if defined(EC_P256_ASM)
+    if (c->p256_asm) { if (a == b) proven_sys_p256_sqr_n(o, a, 1); else proven_sys_p256_mul(o, a, b); return; }
+#endif
     if (c->p256) { if (a == b) p256_sqr(o, a); else p256_mul(o, a, b); return; }
 #endif
     (void)c;
@@ -569,36 +413,53 @@ static inline void ec_fsub(const proven_ec_curve_t *c, const proven_crypto_mp_mo
 /* 1 / a in the field (0 for 0), Montgomery form in and out. */
 static inline void ec_finv(const proven_ec_curve_t *c, proven_crypto_limb_t *o, const proven_crypto_limb_t *a) {
 #if EC_P256_FIELD
-    if (c->p256) { p256_inv(o, a); return; }
+    if (c->p256) { p256_inv(o, a, c->p256_asm); return; }
 #endif
     proven_crypto_mp_inv_prime(&c->p, o, a);
 }
 
-static bool ec_curve_init(proven_ec_curve_t *c, proven_crypto_ec_curve_t id) {
-    const proven_byte_t *p, *n, *b, *gx, *gy;
-    if (id == PROVEN_CRYPTO_EC_P256) { c->bytes = 32; p = EC_P256_P; n = EC_P256_N; b = EC_P256_B; gx = EC_P256_GX; gy = EC_P256_GY; c->gtab = &EC_P256_GTAB[0][0]; }
-    else if (id == PROVEN_CRYPTO_EC_P384) { c->bytes = 48; p = EC_P384_P; n = EC_P384_N; b = EC_P384_B; gx = EC_P384_GX; gy = EC_P384_GY; c->gtab = &EC_P384_GTAB[0][0]; }
-    else return false;
-    c->limbs = PROVEN_CRYPTO_MP_LIMBS(c->bytes);
-    c->p256 = EC_P256_FIELD && id == PROVEN_CRYPTO_EC_P256 && !g_ec_general;
-    if (!proven_crypto_mp_mod_init(&c->p, p, c->bytes) || !proven_crypto_mp_mod_init(&c->n, n, c->bytes)) return false;
-    proven_crypto_limb_t t[EC_LIMBS], three[EC_LIMBS], zero[EC_LIMBS];
-    for (proven_size_t i = 0; i < c->limbs; ++i) { t[i] = 0; three[i] = 0; zero[i] = 0; }
-    t[0] = 1; three[0] = 3;
-    proven_crypto_mp_to_mont(&c->p, c->one, t);
-    proven_crypto_mp_to_mont(&c->p, three, three);
-    proven_crypto_mp_sub(&c->p, c->a, zero, three);
-    if (!proven_crypto_mp_load_be(t, c->limbs, b, c->bytes)) return false;
-    proven_crypto_mp_to_mont(&c->p, c->b, t);
-    if (!proven_crypto_mp_load_be(t, c->limbs, gx, c->bytes)) return false;
-    proven_crypto_mp_to_mont(&c->p, c->gx, t);
-    if (!proven_crypto_mp_load_be(t, c->limbs, gy, c->bytes)) return false;
-    proven_crypto_mp_to_mont(&c->p, c->gy, t);
-    return true;
+/* 1 / a modulo the order (0 for 0), Montgomery form in and out. */
+static inline void ec_ninv(const proven_ec_curve_t *c, proven_crypto_limb_t *o, const proven_crypto_limb_t *a) {
+#if EC_P256_FIELD
+    if (c->p256) { p256n_inv(o, a); return; }
+#endif
+    proven_crypto_mp_inv_prime(&c->n, o, a);
 }
 
 static void ec_copy(proven_crypto_limb_t *out, const proven_crypto_limb_t *a, proven_size_t limbs) {
     for (proven_size_t i = 0; i < limbs; ++i) out[i] = a[i];
+}
+
+static void ec_modulus(proven_crypto_mp_mod_t *m, proven_size_t bytes, const proven_crypto_limb_t *n, const proven_crypto_limb_t *rr, proven_u64 n0inv) {
+    m->limbs = PROVEN_CRYPTO_MP_LIMBS(bytes);
+    m->bits = bytes * 8;
+    m->n0inv = (proven_crypto_limb_t)n0inv;
+    ec_copy(m->n, n, m->limbs);
+    ec_copy(m->rr, rr, m->limbs);
+}
+
+/* Nothing here is computed: every constant is in crypto_ec_tables.h. */
+static bool ec_curve_init(proven_ec_curve_t *c, proven_crypto_ec_curve_t id) {
+#define EC_CURVE(name, size) do {                                                     \
+        c->bytes = (size);                                                            \
+        c->a = EC_##name##_A; c->b = EC_##name##_B; c->one = EC_##name##_ONE; c->gx = EC_##name##_GX; c->gy = EC_##name##_GY; \
+        c->gtab = &EC_##name##_GTAB[0][0];                                            \
+        c->teeth = EC_##name##_TEETH; c->blocks = EC_##name##_BLOCKS; c->spacing = EC_##name##_SPACING; \
+        ec_modulus(&c->p, (size), EC_##name##_P, EC_##name##_P_RR, EC_##name##_P_N0INV); \
+        ec_modulus(&c->n, (size), EC_##name##_N, EC_##name##_N_RR, EC_##name##_N_N0INV); \
+    } while (0)
+    if (id == PROVEN_CRYPTO_EC_P256) EC_CURVE(P256, 32);
+    else if (id == PROVEN_CRYPTO_EC_P384) EC_CURVE(P384, 48);
+    else return false;
+#undef EC_CURVE
+    c->limbs = PROVEN_CRYPTO_MP_LIMBS(c->bytes);
+    c->p256 = EC_P256_FIELD && id == PROVEN_CRYPTO_EC_P256 && !g_ec_general;
+#if defined(EC_P256_ASM)
+    c->p256_asm = c->p256 && !g_ec_no_asm && proven_sys_mp_available();
+#else
+    c->p256_asm = false;
+#endif
+    return true;
 }
 
 static void ec_set_infinity(const proven_ec_curve_t *c, proven_ec_point_t *p) {
@@ -613,6 +474,9 @@ static void ec_set_infinity(const proven_ec_curve_t *c, proven_ec_point_t *p) {
 /* Algorithm 4 of Renes-Costello-Batina: complete addition for y^2 = x^3 - 3x + b. Twelve
  * multiplications and two by b. `out` may be either input. */
 static void ec_add(const proven_ec_curve_t *c, proven_ec_point_t *out, const proven_ec_point_t *p, const proven_ec_point_t *q) {
+#if defined(EC_P256_ASM)
+    if (c->p256_asm) { proven_sys_p256_point_add(out->x, p->x, q->x, c->b); return; }
+#endif
     const proven_crypto_mp_mod_t *f = &c->p;
     proven_crypto_limb_t t0[EC_LIMBS], t1[EC_LIMBS], t2[EC_LIMBS], t3[EC_LIMBS], t4[EC_LIMBS];
     proven_crypto_limb_t x3[EC_LIMBS], y3[EC_LIMBS], z3[EC_LIMBS];
@@ -634,10 +498,14 @@ static void ec_add(const proven_ec_curve_t *c, proven_ec_point_t *out, const pro
     ec_copy(out->x, x3, c->limbs); ec_copy(out->y, y3, c->limbs); ec_copy(out->z, z3, c->limbs);
 }
 
-/* Algorithm 5: the same sum when the second point is given by affine coordinates (qx, qy),
+/* Algorithm 5: the same sum when the second point is given by affine coordinates, x then y,
  * which cannot be the point at infinity. Eleven multiplications and two by b. */
-static void ec_add_affine(const proven_ec_curve_t *c, proven_ec_point_t *out, const proven_ec_point_t *p, const proven_crypto_limb_t *qx, const proven_crypto_limb_t *qy) {
+static void ec_add_affine(const proven_ec_curve_t *c, proven_ec_point_t *out, const proven_ec_point_t *p, const proven_crypto_limb_t *xy) {
+#if defined(EC_P256_ASM)
+    if (c->p256_asm) { proven_sys_p256_point_add_affine(out->x, p->x, xy, c->b); return; }
+#endif
     const proven_crypto_mp_mod_t *f = &c->p;
+    const proven_crypto_limb_t *qx = xy, *qy = xy + c->limbs;
     proven_crypto_limb_t t0[EC_LIMBS], t1[EC_LIMBS], t2[EC_LIMBS], t3[EC_LIMBS], t4[EC_LIMBS];
     proven_crypto_limb_t x3[EC_LIMBS], y3[EC_LIMBS], z3[EC_LIMBS];
     M(t0, p->x, qx); M(t1, p->y, qy); A(t3, qx, qy);
@@ -674,106 +542,203 @@ static void ec_double(const proven_ec_curve_t *c, proven_ec_point_t *out, const 
     A(z3, z3, z3);
     ec_copy(out->x, x3, c->limbs); ec_copy(out->y, y3, c->limbs); ec_copy(out->z, z3, c->limbs);
 }
+/* Doubling in Jacobian coordinates, dbl-2001-b of the Explicit-Formulas Database for a = -3:
+ * three multiplications and five squarings, the same steps for every point. Right for the point
+ * at infinity too (Z stays zero). `out` may be `p`. */
+static void ec_jac_double(const proven_ec_curve_t *c, proven_ec_jac_t *out, const proven_ec_jac_t *p) {
+#if defined(EC_P256_ASM)
+    if (c->p256_asm) { if (out != p) *out = *p; proven_sys_p256_jacobian_double_n(out->x, 1); return; }
+#endif
+    const proven_crypto_mp_mod_t *f = &c->p;
+    proven_crypto_limb_t delta[EC_LIMBS], gamma[EC_LIMBS], beta[EC_LIMBS], alpha[EC_LIMBS], t[EC_LIMBS];
+    proven_crypto_limb_t x3[EC_LIMBS], y3[EC_LIMBS], z3[EC_LIMBS];
+    M(delta, p->z, p->z); M(gamma, p->y, p->y); M(beta, p->x, gamma);
+    S(t, p->x, delta); A(alpha, p->x, delta); M(alpha, alpha, t);
+    A(t, alpha, alpha); A(alpha, t, alpha);                     /* 3 (X - delta)(X + delta) */
+    A(beta, beta, beta); A(beta, beta, beta);                   /* 4 beta */
+    M(x3, alpha, alpha); S(x3, x3, beta); S(x3, x3, beta);      /* alpha^2 - 8 beta */
+    A(z3, p->y, p->z); M(z3, z3, z3); S(z3, z3, gamma); S(z3, z3, delta);
+    S(t, beta, x3); M(y3, alpha, t);
+    M(gamma, gamma, gamma); A(gamma, gamma, gamma); A(gamma, gamma, gamma); A(gamma, gamma, gamma);
+    S(y3, y3, gamma);                                           /* alpha (4 beta - X3) - 8 gamma^2 */
+    ec_copy(out->x, x3, c->limbs); ec_copy(out->y, y3, c->limbs); ec_copy(out->z, z3, c->limbs);
+}
+
+/* n doublings of a projective point, through Jacobian coordinates: x = X / Z = XZ / Z^2 and
+ * y = Y / Z = YZ^2 / Z^3 on the way in, XZ / Z^3 and Y / Z^3 on the way out - six
+ * multiplications, where each doubling saves a third of a complete one. The point must not be
+ * the point at infinity, whose Jacobian form this does not make. */
+static void ec_double_n(const proven_ec_curve_t *c, proven_ec_point_t *p, unsigned n) {
+    const proven_crypto_mp_mod_t *f = &c->p;
+    proven_ec_jac_t j;
+    M(j.x, p->x, p->z); M(j.y, p->z, p->z); M(j.y, p->y, j.y); ec_copy(j.z, p->z, c->limbs);
+#if defined(EC_P256_ASM)
+    if (c->p256_asm) proven_sys_p256_jacobian_double_n(j.x, n);
+    else
+#endif
+    while (n-- > 0) ec_jac_double(c, &j, &j);
+    M(p->x, j.x, j.z); ec_copy(p->y, j.y, c->limbs); M(p->z, j.z, j.z); M(p->z, p->z, j.z);
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)&j, .size = sizeof j });
+}
 #undef M
 #undef A
 #undef S
 
-/* k * p, k a reduced scalar in plain limbs (SECRET). A fixed window of four bits: sixteen
- * multiples in a table, every entry read on every lookup and one kept by mask. */
-static void ec_mul(const proven_ec_curve_t *c, proven_ec_point_t *out, const proven_crypto_limb_t *k, const proven_ec_point_t *p) {
-    proven_ec_point_t table[16];
-    ec_set_infinity(c, &table[0]);
-    table[1] = *p;
-    for (int i = 2; i < 16; ++i) {
-        if (i % 2 == 0) ec_double(c, &table[i], &table[i / 2]);
-        else ec_add(c, &table[i], &table[i - 1], p);
+/* All ones when a == b, zero otherwise. */
+static inline proven_crypto_limb_t ec_mask_eq(proven_crypto_limb_t a, proven_crypto_limb_t b) {
+    const proven_crypto_limb_t x = a ^ b;
+    return (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)(((x | ((proven_crypto_limb_t)0 - x)) >> (PROVEN_CRYPTO_MP_LIMB_BITS - 1)) - 1u));
+}
+
+#if defined(__GNUC__)
+/* Four words at a time: the compilers' own vectors, whatever the processor has for them. */
+typedef proven_u32 ec_vec_t __attribute__((vector_size(16), may_alias, aligned(4)));
+
+/* The entry `want` (SECRET) of P-256's affine points, 64 bytes each. The comparison, the mask
+ * and the choice stay in vectors (GCC 14's own reading of the loop below took twice the time,
+ * a third of a key pair). */
+static void ec_pick64(proven_crypto_limb_t *out, const proven_crypto_limb_t *table, proven_size_t entries, proven_crypto_limb_t want) {
+    const proven_u32 w = (proven_u32)want;
+    const ec_vec_t wanted = { w, w, w, w }, *from = (const ec_vec_t *)table;
+    ec_vec_t at = { 0 }, o0 = { 0 }, o1 = { 0 }, o2 = { 0 }, o3 = { 0 };
+    for (proven_size_t e = 0; e < entries; ++e, from += 4, at += 1u) {
+        const ec_vec_t mask = (ec_vec_t)(at == wanted);
+        o0 |= from[0] & mask; o1 |= from[1] & mask; o2 |= from[2] & mask; o3 |= from[3] & mask;
     }
-    proven_ec_point_t acc, pick;
-    ec_set_infinity(c, &acc);
-    for (proven_size_t i = c->limbs * EC_NIBBLES; i-- > 0;) {
-        for (int d = 0; d < 4; ++d) ec_double(c, &acc, &acc);
-        proven_crypto_limb_t nib = (k[i / EC_NIBBLES] >> (4 * (i % EC_NIBBLES))) & 15u;
+    ec_vec_t *to = (ec_vec_t *)out;
+    to[0] = o0; to[1] = o1; to[2] = o2; to[3] = o3;
+}
+#endif
+
+/* The table's entry `want` (SECRET), of `entries` entries of `width` limbs: every one is read
+ * and one kept by mask. */
+static void ec_pick(proven_crypto_limb_t *out, const proven_crypto_limb_t *table, proven_size_t entries, proven_size_t width, proven_crypto_limb_t want) {
+#if defined(__GNUC__)
+    if (width == 64 / PROVEN_CRYPTO_MP_LIMB_BYTES) { ec_pick64(out, table, entries, want); return; }
+#endif
+    for (proven_size_t i = 0; i < width; ++i) out[i] = 0;
+    for (proven_size_t e = 0; e < entries; ++e) {
+        const proven_crypto_limb_t mask = ec_mask_eq((proven_crypto_limb_t)e, want);
+        for (proven_size_t i = 0; i < width; ++i) out[i] |= table[e * width + i] & mask;
+    }
+}
+
+/* k (below n, plain limbs, SECRET) as signed bits, for the walks below.
+ *
+ * An odd k below 2^L is the sum of s_i 2^i, i < L, with every digit s_i +1 or -1: the bits t_i of
+ * t = (k + 2^L - 1) / 2 = (k - 1) / 2 + 2^(L - 1) give s_i = 2 t_i - 1. An even k is replaced by
+ * n - k, which is odd; the caller then negates its result. t, in limbs + 1 limbs; returns all
+ * ones when k was even. L, public, is at least the order's bits. */
+static proven_crypto_limb_t ec_signed_bits(const proven_ec_curve_t *c, proven_crypto_limb_t *t, const proven_crypto_limb_t *k, proven_size_t len) {
+    const proven_size_t s = c->limbs;
+    const unsigned w = PROVEN_CRYPTO_MP_LIMB_BITS;
+    const proven_crypto_limb_t even = (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)((proven_crypto_limb_t)0 - ((k[0] & 1u) ^ 1u)));
+    (void)proven_crypto_mp_sub_raw(t, c->n.n, k, s);
+    proven_crypto_mp_select(t, t, k, even, s);
+    for (proven_size_t i = 0; i < s; ++i) t[i] = (t[i] >> 1) | (i + 1 < s ? t[i + 1] << (w - 1) : 0u);
+    t[s] = 0;
+    t[(len - 1) / w] |= (proven_crypto_limb_t)1 << ((len - 1) % w);
+    return even;
+}
+
+/* `teeth` of those signed bits, `spacing` apart from bit `at` on, read as one number: it is
+ * plus or minus an odd multiple of the lowest, the sign being the top digit's. Returns the index
+ * of its size among the table's 2^(teeth - 1), and in *plus all ones when it is positive: with
+ * the top digit +1 the lower ones name the entry, with -1 their complement does. */
+static inline proven_crypto_limb_t ec_signed_digit(const proven_crypto_limb_t *t, proven_size_t at, proven_size_t teeth, proven_size_t spacing, proven_crypto_limb_t *plus) {
+    const unsigned w = PROVEN_CRYPTO_MP_LIMB_BITS;
+    proven_crypto_limb_t low = 0;
+    for (proven_size_t b = 0; b + 1 < teeth; ++b) {
+        const proven_size_t pos = at + b * spacing;
+        low |= ((t[pos / w] >> (pos % w)) & 1u) << b;
+    }
+    const proven_size_t pos = at + (teeth - 1) * spacing;
+    *plus = (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)((proven_crypto_limb_t)0 - ((t[pos / w] >> (pos % w)) & 1u)));
+    return low ^ (~*plus & (((proven_crypto_limb_t)1 << (teeth - 1)) - 1u));
+}
+
+/* y, or p - y (zero stays zero) where `plus` is zero. */
+static inline void ec_negate_unless(const proven_ec_curve_t *c, proven_crypto_limb_t *y, proven_crypto_limb_t plus) {
+    static const proven_crypto_limb_t zero[EC_LIMBS] = { 0 };
+    proven_crypto_limb_t ny[EC_LIMBS];
+    ec_fsub(c, &c->p, ny, zero, y);
+    proven_crypto_mp_select(y, y, ny, plus, c->limbs);
+}
+
+#define EC_WINDOW 5                                         /* bits, signed: sixteen odd multiples */
+
+/* k * p, k a reduced scalar in plain limbs (SECRET) and p not the point at infinity, by signed
+ * windows of five bits: each is an odd number from -31 to 31, never zero, so every window adds
+ * one of P, 3P, ..., 31P or its negative. Every entry is read on every lookup and one kept by
+ * mask; the signs are masks too.
+ *
+ * Why the walk may double with a formula that does not make the point at infinity. After i
+ * windows from the top it holds m_i P, with m_1 the top digit, positive because the top signed
+ * bit is, and m_(i+1) = 32 m_i + d for a digit |d| <= 31. So every m_i is at least 1, and odd;
+ * and since the walk ends at m = k (or n - k, or n for k = 0), at most n, and each step makes it
+ * at least 32 m_i - 31 >= m_i, every m_i before the last is below n: 1 <= 2^j m_i < 32 n, not a
+ * multiple of the prime n for any j. What is doubled is never the point at infinity. The
+ * additions are complete ones, and must be: the last adds a point to itself for one odd scalar,
+ * n - 2 (n mod 32) - n - 34 on P-256, n - 38 on P-384 - and so for 34 and 38 too, and a point
+ * to its negative for k = 0. */
+static void ec_mul(const proven_ec_curve_t *c, proven_ec_point_t *out, const proven_crypto_limb_t *k, const proven_ec_point_t *p) {
+    proven_ec_point_t table[1 << (EC_WINDOW - 1)], acc, pick;
+    proven_crypto_limb_t t[EC_LIMBS + 1], plus;
+    const proven_size_t windows = (c->bytes * 8 + EC_WINDOW - 1) / EC_WINDOW, entries = sizeof table / sizeof table[0];
+    table[0] = *p;
+    ec_double(c, &acc, p);
+    for (proven_size_t i = 1; i < entries; ++i) ec_add(c, &table[i], &table[i - 1], &acc);
+    const proven_crypto_limb_t even = ec_signed_bits(c, t, k, windows * EC_WINDOW);
+    for (proven_size_t i = windows; i-- > 0;) {
+        const proven_crypto_limb_t want = ec_signed_digit(t, i * EC_WINDOW, EC_WINDOW, 1, &plus);
         for (proven_size_t j = 0; j < EC_LIMBS; ++j) { pick.x[j] = 0; pick.y[j] = 0; pick.z[j] = 0; }
-        for (proven_crypto_limb_t t = 0; t < 16; ++t) {
-            proven_crypto_limb_t x = t ^ nib;
-            proven_crypto_limb_t mask = (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)(((x | ((proven_crypto_limb_t)0 - x)) >> (PROVEN_CRYPTO_MP_LIMB_BITS - 1)) - 1u));      /* all ones when t == nib */
+        for (proven_size_t e = 0; e < entries; ++e) {
+            const proven_crypto_limb_t mask = ec_mask_eq((proven_crypto_limb_t)e, want);
             for (proven_size_t j = 0; j < c->limbs; ++j) {
-                pick.x[j] |= table[t].x[j] & mask;
-                pick.y[j] |= table[t].y[j] & mask;
-                pick.z[j] |= table[t].z[j] & mask;
+                pick.x[j] |= table[e].x[j] & mask;
+                pick.y[j] |= table[e].y[j] & mask;
+                pick.z[j] |= table[e].z[j] & mask;
             }
         }
+        ec_negate_unless(c, pick.y, plus);
+        if (i + 1 == windows) { acc = pick; continue; }
+        ec_double_n(c, &acc, EC_WINDOW);
         ec_add(c, &acc, &acc, &pick);
     }
+    ec_negate_unless(c, acc.y, ~even);
     *out = acc;
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)t, .size = sizeof t });
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)table, .size = sizeof table });
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)&pick, .size = sizeof pick });
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)&acc, .size = sizeof acc });
 }
 
-/* k * G for a reduced scalar k in plain limbs (SECRET), by a signed comb of five teeth.
+/* k * G for a reduced scalar k in plain limbs (SECRET), by signed combs.
  *
- * An odd k of L = 5d bits is the sum of s_i 2^i with every digit s_i +1 or -1: the bits t_i of
- * t = (k + 2^L - 1) / 2 = (k - 1) / 2 + 2^(L - 1) give s_i = 2 t_i - 1. Column j of the comb is
- * the digits j, j + d, ..., j + 4d; it adds the table's entry named by its four low digits
- * when its top digit is +1, and the negative of the entry named by their complement when it
- * is -1. So every column adds a point - none is zero - and the walk is d doublings and d
- * additions. An even k is replaced by n - k, which is odd, and the result negated.
- * Every entry is read on every lookup and one kept by mask; the choices of n - k and of the
- * signs are masks too. */
+ * Column j of block b's comb is the signed bits j, j + D, ..., j + (T - 1) D from bit D T b on
+ * (T teeth, D apart): one entry of the block's table or its negative, never nothing. So the walk
+ * is D - 1 doublings and D additions for each block; with D = 1, additions alone. Doubling and
+ * addition are the complete ones: sums of columns have no order that keeps them from the
+ * exceptions. */
 static void ec_mul_base(const proven_ec_curve_t *c, proven_ec_point_t *out, const proven_crypto_limb_t *k) {
-    proven_crypto_limb_t table[EC_GTAB_POINTS][2][EC_LIMBS], px[EC_LIMBS], py[EC_LIMBS], ny[EC_LIMBS], t[EC_LIMBS + 1], zero[EC_LIMBS];
+    proven_crypto_limb_t t[EC_LIMBS + 1], xy[2 * EC_LIMBS], plus;
     proven_ec_point_t acc;
-    const proven_size_t s = c->limbs, d = (c->bytes * 8 + EC_COMB_TEETH - 1) / EC_COMB_TEETH;
-    const unsigned w = PROVEN_CRYPTO_MP_LIMB_BITS;
-    for (proven_size_t j = 0; j < EC_GTAB_POINTS; ++j) {
-        const proven_byte_t *e = c->gtab + j * 2 * c->bytes;
-        (void)proven_crypto_mp_load_be(table[j][0], s, e, c->bytes);
-        (void)proven_crypto_mp_load_be(table[j][1], s, e + c->bytes, c->bytes);
-        proven_crypto_mp_to_mont(&c->p, table[j][0], table[j][0]);
-        proven_crypto_mp_to_mont(&c->p, table[j][1], table[j][1]);
-    }
-    /* k, or n - k when k is even; then t = (that - 1) / 2 + 2^(L - 1), in s + 1 limbs. */
-    const proven_crypto_limb_t even = (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)((proven_crypto_limb_t)0 - ((k[0] & 1u) ^ 1u)));
-    for (proven_size_t i = 0; i < s; ++i) zero[i] = 0;
-    (void)proven_crypto_mp_sub_raw(t, c->n.n, k, s);
-    proven_crypto_mp_select(t, t, k, even, s);
-    for (proven_size_t i = 0; i < s; ++i) t[i] = (t[i] >> 1) | (i + 1 < s ? t[i + 1] << (w - 1) : 0u);
-    t[s] = 0;
-    const proven_size_t top = EC_COMB_TEETH * d - 1;
-    t[top / w] |= (proven_crypto_limb_t)1 << (top % w);
+    const proven_size_t s = c->limbs, entries = (proven_size_t)1 << (c->teeth - 1);
+    const proven_crypto_limb_t even = ec_signed_bits(c, t, k, c->teeth * c->blocks * c->spacing);
     ec_set_infinity(c, &acc);
-    for (proven_size_t j = d; j-- > 0;) {
-        ec_double(c, &acc, &acc);
-        proven_crypto_limb_t low = 0;
-        for (proven_size_t b = 0; b < EC_COMB_TEETH - 1; ++b) {
-            const proven_size_t pos = j + b * d;
-            low |= ((t[pos / w] >> (pos % w)) & 1u) << b;
+    for (proven_size_t j = c->spacing; j-- > 0;) {
+        if (j + 1 < c->spacing) ec_double(c, &acc, &acc);
+        for (proven_size_t b = 0; b < c->blocks; ++b) {
+            const proven_crypto_limb_t want = ec_signed_digit(t, j + b * c->teeth * c->spacing, c->teeth, c->spacing, &plus);
+            ec_pick(xy, c->gtab + b * entries * 2 * s, entries, 2 * s, want);
+            ec_negate_unless(c, xy + s, plus);
+            ec_add_affine(c, &acc, &acc, xy);
         }
-        const proven_size_t pos = j + (EC_COMB_TEETH - 1) * d;
-        const proven_crypto_limb_t plus = (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)((proven_crypto_limb_t)0 - ((t[pos / w] >> (pos % w)) & 1u)));   /* all ones when the top digit is +1 */
-        const proven_crypto_limb_t want = (low & plus) | ((low ^ 15u) & ~plus);
-        for (proven_size_t i = 0; i < s; ++i) { px[i] = 0; py[i] = 0; }
-        for (proven_crypto_limb_t e = 0; e < EC_GTAB_POINTS; ++e) {
-            const proven_crypto_limb_t x = e ^ want;
-            const proven_crypto_limb_t mask = (proven_crypto_limb_t)PROVEN_CT_OPAQUE((proven_crypto_limb_t)(((x | ((proven_crypto_limb_t)0 - x)) >> (w - 1)) - 1u));      /* all ones when e == want */
-            for (proven_size_t i = 0; i < s; ++i) {
-                px[i] |= table[e][0][i] & mask;
-                py[i] |= table[e][1][i] & mask;
-            }
-        }
-        proven_crypto_mp_sub(&c->p, ny, zero, py);
-        proven_crypto_mp_select(py, py, ny, plus, s);
-        ec_add_affine(c, &acc, &acc, px, py);
     }
-    /* The negative when k was even: Y becomes p - Y (and zero stays zero). */
-    proven_crypto_mp_sub(&c->p, ny, zero, acc.y);
-    proven_crypto_mp_select(acc.y, ny, acc.y, even, s);
+    ec_negate_unless(c, acc.y, ~even);
     *out = acc;
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)t, .size = sizeof t });
-    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)px, .size = sizeof px });
-    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)py, .size = sizeof py });
-    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)ny, .size = sizeof ny });
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)xy, .size = sizeof xy });
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)&acc, .size = sizeof acc });
 }
 
@@ -874,13 +839,9 @@ static void ec_digest_scalar(const proven_ec_curve_t *c, proven_crypto_limb_t *z
  * and the suite's hooks are their only callers, and scripts/check-vartime.py fails the build
  * when anything else calls them.
  *
- * Points here are Jacobian (X : Y : Z), x = X / Z^2 and y = Y / Z^3, Z = 0 the point at
- * infinity, a type of their own so they cannot be passed where the complete formulas expect
- * theirs. The formulas are the usual incomplete ones (dbl-2001-b; add-2007-bl and
+ * Points here are Jacobian, Z = 0 the point at infinity. The formulas are the usual incomplete ones (dbl-2001-b; add-2007-bl and
  * madd-2007-bl of the Explicit-Formulas Database), and the cases they get wrong - a point at
  * infinity, P + P, P + (-P) - are branched to. */
-
-typedef struct { proven_crypto_limb_t x[EC_LIMBS], y[EC_LIMBS], z[EC_LIMBS]; } proven_ec_jac_t;
 
 #define EC_WNAF_WIDTH 5                     /* digits odd in [-15, 15]: eight multiples of Q */
 #define EC_WNAF_POINTS (1 << (EC_WNAF_WIDTH - 2))
@@ -893,24 +854,6 @@ static void ec_jac_set_infinity_vartime(const proven_ec_curve_t *c, proven_ec_ja
     for (proven_size_t i = 0; i < EC_LIMBS; ++i) { p->x[i] = 0; p->y[i] = 0; p->z[i] = 0; }
     ec_copy(p->x, c->one, c->limbs);
     ec_copy(p->y, c->one, c->limbs);
-}
-
-/* dbl-2001-b for a = -3: three multiplications and five squarings. Right for the point at
- * infinity too (Z stays zero). `out` may be `p`. */
-static void ec_jac_double_vartime(const proven_ec_curve_t *c, proven_ec_jac_t *out, const proven_ec_jac_t *p) {
-    const proven_crypto_mp_mod_t *f = &c->p;
-    proven_crypto_limb_t delta[EC_LIMBS], gamma[EC_LIMBS], beta[EC_LIMBS], alpha[EC_LIMBS], t[EC_LIMBS];
-    proven_crypto_limb_t x3[EC_LIMBS], y3[EC_LIMBS], z3[EC_LIMBS];
-    M(delta, p->z, p->z); M(gamma, p->y, p->y); M(beta, p->x, gamma);
-    S(t, p->x, delta); A(alpha, p->x, delta); M(alpha, alpha, t);
-    A(t, alpha, alpha); A(alpha, t, alpha);                     /* 3 (X - delta)(X + delta) */
-    A(beta, beta, beta); A(beta, beta, beta);                   /* 4 beta */
-    M(x3, alpha, alpha); S(x3, x3, beta); S(x3, x3, beta);      /* alpha^2 - 8 beta */
-    A(z3, p->y, p->z); M(z3, z3, z3); S(z3, z3, gamma); S(z3, z3, delta);
-    S(t, beta, x3); M(y3, alpha, t);
-    M(gamma, gamma, gamma); A(gamma, gamma, gamma); A(gamma, gamma, gamma); A(gamma, gamma, gamma);
-    S(y3, y3, gamma);                                           /* alpha (4 beta - X3) - 8 gamma^2 */
-    ec_copy(out->x, x3, c->limbs); ec_copy(out->y, y3, c->limbs); ec_copy(out->z, z3, c->limbs);
 }
 
 /* The sum's last step, from H = U2 - U1 and R = S2 - S1 (both nonzero H), U1 and S1, and the
@@ -938,7 +881,7 @@ static void ec_jac_add_vartime(const proven_ec_curve_t *c, proven_ec_jac_t *out,
     M(s1, p->y, q->z); M(s1, s1, z2z2); M(s2, q->y, p->z); M(s2, s2, z1z1);
     S(u2, u2, u1); S(s2, s2, s1);                               /* H, and R / 2 */
     if (proven_crypto_mp_is_zero(u2, c->limbs)) {
-        if (proven_crypto_mp_is_zero(s2, c->limbs)) ec_jac_double_vartime(c, out, p);
+        if (proven_crypto_mp_is_zero(s2, c->limbs)) ec_jac_double(c, out, p);
         else ec_jac_set_infinity_vartime(c, out);
         return;
     }
@@ -958,7 +901,7 @@ static void ec_jac_add_affine_vartime(const proven_ec_curve_t *c, proven_ec_jac_
     M(s2, qy, p->z); M(s2, s2, z1z1);
     S(u2, u2, p->x); S(s2, s2, p->y);                           /* H, and R / 2 */
     if (proven_crypto_mp_is_zero(u2, c->limbs)) {
-        if (proven_crypto_mp_is_zero(s2, c->limbs)) ec_jac_double_vartime(c, out, p);
+        if (proven_crypto_mp_is_zero(s2, c->limbs)) ec_jac_double(c, out, p);
         else ec_jac_set_infinity_vartime(c, out);
         return;
     }
@@ -998,63 +941,44 @@ static proven_size_t ec_wnaf_vartime(signed char *digits, const proven_crypto_li
 
 /* u1 G + u2 Q for public u1, u2 below the order and a public Q (affine, from ec_decode): one
  * walk of the doublings for both. Q's part reads its width-5 NAF against eight odd multiples
- * of Q; G's part is the signed comb of ec_mul_base, whose column j is added when the walk is
+ * of Q; G's part is the signed combs of ec_mul_base, whose columns j are added when the walk is
  * at j. */
 static void ec_mul2_vartime(const proven_ec_curve_t *c, proven_ec_jac_t *out, const proven_crypto_limb_t *u1, const proven_crypto_limb_t *u2, const proven_ec_point_t *q) {
-    const proven_crypto_mp_mod_t *f = &c->p;
-    const proven_size_t s = c->limbs, bits = c->bytes * 8, d = (bits + EC_COMB_TEETH - 1) / EC_COMB_TEETH;
-    const unsigned w = PROVEN_CRYPTO_MP_LIMB_BITS;
+    const proven_size_t s = c->limbs, bits = c->bytes * 8, d = c->spacing;
     proven_ec_jac_t table[EC_WNAF_POINTS], q2, acc;
     signed char naf[PROVEN_CRYPTO_EC_MAX_BYTES * 8 + 1];
-    proven_crypto_limb_t t[EC_LIMBS + 1], zero[EC_LIMBS], ny[EC_LIMBS];
+    proven_crypto_limb_t t[EC_LIMBS + 1], plus;
 
     /* Q, 3Q, ..., 15Q */
     const proven_size_t qtop = ec_wnaf_vartime(naf, u2, s, bits);
     if (qtop > 0) {
         for (proven_size_t i = 0; i < EC_LIMBS; ++i) { table[0].x[i] = q->x[i]; table[0].y[i] = q->y[i]; table[0].z[i] = q->z[i]; }
-        ec_jac_double_vartime(c, &q2, &table[0]);
+        ec_jac_double(c, &q2, &table[0]);
         for (proven_size_t i = 1; i < EC_WNAF_POINTS; ++i) ec_jac_add_vartime(c, &table[i], &table[i - 1], &q2);
     }
-    /* G: k = u1, or n - u1 when u1 is even (and the comb's points negated); then the comb's
-     * digits t = (k - 1) / 2 + 2^(L - 1). u1 = 0 leaves G out. */
-    const bool gpart = !proven_crypto_mp_is_zero(u1, s), negate = (u1[0] & 1u) == 0;
-    if (gpart) {
-        if (negate) (void)proven_crypto_mp_sub_raw(t, c->n.n, u1, s);
-        else ec_copy(t, u1, s);
-        for (proven_size_t i = 0; i < s; ++i) t[i] = (t[i] >> 1) | (i + 1 < s ? t[i + 1] << (w - 1) : 0u);
-        t[s] = 0;
-        const proven_size_t top = EC_COMB_TEETH * d - 1;
-        t[top / w] |= (proven_crypto_limb_t)1 << (top % w);
-    }
-    for (proven_size_t i = 0; i < s; ++i) zero[i] = 0;
+    /* G: u1's signed bits, or n - u1's when u1 is even (and the combs' points negated). u1 = 0
+     * leaves G out. */
+    const bool gpart = !proven_crypto_mp_is_zero(u1, s);
+    const bool negate = ec_signed_bits(c, t, u1, c->teeth * c->blocks * d) != 0;
 
     ec_jac_set_infinity_vartime(c, &acc);
     const proven_size_t start = qtop > (gpart ? d : 0) ? qtop : (gpart ? d : 0);
     for (proven_size_t i = start; i-- > 0;) {
-        if (!proven_crypto_mp_is_zero(acc.z, s)) ec_jac_double_vartime(c, &acc, &acc);
-        if (gpart && i < d) {
-            unsigned low = 0;
-            for (proven_size_t b = 0; b < EC_COMB_TEETH - 1; ++b) {
-                const proven_size_t pos = i + b * d;
-                low |= (unsigned)((t[pos / w] >> (pos % w)) & 1u) << b;
-            }
-            const proven_size_t pos = i + (EC_COMB_TEETH - 1) * d;
-            const bool plus = ((t[pos / w] >> (pos % w)) & 1u) != 0;
-            const proven_byte_t *e = c->gtab + (plus ? low : low ^ 15u) * 2 * c->bytes;
-            proven_crypto_limb_t px[EC_LIMBS], py[EC_LIMBS];
-            (void)proven_crypto_mp_load_be(px, s, e, c->bytes);
-            (void)proven_crypto_mp_load_be(py, s, e + c->bytes, c->bytes);
-            proven_crypto_mp_to_mont(f, px, px);
-            proven_crypto_mp_to_mont(f, py, py);
-            if (plus == negate) { proven_crypto_mp_sub(f, ny, zero, py); ec_copy(py, ny, s); }
-            ec_jac_add_affine_vartime(c, &acc, &acc, px, py);
+        if (!proven_crypto_mp_is_zero(acc.z, s)) ec_jac_double(c, &acc, &acc);
+        for (proven_size_t b = 0; gpart && i < d && b < c->blocks; ++b) {
+            const proven_crypto_limb_t want = ec_signed_digit(t, i + b * c->teeth * d, c->teeth, d, &plus);
+            const proven_crypto_limb_t *e = c->gtab + ((b << (c->teeth - 1)) + (proven_size_t)want) * 2 * s;
+            proven_crypto_limb_t py[EC_LIMBS];
+            ec_copy(py, e + s, s);
+            if ((plus != 0) == negate) ec_negate_unless(c, py, 0);
+            ec_jac_add_affine_vartime(c, &acc, &acc, e, py);
         }
         if (i < qtop && naf[i] != 0) {
             const int dg = naf[i];
             if (dg > 0) ec_jac_add_vartime(c, &acc, &acc, &table[dg / 2]);
             else {
                 proven_ec_jac_t neg = table[-dg / 2];
-                proven_crypto_mp_sub(f, neg.y, zero, neg.y);
+                ec_negate_unless(c, neg.y, 0);
                 ec_jac_add_vartime(c, &acc, &acc, &neg);
             }
         }
@@ -1092,7 +1016,7 @@ bool proven_crypto_ecdsa_verify(proven_crypto_ec_curve_t curve, proven_mem_view_
     ec_digest_scalar(&c, z, digest);
     /* w = s^-1; u1 = z w; u2 = r w (all mod n). */
     proven_crypto_mp_to_mont(&c.n, w, s);
-    proven_crypto_mp_inv_prime(&c.n, w, w);
+    ec_ninv(&c, w, w);
     proven_crypto_mp_montmul(&c.n, u1, z, w);
     proven_crypto_mp_montmul(&c.n, u2, r, w);
     ec_mul2_vartime(&c, &p, u1, u2, &q);
@@ -1193,7 +1117,7 @@ bool proven_crypto_ecdsa_sign(proven_crypto_ec_curve_t curve, int hmac_hash, con
                 proven_crypto_mp_montmul(&c.n, t, t, r);                 /* r d */
                 proven_crypto_mp_add(&c.n, t, t, z);
                 proven_crypto_mp_to_mont(&c.n, k, k);
-                proven_crypto_mp_inv_prime(&c.n, k, k);                   /* k^-1, Montgomery form */
+                ec_ninv(&c, k, k);                                        /* k^-1, Montgomery form */
                 proven_crypto_mp_montmul(&c.n, s, t, k);
                 PROVEN_CT_PUBLIC(s, sizeof s);
                 if (!proven_crypto_mp_is_zero(r, c.limbs) && !proven_crypto_mp_is_zero(s, c.limbs)) {
@@ -1217,33 +1141,116 @@ done:
 
 /* ---- for the suite ---- */
 
-/* Every entry of the generator's table against the general code: entry i must be the walk's
- * m * G for m = 2^(4d) + the sum over b < 4 of (+1 or -1, by bit b of i) 2^(b d), G being the
- * curve's own constant. */
+/* k * p a bit at a time from the top, with the complete formulas alone: what the walks above are
+ * compared with. */
+static void ec_mul_plain_vartime(const proven_ec_curve_t *c, proven_ec_point_t *out, const proven_crypto_limb_t *k, const proven_ec_point_t *p) {
+    proven_ec_point_t acc;
+    ec_set_infinity(c, &acc);
+    for (proven_size_t i = c->bytes * 8; i-- > 0;) {
+        ec_double(c, &acc, &acc);
+        if ((k[i / PROVEN_CRYPTO_MP_LIMB_BITS] >> (i % PROVEN_CRYPTO_MP_LIMB_BITS)) & 1u) ec_add(c, &acc, &acc, p);
+    }
+    *out = acc;
+}
+
+/* Every entry of the generator's table against the complete formulas: with P_t = 2^(D t) times
+ * the block's 2^(D T b) G, by doublings alone, entry i of the block is P_(T-1) plus or minus each
+ * lower P_t by the bits of i. Compared without an inversion: X = x Z and Y = y Z, Z not zero. */
 bool proven_crypto_ec_test_generator_table(proven_crypto_ec_curve_t curve) {
     proven_ec_curve_t c;
-    proven_ec_point_t g, r;
-    proven_crypto_limb_t k[EC_LIMBS], plus[EC_LIMBS], minus[EC_LIMBS], x[EC_LIMBS], y[EC_LIMBS];
-    proven_byte_t got[2 * PROVEN_CRYPTO_EC_MAX_BYTES];
-    if (!ec_curve_init(&c, curve)) return false;
-    const proven_size_t d = (c.bytes * 8 + EC_COMB_TEETH - 1) / EC_COMB_TEETH, w = PROVEN_CRYPTO_MP_LIMB_BITS;
-    ec_base(&c, &g);
-    for (proven_size_t i = 0; i < EC_GTAB_POINTS; ++i) {
-        for (proven_size_t j = 0; j < EC_LIMBS; ++j) { plus[j] = 0; minus[j] = 0; }
-        plus[(4 * d) / w] |= (proven_crypto_limb_t)1 << ((4 * d) % w);
-        for (proven_size_t b = 0; b < 4; ++b) {
-            proven_crypto_limb_t *to = ((i >> b) & 1u) ? plus : minus;
-            to[(b * d) / w] |= (proven_crypto_limb_t)1 << ((b * d) % w);
+    proven_ec_point_t at, tooth[2][8], sum;
+    proven_crypto_limb_t v[EC_LIMBS];
+    if (!ec_curve_init(&c, curve) || c.teeth > 8 || c.teeth * c.blocks * c.spacing < c.bytes * 8) return false;
+    const proven_size_t s = c.limbs;
+    const proven_crypto_limb_t *e = c.gtab;
+    ec_base(&c, &at);
+    for (proven_size_t b = 0; b < c.blocks; ++b) {
+        for (proven_size_t t = 0; t < c.teeth; ++t) {
+            tooth[1][t] = at;
+            tooth[0][t] = at;
+            ec_negate_unless(&c, tooth[0][t].y, 0);
+            for (proven_size_t i = 0; i < c.spacing; ++i) ec_double(&c, &at, &at);
         }
-        (void)proven_crypto_mp_sub_raw(k, plus, minus, c.limbs);       /* positive: 2^(4d) is larger than the rest */
-        ec_mul(&c, &r, k, &g);
-        if (ec_affine(&c, x, y, &r)) return false;
-        proven_crypto_mp_store_be(got, c.bytes, x, c.limbs);
-        proven_crypto_mp_store_be(got + c.bytes, c.bytes, y, c.limbs);
-        const proven_byte_t *want = c.gtab + i * 2 * c.bytes;
-        for (proven_size_t j = 0; j < 2 * c.bytes; ++j) if (got[j] != want[j]) return false;
+        for (proven_size_t i = 0; i >> (c.teeth - 1) == 0; ++i, e += 2 * s) {
+            sum = tooth[1][c.teeth - 1];
+            for (proven_size_t t = 0; t + 1 < c.teeth; ++t) ec_add(&c, &sum, &sum, &tooth[(i >> t) & 1u][t]);
+            if (proven_crypto_mp_is_zero(sum.z, s) || !proven_crypto_mp_lt(e, c.p.n, s) || !proven_crypto_mp_lt(e + s, c.p.n, s)) return false;
+            ec_fmul(&c, &c.p, v, e, sum.z);
+            if (!proven_crypto_mp_eq(v, sum.x, s)) return false;
+            ec_fmul(&c, &c.p, v, e + s, sum.z);
+            if (!proven_crypto_mp_eq(v, sum.y, s)) return false;
+        }
     }
     return true;
+}
+
+/* The curve's constants against the general code, from the two moduli alone: what it computes
+ * for each; 1 and -3 in Montgomery form; and the generator on the curve, of order n - which
+ * holds for no other b with this generator. (That the moduli and the generator are the curve's
+ * is what the suite's vectors from elsewhere show.) */
+bool proven_crypto_ec_test_constants(proven_crypto_ec_curve_t curve) {
+    proven_ec_curve_t c;
+    proven_ec_point_t g, r;
+    proven_crypto_limb_t one[EC_LIMBS] = { 1 }, t[EC_LIMBS], u[EC_LIMBS];
+    proven_crypto_mp_mod_t m;
+    proven_byte_t be[PROVEN_CRYPTO_EC_MAX_BYTES];
+    if (!ec_curve_init(&c, curve)) return false;
+    const proven_size_t s = c.limbs;
+    for (int i = 0; i < 2; ++i) {
+        const proven_crypto_mp_mod_t *have = i == 0 ? &c.p : &c.n;
+        proven_crypto_mp_store_be(be, c.bytes, have->n, s);
+        if (!proven_crypto_mp_mod_init_secret(&m, be, c.bytes)) return false;
+        if (m.limbs != have->limbs || m.bits != have->bits || m.n0inv != have->n0inv ||
+            !proven_crypto_mp_eq(m.n, have->n, s) || !proven_crypto_mp_eq(m.rr, have->rr, s)) return false;
+    }
+    proven_crypto_mp_to_mont(&c.p, t, one);
+    if (!proven_crypto_mp_eq(t, c.one, s)) return false;
+    proven_crypto_mp_add(&c.p, u, t, t); proven_crypto_mp_add(&c.p, u, u, t); proven_crypto_mp_add(&c.p, u, u, c.a);
+    if (!proven_crypto_mp_is_zero(u, s)) return false;
+    ec_fmul(&c, &c.p, t, c.gx, c.gx); ec_fadd(&c, &c.p, t, t, c.a); ec_fmul(&c, &c.p, t, t, c.gx); ec_fadd(&c, &c.p, t, t, c.b);
+    ec_fmul(&c, &c.p, u, c.gy, c.gy);
+    if (!proven_crypto_mp_eq(t, u, s)) return false;
+    ec_base(&c, &g);
+    ec_mul_plain_vartime(&c, &r, c.n.n, &g);
+    return proven_crypto_mp_is_zero(r.z, s) != 0;
+}
+
+/* k * P by ec_mul's windows and a bit at a time, for any k below the order - zero too - and an
+ * encoded P. True when the two agree: both the point at infinity, or the same point. */
+bool proven_crypto_ec_test_mul(proven_crypto_ec_curve_t curve, const proven_byte_t *k_be, proven_mem_view_t pub) {
+    proven_ec_curve_t c;
+    proven_ec_point_t q, a, b;
+    proven_crypto_limb_t k[EC_LIMBS], ax[EC_LIMBS], ay[EC_LIMBS], bx[EC_LIMBS], by[EC_LIMBS];
+    if (!ec_curve_init(&c, curve) || !ec_decode(&c, &q, pub) || !proven_crypto_mp_load_be(k, c.limbs, k_be, c.bytes) || !proven_crypto_mp_lt(k, c.n.n, c.limbs)) return false;
+    ec_mul(&c, &a, k, &q);
+    ec_mul_plain_vartime(&c, &b, k, &q);
+    const bool ainf = ec_affine(&c, ax, ay, &a) != 0, binf = ec_affine(&c, bx, by, &b) != 0;
+    if (ainf || binf) return ainf && binf;
+    return proven_crypto_mp_eq(ax, bx, c.limbs) != 0 && proven_crypto_mp_eq(ay, by, c.limbs) != 0;
+}
+
+/* The order's own product, square and inverse against the general code, for a and b below n.
+ * 1 when they agree, 0 when not, -1 where the build has none or a value is not below n. */
+int proven_crypto_ec_test_p256_order(const proven_u64 a[4], const proven_u64 b[4]) {
+#if EC_P256_FIELD
+    proven_ec_curve_t c;
+    if (!ec_curve_init(&c, PROVEN_CRYPTO_EC_P256)) return -1;
+    proven_crypto_limb_t x[4], y[4], want[4], got[4];
+    for (int i = 0; i < 4; ++i) { x[i] = a[i]; y[i] = b[i]; }
+    if (!proven_crypto_mp_lt(x, c.n.n, 4) || !proven_crypto_mp_lt(y, c.n.n, 4)) return -1;
+    proven_crypto_mp_montmul(&c.n, want, x, y);
+    p256n_mul(got, x, y);
+    if (!proven_crypto_mp_eq(got, want, 4)) return 0;
+    proven_crypto_mp_montmul(&c.n, want, x, x);
+    p256n_sqr_n(got, x, 1);
+    if (!proven_crypto_mp_eq(got, want, 4)) return 0;
+    proven_crypto_mp_inv_prime(&c.n, want, x);
+    p256n_inv(got, x);
+    return proven_crypto_mp_eq(got, want, 4) != 0;
+#else
+    (void)a; (void)b;
+    return -1;
+#endif
 }
 
 int proven_crypto_ec_test_p256_reduce(const proven_u64 t[8]) {
@@ -1269,6 +1276,40 @@ int proven_crypto_ec_test_p256_reduce(const proven_u64 t[8]) {
     return proven_crypto_mp_eq(got, want, 4) != 0;
 #else
     (void)t;
+    return -1;
+#endif
+}
+
+int proven_crypto_ec_test_p256_asm(const proven_u64 v[6][4]) {
+#if defined(EC_P256_ASM)
+    proven_ec_curve_t hw, c;
+    if (!ec_curve_init(&hw, PROVEN_CRYPTO_EC_P256) || !hw.p256_asm) return -1;
+    c = hw;
+    c.p256_asm = false;
+    for (int i = 0; i < 6; ++i) if (!proven_crypto_mp_lt(v[i], c.p.n, 4)) return -1;
+    bool same = true;
+    proven_u64 a[4], b[4], xy[8];
+    proven_sys_p256_mul(a, v[0], v[1]); p256_mul(b, v[0], v[1]);
+    same = same && proven_crypto_mp_eq(a, b, 4);
+    for (unsigned n = 1; n < 4; ++n) {
+        proven_sys_p256_sqr_n(a, v[0], n); p256_sqr_n(b, v[0], n);
+        same = same && proven_crypto_mp_eq(a, b, 4);
+    }
+    proven_ec_point_t p[2], got, want;
+    for (int i = 0; i < 2; ++i) { ec_copy(p[i].x, v[3 * i], 4); ec_copy(p[i].y, v[3 * i + 1], 4); ec_copy(p[i].z, v[3 * i + 2], 4); }
+    ec_copy(xy, v[3], 4); ec_copy(xy + 4, v[4], 4);
+#define SAME() (proven_crypto_mp_eq(got.x, want.x, 4) && proven_crypto_mp_eq(got.y, want.y, 4) && proven_crypto_mp_eq(got.z, want.z, 4))
+    ec_add(&hw, &got, &p[0], &p[1]); ec_add(&c, &want, &p[0], &p[1]);
+    same = same && SAME();
+    ec_add_affine(&hw, &got, &p[0], xy); ec_add_affine(&c, &want, &p[0], xy);
+    same = same && SAME();
+    got = want = p[0];
+    ec_double_n(&hw, &got, 3); ec_double_n(&c, &want, 3);
+    same = same && SAME();
+#undef SAME
+    return same;
+#else
+    (void)v;
     return -1;
 #endif
 }
@@ -1378,21 +1419,21 @@ bool proven_crypto_ec_test_vartime_add(proven_crypto_ec_curve_t curve, const pro
     ec_add(&c, &want, &p, &p);
     ec_jac_add_vartime(&c, &got, &jp, &jp);          if (!ec_test_same_vartime(&c, &got, &want)) return false;
     ec_jac_add_affine_vartime(&c, &got, &jp, px, py); if (!ec_test_same_vartime(&c, &got, &want)) return false;
-    ec_jac_double_vartime(&c, &got, &jp);             if (!ec_test_same_vartime(&c, &got, &want)) return false;
+    ec_jac_double(&c, &got, &jp);             if (!ec_test_same_vartime(&c, &got, &want)) return false;
     ec_add(&c, &want, &p, &np);
     ec_jac_add_vartime(&c, &got, &jp, &jnp);          if (!ec_test_same_vartime(&c, &got, &want)) return false;
     ec_jac_add_affine_vartime(&c, &got, &jp, nx, ny); if (!ec_test_same_vartime(&c, &got, &want)) return false;
     ec_jac_add_vartime(&c, &got, &jp, &jinf);         if (!ec_test_same_vartime(&c, &got, &p)) return false;
     ec_jac_add_vartime(&c, &got, &jinf, &jp);         if (!ec_test_same_vartime(&c, &got, &p)) return false;
     ec_jac_add_affine_vartime(&c, &got, &jinf, px, py); if (!ec_test_same_vartime(&c, &got, &p)) return false;
-    ec_jac_double_vartime(&c, &got, &jinf);           if (!ec_test_same_vartime(&c, &got, &inf)) return false;
+    ec_jac_double(&c, &got, &jinf);           if (!ec_test_same_vartime(&c, &got, &inf)) return false;
     ec_add(&c, &want, &p, &p2);
     ec_jac_add_vartime(&c, &got, &jp2, &jp);          if (!ec_test_same_vartime(&c, &got, &want)) return false;
     ec_jac_add_affine_vartime(&c, &got, &jp2, px, py); if (!ec_test_same_vartime(&c, &got, &want)) return false;
     /* And a sum whose inputs are not affine: 2P + (2P + P) = 5P against the complete formulas. */
     proven_ec_jac_t j3;
     ec_jac_add_affine_vartime(&c, &j3, &jp2, px, py);
-    ec_jac_double_vartime(&c, &jp2, &jp);             /* 2P with a Z that is not one */
+    ec_jac_double(&c, &jp2, &jp);             /* 2P with a Z that is not one */
     ec_jac_add_vartime(&c, &got, &jp2, &j3);
     ec_add(&c, &want, &want, &p2);
     return ec_test_same_vartime(&c, &got, &want);

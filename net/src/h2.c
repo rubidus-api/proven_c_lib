@@ -115,7 +115,7 @@ proven_err_t proven_h2_settings_next(proven_mem_view_t payload, proven_size_t *p
     if (payload.size - *pos < 6) { *code = PROVEN_H2_FRAME_SIZE_ERROR; return PROVEN_ERR_INVALID_FORMAT; }
     const proven_byte_t *p = payload.ptr + *pos;
     proven_h2_setting_t s = { .id = proven_load_u16_be(p), .value = proven_load_u32_be(p + 2) };
-    if ((s.id == PROVEN_H2_SETTINGS_ENABLE_PUSH || s.id == PROVEN_H2_SETTINGS_ENABLE_CONNECT_PROTOCOL) && s.value > 1) *code = PROVEN_H2_PROTOCOL_ERROR;
+    if ((s.id == PROVEN_H2_SETTINGS_ENABLE_PUSH || s.id == PROVEN_H2_SETTINGS_ENABLE_CONNECT_PROTOCOL || s.id == PROVEN_H2_SETTINGS_NO_RFC7540_PRIORITIES) && s.value > 1) *code = PROVEN_H2_PROTOCOL_ERROR;
     else if (s.id == PROVEN_H2_SETTINGS_INITIAL_WINDOW_SIZE && s.value > PROVEN_H2_MAX_WINDOW) *code = PROVEN_H2_FLOW_CONTROL_ERROR;
     else if (s.id == PROVEN_H2_SETTINGS_MAX_FRAME_SIZE && (s.value < PROVEN_H2_MIN_MAX_FRAME_SIZE || s.value > PROVEN_H2_MAX_MAX_FRAME_SIZE)) *code = PROVEN_H2_PROTOCOL_ERROR;
     if (*code != PROVEN_H2_NO_ERROR) return PROVEN_ERR_INVALID_FORMAT;

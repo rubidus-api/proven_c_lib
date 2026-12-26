@@ -1253,17 +1253,6 @@ def emit_root(comp, root, ucd, groups, tags, parents, out_path):
         fail("too many blocks")
     mid = [new_index[m] for m in mid]
     leaf = [v for b in kept for v in b]
-    ctop, cmid, cleaf = trie(lambda cp: ucd.ccc.get(cp, 0))
-    # Canonical decompositions, full, Hangul's excepted (computed).
-    dkeys = sorted(ucd.decomp)
-    dvals = []
-    dpool = []
-    for cp in dkeys:
-        d = ucd.nfd_cp(cp)
-        if len(d) > 7:
-            fail("a decomposition longer than 7")
-        dvals.append(len(dpool) << 3 | len(d))
-        dpool += d
     # Code points the byte-prefix skip must not stop before: non-starters, what decomposes to one first,
     # the later characters of contractions, and starters that weigh nothing at the first level.
     unsafe = set(ucd.ccc)
@@ -1297,12 +1286,6 @@ def emit_root(comp, root, ucd, groups, tags, parents, out_path):
         f.write(c_array("coll_root_linear", "proven_u32", linear, 8))
         f.write(c_array("coll_root_compact", "proven_u32", pools.compact, 8))
         f.write(c_array("coll_root_data", "proven_u32", pools.data, 8))
-        f.write(c_array("coll_ccc_top", "proven_u8", ctop))
-        f.write(c_array("coll_ccc_mid", "proven_u16", cmid))
-        f.write(c_array("coll_ccc_leaf", "proven_u8", cleaf, 16))
-        f.write(c_array("coll_decomp_keys", "proven_u32", dkeys, 10))
-        f.write(c_array("coll_decomp_values", "proven_u16", dvals))
-        f.write(c_array("coll_decomp_pool", "proven_u32", dpool, 10))
         f.write(c_array("coll_unsafe", "proven_u32", [x for r in unsafe_r for x in r], 10))
         f.write(c_array("coll_nd_zeros", "proven_u32", sorted(ucd.nd_zeros), 10))
         f.write(c_array("coll_implicit", "proven_u32", [x for r in root.implicit_ranges for x in r], 8))
@@ -1317,8 +1300,7 @@ def emit_root(comp, root, ucd, groups, tags, parents, out_path):
         f.write(line + "\";\n")
         f.write("static const char coll_parents[] = \"%s\";\n" % " ".join("%s=%s" % kv for kv in parents))
     sizes = {"top": 2 * len(top), "mid": 2 * len(mid), "leaf": 4 * len(leaf) + 4 * len(linear), "compact": 4 * len(pools.compact),
-             "data": 4 * len(pools.data), "ccc": len(ctop) + 2 * len(cmid) + len(cleaf),
-             "decomp": 6 * len(dkeys) + 4 * len(dpool), "unsafe": 8 * len(unsafe_r)}
+             "data": 4 * len(pools.data), "unsafe": 8 * len(unsafe_r)}
     return sizes
 
 

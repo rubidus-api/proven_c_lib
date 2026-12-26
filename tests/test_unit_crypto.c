@@ -179,16 +179,16 @@ int main(void) {
     }
 
     // ---------------------------------------------------------------
-    PROVEN_TEST_SECTION("multi-precision rows",
-        "The Montgomery product and square on the processor's rows (MULX, ADX) and on the portable loops: the same limbs, for random and all-ones values and moduli, and every length of row.",
-        "Check crypto/platform/proven_sys_mp.c, and mp_rows and mp_rows_reduce in crypto/src/crypto_mp.c.");
+    PROVEN_TEST_SECTION("Montgomery products, both implementations",
+        "The Montgomery product, square and secret power in assembly (MULX, ADX) and on the portable loops: the same limbs, for random and all-ones values and moduli, at every length from 15 limbs of 64 bits to 65, and at whole blocks of eight up to 128.",
+        "Check crypto/platform/proven_sys_mp_x86_64.S, and mp_asm_mont, mp_montsqr_n and mp_pick in crypto/src/crypto_mp.c.");
     {
-        const bool rows = proven_crypto_mp_force_portable(false);
+        const bool has = proven_crypto_mp_force_portable(false);
         proven_size_t differ = 0, cases = 0;
         proven_u64 x = 0x9e3779b97f4a7c15ull;
-        for (proven_size_t bytes = 120; bytes <= 520; bytes += 8) {
+        for (proven_size_t bytes = 120; bytes <= 1024; bytes = bytes < 520 ? bytes + 8 : (bytes + 64) / 64 * 64) {
             for (int kind = 0; kind < 6; ++kind) {
-                static proven_byte_t be[520], av[520], bv[520];
+                static proven_byte_t be[1024], av[1024], bv[1024];
                 for (proven_size_t i = 0; i < bytes; ++i) {
                     x ^= x << 13; x ^= x >> 7; x ^= x << 17;
                     be[i] = kind & 1 ? 0xff : (proven_byte_t)(x >> 24);
@@ -202,17 +202,64 @@ int main(void) {
                 av[0] = (proven_byte_t)(kind >= 2 ? be[0] - 1 : av[0] % be[0]); bv[0] = (proven_byte_t)(kind >= 4 ? be[0] - 1 : bv[0] % be[0]);
                 if (!proven_crypto_mp_load_be(a, m.limbs, av, bytes) || !proven_crypto_mp_load_be(b, m.limbs, bv, bytes)) { differ++; continue; }
                 const proven_size_t n = m.limbs * sizeof a[0];
-                for (int op = 0; op < 3; ++op) {
+                const bool power = bytes % 64 == 0 && bytes <= PROVEN_CRYPTO_MP_CT_MAX_BYTES;
+                for (int op = 0; op < (power ? 4 : 3); ++op) {
                     (void)proven_crypto_mp_force_portable(true);
-                    if (op == 0) proven_crypto_mp_montmul(&m, p1, a, b); else if (op == 1) proven_crypto_mp_montsqr(&m, p1, a); else { memcpy(p1, b, n); proven_crypto_mp_montmul(&m, p1, p1, p1); }
+                    if (op == 0) proven_crypto_mp_montmul(&m, p1, a, b); else if (op == 1) proven_crypto_mp_montsqr(&m, p1, a); else if (op == 3) { if (!proven_crypto_mp_pow_ct(&m, p1, a, b)) differ++; } else { memcpy(p1, b, n); proven_crypto_mp_montmul(&m, p1, p1, p1); }
                     (void)proven_crypto_mp_force_portable(false);
-                    if (op == 0) proven_crypto_mp_montmul(&m, p2, a, b); else if (op == 1) proven_crypto_mp_montsqr(&m, p2, a); else { memcpy(p2, b, n); proven_crypto_mp_montmul(&m, p2, p2, p2); }
+                    if (op == 0) proven_crypto_mp_montmul(&m, p2, a, b); else if (op == 1) proven_crypto_mp_montsqr(&m, p2, a); else if (op == 3) { if (!proven_crypto_mp_pow_ct(&m, p2, a, b)) differ++; } else { memcpy(p2, b, n); proven_crypto_mp_montmul(&m, p2, p2, p2); }
                     cases++;
                     if (memcmp(p1, p2, n) != 0) differ++;
                 }
             }
         }
-        PROVEN_TEST_ASSERT(differ == 0 && cases == 51 * 6 * 3, rows ? "the processor's rows and the portable loops agree on 918 products" : "no rows on this processor or build: the portable loops alone", "");
+        PROVEN_TEST_ASSERT(differ == 0 && cases == 59 * 6 * 3 + 3 * 6, has ? "the assembly and the portable loops agree on 1,062 products and 18 powers" : "no assembly on this processor or build: the portable loops alone", "");
+    }
+
+    // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("SHA-256, both implementations",
+        "The processor's SHA-256 instructions and the portable code: the same digest at every length and alignment, whole and in two pieces, and the same block function from any state.",
+        "Check crypto/platform/proven_sys_sha.c, and sha256_blocks in crypto/src/sha2.c.");
+    {
+        const bool has = proven_crypto_sha256_force_portable(false);
+        static proven_byte_t text[4200];
+        proven_u64 x = 0x2545f4914f6cdd1dull;
+        for (proven_size_t i = 0; i < sizeof text; ++i) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; text[i] = (proven_byte_t)(x >> 24); }
+        proven_size_t differ = 0;
+        for (proven_size_t len = 0; len <= 4160; len = len < 520 ? len + 1 : len + 91) {
+            proven_byte_t a[32], b[32], c[32];
+            const proven_mem_view_t v = { text + len % 33, len };
+            proven_sha256(v, a);
+            proven_sha256_t two;
+            const proven_size_t cut = len * 3 / 7;
+            proven_sha256_init(&two);
+            proven_sha256_update(&two, (proven_mem_view_t){ v.ptr, cut });
+            (void)proven_crypto_sha256_force_portable(true);
+            proven_sha256(v, b);
+            (void)proven_crypto_sha256_force_portable(false);
+            proven_sha256_update(&two, (proven_mem_view_t){ v.ptr + cut, len - cut });
+            proven_sha256_final(&two, c);
+            if (memcmp(a, b, 32) != 0 || memcmp(a, c, 32) != 0) differ++;
+        }
+        proven_u32 s1[8], s2[8];
+        for (int i = 0; i < 8; ++i) s1[i] = s2[i] = 0xffffffffu - (proven_u32)i;
+        for (proven_size_t i = 0; i + 64 <= sizeof text; i += 29) {
+            proven_sha256_compress(s1, text + i);
+            (void)proven_crypto_sha256_force_portable(true);
+            proven_sha256_compress(s2, text + i);
+            (void)proven_crypto_sha256_force_portable(false);
+            if (memcmp(s1, s2, sizeof s1) != 0) differ++;
+        }
+        PROVEN_TEST_ASSERT(differ == 0, has ? "the processor's instructions and the portable code agree at 561 lengths and over a chain of 143 blocks" : "no SHA-256 instructions on this processor or build: the portable code alone", "");
+        /* FIPS 180-4's example, on both. */
+        static const proven_byte_t abc[32] = { 0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+                                               0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad };
+        proven_byte_t d1[32], d2[32];
+        proven_sha256((proven_mem_view_t){ (const proven_byte_t *)"abc", 3 }, d1);
+        (void)proven_crypto_sha256_force_portable(true);
+        proven_sha256((proven_mem_view_t){ (const proven_byte_t *)"abc", 3 }, d2);
+        (void)proven_crypto_sha256_force_portable(false);
+        PROVEN_TEST_ASSERT(memcmp(d1, abc, 32) == 0 && memcmp(d2, abc, 32) == 0, "both give the standard's digest of \"abc\"", "");
     }
 
     // ---------------------------------------------------------------
@@ -375,6 +422,30 @@ int main(void) {
                 "Inspect proven_sys_aes_gcm in crypto/platform/proven_sys_aes.c: the stitched loop, the group it hashes, what is left after it, and the lengths block.");
             PROVEN_TEST_ASSERT(cleared == 2049 + 65 * 11, "one pass: a wrong tag is refused, and the plaintext written during the pass is cleared - every byte asked for and none beyond", "");
             PROVEN_TEST_ASSERT(opened == 2049 + 65 * 11, "one pass: a changed byte of ciphertext anywhere is refused", "");
+
+            /* The walks above took the widest form the processor has. Here the form with one block
+             * to a register against the one with two (VAES), each opening what the other sealed, and
+             * on a message long enough for the counter to carry past its low sixteen bits. */
+            const bool wide = proven_sys_aes_force_narrow(false);
+            static proven_byte_t lng[(1u << 20) + 700], n1[(1u << 20) + 700], n2[(1u << 20) + 700];
+            for (proven_size_t i = 0; i < sizeof lng; ++i) lng[i] = (proven_byte_t)(i * 167 + i / 251);
+            proven_size_t apart = 0;
+            for (proven_size_t n = 0; n <= 2100; ++n) {
+                const proven_size_t len = n <= 2048 ? n : (n < 2100 ? 16384 - 26 + n - 2049 : sizeof lng - 1), at = len == sizeof lng - 1 ? 1 : n % 2;
+                const proven_mem_view_t ad = { lng + 5, n % 40 };
+                (void)proven_crypto_aes_gcm_init(&hw, key, n % 2 ? 32 : 16);
+                proven_crypto_aes_gcm_seal(&hw, nonce, ad, (proven_mem_view_t){ lng + at, len }, n1, tag_hw);
+                (void)proven_sys_aes_force_narrow(true);
+                proven_crypto_aes_gcm_seal(&hw, nonce, ad, (proven_mem_view_t){ lng + at, len }, n2, tag_sw);
+                bool row = memcmp(n1, n2, len) == 0 && memcmp(tag_hw, tag_sw, 16) == 0;
+                row = row && proven_crypto_aes_gcm_open(&hw, nonce, ad, (proven_mem_view_t){ n1, len }, tag_hw, n1) && memcmp(n1, lng + at, len) == 0;
+                (void)proven_sys_aes_force_narrow(false);
+                row = row && proven_crypto_aes_gcm_open(&hw, nonce, ad, (proven_mem_view_t){ n2, len }, tag_sw, n2) && memcmp(n2, lng + at, len) == 0;
+                if (!row) apart++;
+            }
+            PROVEN_TEST_ASSERT(apart == 0, wide ? "two blocks to a register and one give the same ciphertext and tag: every length to 2,048, about 16 KiB, and 1 MiB"
+                                                : "no VAES on this processor or build: the form with one block to a register alone",
+                "Inspect aes_gcm_wide in crypto/platform/proven_sys_aes.c: the two folds of a group, the counter's words, and the last group sealed.");
         } else {
             PROVEN_TEST_INFO("this processor or build has no hardware AES path; only the portable code ran");
         }
@@ -441,6 +512,33 @@ int main(void) {
         PROVEN_TEST_ASSERT(good == COUNT(CRV_MP) && good >= 60, "every case, including 0, 1 and n-1 as operands", "");
         PROVEN_TEST_ASSERT(secret_inits >= 40, "and the modulus prepared as a secret one agrees, for those of eight bytes and more", "");
         static const proven_byte_t even[] = { 0x01, 0x00 }, one[] = { 0x01 }, zero[] = { 0x00, 0x00 };
+        {
+            /* A public modulus with its top bit set is prepared by long division, whose estimate
+             * of a quotient's limb can be too large by one or two, or the largest limb: moduli
+             * made of all-ones, zero, lone-bit and random words lead there. Against the way a
+             * secret modulus takes. */
+            static proven_crypto_mp_mod_t pub, sec;
+            static proven_byte_t be[264];
+            proven_u64 x = 0xd1b54a32d192ed03ull;
+            proven_size_t tried = 0, same = 0;
+            for (proven_size_t bytes = 8; bytes <= sizeof be; bytes += bytes < 72 ? 8 : 64) {
+                for (int shape = 0; shape < 48; ++shape) {
+                    for (proven_size_t i = 0; i < bytes; i += 8) {
+                        x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                        const int kind = i == 0 ? shape % 4 : shape < 24 ? shape / 4 : (int)(x >> 40) % 6;
+                        const proven_u64 w = kind == 0 ? 0 : kind == 1 ? ~(proven_u64)0 : kind == 2 ? x : kind == 3 ? 1 : kind == 4 ? (proven_u64)1 << 63 : x >> 33;
+                        for (int b = 0; b < 8; ++b) be[i + (proven_size_t)b] = (proven_byte_t)(w >> (56 - 8 * b));
+                    }
+                    be[0] |= 0x80; be[bytes - 1] |= 1;
+                    tried++;
+                    if (!proven_crypto_mp_mod_init(&pub, be, bytes) || !proven_crypto_mp_mod_init_secret(&sec, be, bytes)) continue;
+                    if (pub.limbs == sec.limbs && pub.n0inv == sec.n0inv && memcmp(pub.n, sec.n, pub.limbs * sizeof pub.n[0]) == 0 &&
+                        memcmp(pub.rr, sec.rr, pub.limbs * sizeof pub.rr[0]) == 0) same++;
+                }
+            }
+            PROVEN_TEST_ASSERT(tried >= 500 && same == tried,
+                "a public modulus with its top bit set, prepared by long division, gives the numbers a secret one of the same value does", "");
+        }
         PROVEN_TEST_ASSERT(!proven_crypto_mp_mod_init(&m, even, 2) && !proven_crypto_mp_mod_init(&m, one, 1) && !proven_crypto_mp_mod_init(&m, zero, 2) &&
                            !proven_crypto_mp_mod_init(&m, one, 0),
             "an even modulus, 1, 0 and nothing are not moduli", "");
@@ -607,47 +705,53 @@ int main(void) {
                            !proven_crypto_ecdsa_verify(PROVEN_CRYPTO_EC_P256, (proven_mem_view_t){ pub, 65 }, (proven_mem_view_t){ digest, 32 }, (proven_mem_view_t){ order, 32 }, (proven_mem_view_t){ r0, 32 }),
             "a signature with r or s of zero is refused", "");
 
-        /* The generator's table, and the comb that reads it: five teeth d = ceil(bits / 5)
-         * apart, so the edges of the teeth are where a column changes meaning; an even scalar
-         * takes another way (n - k, and the result negated) than an odd one. */
+        PROVEN_TEST_ASSERT(proven_crypto_ec_test_constants(PROVEN_CRYPTO_EC_P256) && proven_crypto_ec_test_constants(PROVEN_CRYPTO_EC_P384),
+            "each curve's constants are what the general code computes from its prime and order, and the generator is on the curve and of that order", "");
+        /* The generator's table, and the combs that read it: teeth 1, 11, 52 or 77 bits apart by
+         * the table the build has, seven, six or five of them, so a scalar with an edge at any
+         * multiple of 7 or 11 is one where a column changes meaning; an even scalar takes
+         * another way (n - k, and the result negated) than an odd one. */
         PROVEN_TEST_ASSERT(proven_crypto_ec_test_generator_table(PROVEN_CRYPTO_EC_P256) && proven_crypto_ec_test_generator_table(PROVEN_CRYPTO_EC_P384),
             "every entry of each curve's table of the generator is what the general multiplication gives", "");
         {
             static const char *const orders[2] = { "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
                                                    "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973" };
             proven_u64 x = 0x2545f4914f6cdd1dull;
-            proven_size_t tried = 0, agreed = 0;
+            proven_size_t tried = 0, agreed = 0, walked = 0;
             for (int cv = 0; cv < 2; ++cv) {
                 const proven_crypto_ec_curve_t curve = cv == 0 ? PROVEN_CRYPTO_EC_P256 : PROVEN_CRYPTO_EC_P384;
-                const proven_size_t sz = proven_crypto_ec_size(curve), d = (sz * 8 + 4) / 5;
-                proven_byte_t n[48], k[48];
+                const proven_size_t sz = proven_crypto_ec_size(curve);
+                proven_byte_t n[48], k[48], point[97];
                 for (proven_size_t i = 0; i < sz; ++i) { char h[3] = { orders[cv][2 * i], orders[cv][2 * i + 1], 0 }; n[i] = (proven_byte_t)strtoul(h, NULL, 16); }
-                for (int which = 0; which < 60; ++which) {
+                memset(k, 0x5a, sz);
+                PROVEN_TEST_ASSERT(proven_crypto_ec_public(curve, k, point), "a point that is not the generator", "");
+                for (int which = 0; which < 340; ++which) {
                     memset(k, 0, sz);
-                    if (which == 1) k[sz - 1] = 1;
-                    else if (which == 2) k[sz - 1] = 15;
-                    else if (which == 3) k[sz - 1] = 16;
-                    else if (which == 4) { memcpy(k, n, sz); k[sz - 1] -= 1; }                 /* n - 1 */
-                    else if (which == 5) { memcpy(k, n, sz); k[sz - 1] -= 2; }                 /* n - 2 */
-                    else if (which >= 6 && which < 21) {
-                        /* 2^(t d), 2^(t d) - 1 and 2^(t d + d - 1), for each tooth t - the last
-                         * tooth's past the curve's bits where it is cut short */
-                        const proven_size_t t = (proven_size_t)(which - 6) / 3, kind = (proven_size_t)(which - 6) % 3;
-                        proven_size_t bit = kind == 2 ? t * d + d - 1 : t * d;
-                        if (bit >= sz * 8 - 1) bit = sz * 8 - 2;                                /* below the order */
-                        if (kind == 1) { for (proven_size_t b = 0; b < bit; ++b) k[sz - 1 - b / 8] |= (proven_byte_t)(1u << (b % 8)); }
+                    if (which < 40) k[sz - 1] = (proven_byte_t)which;                          /* 0 to 39: 34 and 38 double in the last addition */
+                    else if (which < 79) { memcpy(k, n, sz); k[sz - 1] -= (proven_byte_t)(which - 39); }   /* n - 1 to n - 39 */
+                    else if (which < 300) {
+                        /* 2^bit and 2^bit - 1, at each multiple of 7 and of 11 and beside it */
+                        const proven_size_t step = (proven_size_t)(which - 79) / 2, bit = step < 55 ? 7 * step : 11 * (step - 55);
+                        if (bit >= sz * 8 - 1) continue;                                        /* below the order */
+                        if (which % 2) { for (proven_size_t b = 0; b < bit; ++b) k[sz - 1 - b / 8] |= (proven_byte_t)(1u << (b % 8)); }
                         else k[sz - 1 - bit / 8] |= (proven_byte_t)(1u << (bit % 8));
-                    } else if (which >= 21) {
+                    } else {
                         for (proven_size_t i = 0; i < sz; ++i) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; k[i] = (proven_byte_t)(x >> 32); }
                         k[0] &= 0x7f;                                                           /* below the order */
-                        if (which % 7 == 0) memset(k + sz / 4, 0, sz / 4);                      /* a run of zero columns in one tooth */
+                        if (which % 7 == 0) memset(k + sz / 4, 0, sz / 4);                      /* a run of zeros, */
+                        if (which % 7 == 1) memset(k + sz / 4, 0xff, sz / 2);                   /* and of ones */
                     }
                     tried++;
                     if (proven_crypto_ec_test_base_mul(curve, k)) agreed++;
+                    if (proven_crypto_ec_test_mul(curve, k, (proven_mem_view_t){ point, 1 + 2 * sz })) walked++;
                 }
             }
-            PROVEN_TEST_ASSERT(tried == 120 && agreed == tried,
-                "k G by the table agrees with the general walk for k of 0, 1, 15, 16, n - 1, n - 2, the edges of every tooth and thirty-nine random scalars, on both curves", "");
+            printf("  k P by the windows, and k G by a table of %d KiB: %zu scalars\n",
+                   PROVEN_CRYPTO_P256_TABLE == PROVEN_CRYPTO_P256_TABLE_LARGE ? 148 : PROVEN_CRYPTO_P256_TABLE == PROVEN_CRYPTO_P256_TABLE_MEDIUM ? 8 : 1, (size_t)tried);
+            PROVEN_TEST_ASSERT(tried >= 500 && walked == tried,
+                "k P by signed windows agrees with doubling and adding a bit at a time, for k of 0 to 39, n - 1 to n - 39, the powers of two and one less, and random scalars, on both curves", "");
+            PROVEN_TEST_ASSERT(agreed == tried,
+                "k G by the table agrees with the windows for the same scalars", "");
         }
 
         /* Verification's walk is variable time, with formulas that are wrong for P + P,
@@ -718,6 +822,31 @@ int main(void) {
             PROVEN_TEST_ASSERT(tried == 80 && agreed == tried,
                 "k1 G + k2 Q in variable time agrees with the constant-time code on both curves: Q = G with k1 = k2, with k1 = n - k2 and with either or both zero; Q = -G with k1 = k2; random Q with long runs of ones and zeros; and random scalars", "");
         }
+    }
+
+    // ---------------------------------------------------------------
+    PROVEN_TEST_SECTION("P-256's order against the general code",
+        "A product, a square and an inverse modulo the order of P-256 by the code for it alone and by the general one, at the edges of the order and of 2^256 and for random values.",
+        "Check the p256n_* functions in crypto/src/crypto_ec.c.");
+    {
+        const proven_u64 N[4] = { 0xf3b9cac2fc632551ull, 0xbce6faada7179e84ull, 0xffffffffffffffffull, 0xffffffff00000000ull };
+        proven_u64 v[40][4] = { { 0 }, { 1 }, { 2 }, { N[0] - 1, N[1], N[2], N[3] }, { N[0] - 2, N[1], N[2], N[3] },
+                                { 0, 0, 0, N[3] }, { ~0ull, ~0ull, ~0ull, N[3] - 1 }, { ~0ull, ~0ull, ~0ull, 0 }, { 0, 0, ~0ull, 0 }, { ~0ull, 0, 0, 0 },
+                                { 0x0c46353d039cdaafull, 0x4319055258e8617bull, 0, 0x00000000ffffffffull },          /* 2^256 - n: 1 in Montgomery form */
+                                { 0x79dce5617e3192a8ull, 0xde737d56d38bcf42ull, 0x7fffffffffffffffull, 0x7fffffff80000000ull } };   /* (n - 1) / 2 */
+        proven_u64 x = 0x7f4a7c159e3779b9ull;
+        for (int i = 12; i < 40; ++i) for (int j = 0; j < 4; ++j) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; v[i][j] = j == 3 ? x >> 1 : x; }
+        int pairs = 0, same = 0;
+        for (int i = 0; i < 40; ++i) for (int j = 0; j < 40; ++j) {
+            if (i >= 12 && j >= 12 && i != j) continue;
+            const int got = proven_crypto_ec_test_p256_order(v[i], v[j]);
+            if (got < 0) continue;
+            pairs++;
+            if (got == 1) same++;
+        }
+        printf("  modulo the order of P-256: %d of %d pairs agree with the general code\n", same, pairs);
+        PROVEN_TEST_ASSERT(same == pairs && (pairs >= 800 || proven_crypto_ec_test_p256_order(v[1], v[1]) < 0),
+            "the product, square and inverse modulo P-256's order agree with the general code", "");
     }
 
     // ---------------------------------------------------------------
@@ -857,6 +986,53 @@ int main(void) {
             PROVEN_TEST_ASSERT(matched == pairs && (pairs >= 100 || proven_crypto_ec_test_p256_addsub(V[0], V[0]) < 0),
                 "P-256's own addition and subtraction agree with the general code at the edges of p and 2^256", "");
         }
+        {
+            /* The assembly (x86-64 with BMI2 and ADX) against the C code, on numbers made of the words at
+             * which carries happen; then the whole operations, which above ran on the assembly alone. */
+            static const proven_u64 W[] = { 0, 1, 2, 0xffffffffull, 0x100000000ull, 0xffffffff00000000ull, 0xffffffff00000001ull, 0xfffffffffffffffeull, 0xffffffffffffffffull, 0x8000000000000000ull, 0x0123456789abcdefull };
+            const proven_u64 words = sizeof W / sizeof W[0];
+            proven_u64 g = 0x9e3779b97f4a7c15ull;
+            int tried_asm = 0, same_asm = 0, tried_25519 = 0, same_25519 = 0;
+            for (int i = 0; i < 6000; ++i) {
+                proven_u64 v[6][4];
+                for (int n = 0; n < 6; ++n)
+                    for (int w = 0; w < 4; ++w) {
+                        g ^= g << 13; g ^= g >> 7; g ^= g << 17;
+                        v[n][w] = (g >> 8) % 7 == 0 ? g : W[(g >> 16) % words];
+                        if (n == 5 && i % 3 == 0) v[n][w] = v[2][w];
+                        if (n >= 3 && i % 50 == 0) v[n][w] = v[n - 3][w];         /* the same point twice */
+                    }
+                const int c25519 = proven_crypto_25519_test_asm(v[0], v[1]);
+                if (c25519 >= 0) { tried_25519++; same_25519 += c25519; }
+                for (int n = 0; n < 6; ++n)
+                    if (v[n][3] >= P[3]) {                                       /* just below p, then */
+                        v[n][3] = P[3]; v[n][2] = 0; v[n][1] &= 0xffffffffull;
+                        if (v[n][0] == P[0]) v[n][0]--;
+                    }
+                const int p256 = proven_crypto_ec_test_p256_asm((const proven_u64 (*)[4])v);
+                if (p256 >= 0) { tried_asm++; same_asm += p256; }
+            }
+            const bool has = proven_crypto_ec_force_c_(true);
+            static proven_byte_t pub_c[65], sh_c[32], sig_c[64];
+            bool whole = true;
+            for (int i = 0; i < 40 && has; ++i) {
+                for (int on = 0; on < 2; ++on) {
+                    (void)proven_crypto_ec_force_c_(on != 0);
+                    proven_byte_t *pb = on ? pub_c : pub_a[0], *s = on ? sh_c : sh[0], *sg = on ? sig_c : sig[0];
+                    whole = whole && proven_crypto_ec_public(PROVEN_CRYPTO_EC_P256, k[i], pb) &&
+                            proven_crypto_ecdh(PROVEN_CRYPTO_EC_P256, k[(i + 7) % 40], (proven_mem_view_t){ pb, 65 }, s) &&
+                            proven_crypto_ecdsa_sign(PROVEN_CRYPTO_EC_P256, PROVEN_HMAC_SHA256, k[i], (proven_mem_view_t){ digest, 32 }, sg) &&
+                            proven_crypto_ecdsa_verify(PROVEN_CRYPTO_EC_P256, (proven_mem_view_t){ pb, 65 }, (proven_mem_view_t){ digest, 32 },
+                                                       (proven_mem_view_t){ sg, 32 }, (proven_mem_view_t){ sg + 32, 32 });
+                }
+                whole = whole && memcmp(pub_c, pub_a[0], 65) == 0 && memcmp(sh_c, sh[0], 32) == 0 && memcmp(sig_c, sig[0], 64) == 0;
+            }
+            (void)proven_crypto_ec_force_c_(false);
+            printf("  the assembly's fields: %s; P-256 %d of %d, Curve25519 %d of %d\n", has ? "here" : "not here, or not built", same_asm, tried_asm, same_25519, tried_25519);
+            PROVEN_TEST_ASSERT(same_asm == tried_asm && same_25519 == tried_25519 && (!has || (tried_asm == 6000 && tried_25519 == 6000)),
+                "the assembly's products, squares, additions and doublings give what the C code gives, at the words where carries happen", "");
+            PROVEN_TEST_ASSERT(whole, "every key, secret and signature of P-256 is the same with the assembly and without it", "");
+        }
 #endif
     }
 
@@ -918,6 +1094,16 @@ int main(void) {
                 if (i == 0) first = memcmp(k, once, 32) == 0;
             }
             PROVEN_TEST_ASSERT(ok && first && memcmp(k, thousand, 32) == 0, "the iterated X25519 of RFC 7748, after one round and after a thousand", "");
+            /* Where the processor has the assembly, that was it: now the C code. */
+            if (proven_crypto_25519_force_c_(true)) {
+                memset(k, 0, 32); memset(u, 0, 32); k[0] = u[0] = 9;
+                for (int i = 0; i < 1000 && ok; ++i) {
+                    ok = proven_crypto_x25519(r, k, u);
+                    memcpy(u, k, 32); memcpy(k, r, 32);
+                }
+                PROVEN_TEST_ASSERT(ok && memcmp(k, thousand, 32) == 0, "the same thousand rounds by the C code", "");
+            }
+            (void)proven_crypto_25519_force_c_(false);
         }
         /* What a coordinate's encoding may be: the 256th bit is not part of it, and a value of
          * p or more is read modulo p - so u and u + p give the same answer, to the byte. */
@@ -932,6 +1118,10 @@ int main(void) {
                 ok = ok && ra == rb && memcmp(a, b, 32) == 0;
                 u[31] |= 0x80;
                 rb = proven_crypto_x25519(b, k, u);
+                ok = ok && ra == rb && memcmp(a, b, 32) == 0;
+                (void)proven_crypto_25519_force_c_(true);
+                rb = proven_crypto_x25519(b, k, v);
+                (void)proven_crypto_25519_force_c_(false);
                 ok = ok && ra == rb && memcmp(a, b, 32) == 0;
             }
             memset(v, 0xff, 32); v[0] = 0xed; v[31] = 0x7f;                                   /* p itself is zero */

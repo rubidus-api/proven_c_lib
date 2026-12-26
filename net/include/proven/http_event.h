@@ -100,6 +100,7 @@ typedef struct {
     bool http3_retry;                    /**< HTTP/3: answer every client's first packet with a Retry (RFC 9000 section 8.1.2), so that no state is kept for an address until it has shown that it receives there - one round trip more for every connection, for a server under load. Without it no more than three times what an address has sent is sent to it before it is validated, as always */
     proven_size_t http3_window_bytes;    /**< HTTP/3: request-body bytes a client may send on one stream, and on a connection as a whole, before the handler has taken them (QUIC's flow control, RFC 9000 section 4) - as `http2_window_bytes` is for HTTP/2. 0: it starts at 256 KiB per stream and 1 MiB per connection and grows - doubling while the bodies are read as fast as they come, up to 16 MiB per stream and 24 MiB per connection (since v0.71.0, RFC-0019); a body not read stops the growth. A value set here is fixed, as before. At most 2^31-1. proven_http_event_server_set_window lowers either while the server runs */
     proven_size_t http3_header_table_bytes; /**< HTTP/3: the QPACK dynamic table a client's encoder may fill for this server's decoder (RFC 9204; RFC-0032), said in SETTINGS with 16 streams that may wait for its inserts. Made only when a client first uses it: then about twice this per connection. 0: 4,096. 32 to 1 MiB. The same size bounds the table the server's encoder fills for the client (since v0.96.0), when the client allows one: it refers only to entries the client has acknowledged, so a client never waits, and never inserts a field marked sensitive or a short credential */
+    bool no_priorities;                  /**< HTTP/2 and HTTP/3: true: every response being sent has an equal turn, whatever the client asked for. false: responses on a connection go in the order RFC 9218 describes, from the request's `Priority` field and the client's PRIORITY_UPDATE frames - see proven_http_stream_priority; and over HTTP/2 the system is asked to hold little of what it cannot send yet (TCP_NOTSENT_LOWAT, 128 KiB, where there is one), so that an urgent response is not behind it */
     bool http3_no_header_table;          /**< HTTP/3: no such table in either direction: every head goes in full, as before v0.95.0 */
 } proven_http_event_server_config_t;
 
@@ -483,5 +484,44 @@ int proven_http_stream_protocol(const proven_http_stream_t *stream);
  *         425 to anything else that arrives early. Always false over HTTP/1.1 and HTTP/2. */
 [[nodiscard]]
 bool proven_http_stream_early(const proven_http_stream_t *stream);
+
+/** @brief A response's priority among those on its connection (RFC 9218). */
+typedef struct {
+    proven_u8 urgency;                   /**< 0 (first) to 7 (background work). 3 when nobody said */
+    bool incremental;                    /**< the client can use the response's first part before it has the rest */
+} proven_http_priority_t;
+
+/**
+ * @brief The priority this response is being sent with: what the client asked for - in the
+ *        request's `Priority` field, or later in a PRIORITY_UPDATE frame - or what
+ *        proven_http_stream_set_priority set.
+ *
+ * It orders the bodies that wait for room on one HTTP/2 or HTTP/3 connection. The lowest urgency goes
+ * first, and a less urgent response is sent only while no more urgent one has anything that can
+ * be sent. Among equals, those that are not incremental go one after another, the oldest request
+ * first, and those that are share the line; when both kinds wait they take turns.
+ *
+ * **A client that says nothing gets urgency 3, not incremental**: its responses go one after
+ * another, and a long one holds up those asked for after it. A response that has no end, or is
+ * very long and in nobody's way being late, is best marked incremental, or given a higher
+ * number.
+ *
+ * Over HTTP/1.1 one response is sent at a time: urgency 3, not incremental, always. With
+ * `no_priorities`: 3, incremental, always. So is a WebSocket over HTTP/2, which is also
+ * given turns while more urgent responses wait.
+ */
+[[nodiscard]]
+proven_http_priority_t proven_http_stream_priority(const proven_http_stream_t *stream);
+
+/**
+ * @brief Give this response a priority of the server's choosing, for what the client cannot
+ *        know: that a font matters more than the picture beside it. From on_request on; it
+ *        holds against what the client says later. Nothing is changed over HTTP/1.1, for a
+ *        WebSocket, or with `no_priorities`.
+ * @return PROVEN_ERR_INVALID_ARG for a null stream or an urgency above 7, PROVEN_ERR_INVALID_STATE
+ *         once the exchange is over.
+ */
+[[nodiscard]]
+proven_err_t proven_http_stream_set_priority(proven_http_stream_t *stream, proven_http_priority_t priority);
 
 #endif /* PROVEN_HTTP_EVENT_H */

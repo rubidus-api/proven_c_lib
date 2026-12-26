@@ -1663,6 +1663,17 @@ proven_sys_net_result_t proven_sys_net_set_nodelay(proven_sys_socket_t sock, boo
     return PROVEN_SYS_NET_OK;
 }
 
+proven_sys_net_result_t proven_sys_net_set_unsent_max(proven_sys_socket_t sock, unsigned bytes) {
+#ifdef TCP_NOTSENT_LOWAT
+    int v = bytes > INT_MAX ? INT_MAX : (int)bytes;
+    if (setsockopt((proven_native_socket_t)sock, IPPROTO_TCP, TCP_NOTSENT_LOWAT, (const char *)&v, sizeof v) != 0) return net_fail();
+    return PROVEN_SYS_NET_OK;
+#else
+    (void)sock; (void)bytes;
+    return PROVEN_SYS_NET_UNSUPPORTED;
+#endif
+}
+
 proven_size_t proven_sys_net_wait_scratch_size(proven_size_t count) {
     if (count > PROVEN_SIZE_MAX / sizeof(proven_native_pollfd_t)) return PROVEN_SIZE_MAX;
     return count * sizeof(proven_native_pollfd_t);

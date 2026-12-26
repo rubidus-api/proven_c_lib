@@ -2,6 +2,7 @@
 #include "proven_internal_collation.h"
 #include "proven/utf.h"
 #include "collation_tables.h"
+#include "../../src/proven/proven_internal_unicode.h"
 
 /* The Unicode Collation Algorithm (RFC-0067) over CLDR's root collation (collation_tables.h) and a tailoring
  * (coll/). Text is decomposed canonically a segment at a time into a fixed buffer, turned into collation
@@ -25,12 +26,6 @@ static proven_u32 root_value(proven_u32 cp) {
         return l[0] + (cp & 63) * l[1];
     }
     return coll_root_leaf[(proven_size_t)leaf * 64 + (cp & 63)];
-}
-
-static unsigned ccc(proven_u32 cp) {
-    const proven_size_t mid = coll_ccc_top[cp >> 12];
-    const proven_size_t leaf = coll_ccc_mid[mid * 64 + ((cp >> 6) & 63)];
-    return coll_ccc_leaf[leaf * 64 + (cp & 63)];
 }
 
 /* Whether cp lies in one of n ranges (first, last), ascending. */
@@ -68,27 +63,19 @@ static proven_u32 implicit_primary(proven_u32 cp) {
     return (base + (cp >> 15)) << 16 | ((cp & 0x7FFFu) | 0x8000u);
 }
 
-/* The full canonical decomposition of cp (Hangul's aside), or NULL. */
-static const proven_u32 *decomposition(proven_u32 cp, unsigned *n) {
-    proven_size_t lo = 0, hi = COUNT(coll_decomp_keys);
-    while (lo < hi) {
-        const proven_size_t mid = lo + (hi - lo) / 2;
-        if (coll_decomp_keys[mid] < cp) lo = mid + 1;
-        else hi = mid;
-    }
-    if (lo == COUNT(coll_decomp_keys) || coll_decomp_keys[lo] != cp) return NULL;
-    *n = coll_decomp_values[lo] & 7u;
-    return coll_decomp_pool + (coll_decomp_values[lo] >> 3);
-}
-
 static bool is_syllable(proven_u32 cp) { return cp >= 0xAC00 && cp <= 0xD7A3; }
 
-static unsigned first_ccc(proven_u32 cp) {
-    unsigned n;
-    if (is_syllable(cp)) return 0;
-    const proven_u32 *d = decomposition(cp, &n);
-    return ccc(d ? d[0] : cp);
+/* The base's class, without the call for what is known here to be a starter: below U+0300, and Hangul jamo. */
+static unsigned ccc(proven_u32 cp) { return cp < 0x300 || (cp >= 0x1100 && cp <= 0x11FF) ? 0 : proven_uni_ccc_(cp); }
+
+/* The first code point of cp's canonical decomposition, or cp. */
+static proven_u32 first_of(proven_u32 cp) {
+    proven_u32 d[4];
+    if (cp < 0xC0) return cp;
+    return proven_uni_decompose_(cp, d) ? d[0] : cp;
 }
+
+static unsigned first_ccc(proven_u32 cp) { return is_syllable(cp) ? 0 : ccc(first_of(cp)); }
 
 static coll_ce_t from_compact(proven_u32 w, proven_u32 low) {
     const proven_u32 p = (w >> 14) & 0xFFFFu, s = (w >> 5) & 0x1FFu, t = w & 0x1Fu;
@@ -139,19 +126,9 @@ static void put(coll_iter_t *it, proven_u32 cp) {
 }
 
 static void put_decomposed(coll_iter_t *it, proven_u32 cp) {
-    unsigned n;
-    if (is_syllable(cp)) {
-        const proven_u32 s = cp - 0xAC00u;
-        put(it, 0x1100u + s / 588);
-        put(it, 0x1161u + (s % 588) / 28);
-        if (s % 28) put(it, 0x11A7u + s % 28);
-        return;
-    }
-    const proven_u32 *d = decomposition(cp, &n);
-    if (!d) {
-        put(it, cp);
-        return;
-    }
+    proven_u32 d[4];
+    const unsigned n = cp < 0xC0 ? 0 : proven_uni_decompose_(cp, d);
+    if (!n) put(it, cp);
     for (unsigned k = 0; k < n; ++k) put(it, d[k]);
 }
 
@@ -566,9 +543,7 @@ static bool unsafe_one(const proven_collator_t *c, proven_u32 cp) {
  * (blo "k" + p-acute is "kp", a contraction, and an acute). */
 static bool unsafe(const proven_collator_t *c, proven_u32 cp) {
     if (unsafe_one(c, cp)) return true;
-    unsigned n;
-    const proven_u32 *d = is_syllable(cp) ? NULL : decomposition(cp, &n);
-    const proven_u32 first = is_syllable(cp) ? 0x1100u + (cp - 0xAC00u) / 588 : d ? d[0] : cp;
+    const proven_u32 first = first_of(cp);
     return first != cp && unsafe_one(c, first);
 }
 

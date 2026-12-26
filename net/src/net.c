@@ -838,6 +838,12 @@ proven_err_t proven_net_conn_set_nodelay(proven_net_conn_t *conn, bool on) {
     return internal_err_from_reason(proven_sys_net_set_nodelay((proven_sys_socket_t)conn->internal.handle, on));
 }
 
+proven_err_t proven_net_conn_set_unsent_max_(proven_net_conn_t *conn, proven_u32 bytes) {
+    if (!conn->internal.open) return PROVEN_ERR_INVALID_STATE;
+    if (conn->internal.family == PROVEN_NET_FAMILY_UNIX) return PROVEN_ERR_UNSUPPORTED;
+    return internal_err_from_reason(proven_sys_net_set_unsent_max((proven_sys_socket_t)conn->internal.handle, bytes));
+}
+
 proven_err_t proven_net_pair(proven_net_conn_t *a, proven_net_conn_t *b) {
     if (!a || !b) return PROVEN_ERR_INVALID_ARG;
     *a = (proven_net_conn_t){0};

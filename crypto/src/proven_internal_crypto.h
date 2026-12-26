@@ -44,6 +44,9 @@ static inline proven_u32 proven_ct_opaque32_(proven_u32 x) { volatile proven_u32
 /* Tests: true makes P-256 use the general field code instead of its own (the results are the
  * same values); false gives it its own back. */
 void proven_crypto_ec_force_general_(bool on);
+/* Tests: true makes P-256 use its C code where it would use the assembly (proven_sys_field.h),
+ * false gives it the assembly back. Returns whether the build and the processor have it. */
+bool proven_crypto_ec_force_c_(bool on);
 
 /* ---- ChaCha20 and Poly1305 (RFC 8439) ---- */
 
@@ -120,6 +123,21 @@ typedef proven_u32 proven_crypto_limb_t;
 #else
 #  error "PROVEN_CRYPTO_MP_LIMB_BITS is 32 or 64"
 #endif
+
+/* The table of multiples of P-256's generator that key pairs, ECDSA signatures and
+ * verification use: constant data in a program that uses P-256. The build chooses with
+ * -DPROVEN_CRYPTO_P256_TABLE=PROVEN_CRYPTO_P256_TABLE_LARGE, or _SMALL; the results are the same. */
+#define PROVEN_CRYPTO_P256_TABLE_SMALL 1         /* 1 KiB: 51 doublings and 52 additions */
+#define PROVEN_CRYPTO_P256_TABLE_MEDIUM 2        /* 8 KiB, the default: 10 and 44 */
+#define PROVEN_CRYPTO_P256_TABLE_LARGE 3         /* 148 KiB: none and 37 */
+#if !defined(PROVEN_CRYPTO_P256_TABLE)
+#  define PROVEN_CRYPTO_P256_TABLE PROVEN_CRYPTO_P256_TABLE_MEDIUM
+#endif
+#if PROVEN_CRYPTO_P256_TABLE != PROVEN_CRYPTO_P256_TABLE_SMALL && PROVEN_CRYPTO_P256_TABLE != PROVEN_CRYPTO_P256_TABLE_MEDIUM && \
+    PROVEN_CRYPTO_P256_TABLE != PROVEN_CRYPTO_P256_TABLE_LARGE
+#  error "PROVEN_CRYPTO_P256_TABLE is PROVEN_CRYPTO_P256_TABLE_SMALL, _MEDIUM or _LARGE"
+#endif
+
 #define PROVEN_CRYPTO_MP_LIMB_BYTES (PROVEN_CRYPTO_MP_LIMB_BITS / 8)
 /* The limbs that hold a number of `bytes` bytes. */
 #define PROVEN_CRYPTO_MP_LIMBS(bytes) (((bytes) + PROVEN_CRYPTO_MP_LIMB_BYTES - 1) / PROVEN_CRYPTO_MP_LIMB_BYTES)
@@ -134,8 +152,8 @@ typedef struct {
     proven_crypto_limb_t rr[PROVEN_CRYPTO_MP_MAX]; /* R^2 mod n, R = 2^(limb bits * limbs) */
 } proven_crypto_mp_mod_t;
 
-/* For tests: the portable loops from now on, or the processor's rows (proven_sys_mp.h) again.
- * Whether there are rows here. */
+/* For tests: the portable loops from now on, or the assembly (proven_sys_field.h) again. Whether
+ * the build and the processor have it. */
 bool proven_crypto_mp_force_portable(bool on);
 
 /* The modulus from big-endian bytes. False when it is even, below 3, or too large. */
@@ -237,6 +255,12 @@ proven_size_t proven_crypto_ec_size(proven_crypto_ec_curve_t curve);
 /* out = scalar * u. SECRET: scalar. False when the result is all zeros (the peer sent a point
  * of small order), which a key exchange must refuse. */
 [[nodiscard]] bool proven_crypto_x25519(proven_byte_t out[32], const proven_byte_t scalar[32], const proven_byte_t u[32]);
+/* Tests: true makes X25519 use its C code where it would use the assembly, false gives it the
+ * assembly back. Returns whether the build and the processor have it. */
+bool proven_crypto_25519_force_c_(bool on);
+/* Curve25519's product and square in assembly against the C field, for any a and b of 256 bits, the
+ * lowest word first: 1 the same modulo p, 0 not, -1 where there is no assembly. */
+[[nodiscard]] int proven_crypto_25519_test_asm(const proven_u64 a[4], const proven_u64 b[4]);
 void proven_crypto_x25519_public(proven_byte_t out[32], const proven_byte_t scalar[32]);
 
 /* The public key of a 32-byte seed (SECRET). */
@@ -295,6 +319,10 @@ void proven_crypto_ristretto255_scalar_invert(proven_byte_t out[32], const prove
 /* The hash block functions tls_legacy.c's constant-time record MAC uses are public since v0.111.0:
  * proven_sha256_compress and proven_sha512_compress (hash.h), proven_sha1_compress and
  * proven_md5_compress (hash_legacy.h). */
+
+/* A test hook: SHA-256 on the portable code from now on (true), or on the processor's instructions
+ * where it has them (false). Returns whether it has them. */
+bool proven_crypto_sha256_force_portable(bool on);
 
 /* ---- AES-GCM (NIST SP 800-38D), 96-bit nonces ---- */
 
@@ -365,6 +393,9 @@ proven_size_t proven_crypto_rsa_min_bits(void);
  * entry by entry; and k * G by the table and by the general walk, for a k below the order
  * (big-endian, the curve's size; zero allowed). */
 [[nodiscard]] bool proven_crypto_ec_test_generator_table(proven_crypto_ec_curve_t curve);
+[[nodiscard]] bool proven_crypto_ec_test_constants(proven_crypto_ec_curve_t curve);
+[[nodiscard]] bool proven_crypto_ec_test_mul(proven_crypto_ec_curve_t curve, const proven_byte_t *k_be, proven_mem_view_t pub);
+[[nodiscard]] int proven_crypto_ec_test_p256_order(const proven_u64 a[4], const proven_u64 b[4]);
 [[nodiscard]] bool proven_crypto_ec_test_base_mul(proven_crypto_ec_curve_t curve, const proven_byte_t *k_be);
 /* Verification's variable-time walk: k1 G + k2 Q against the constant-time code (k1, k2 below
  * the order, Q encoded); and its additions' special cases - P + P, P + (-P), the point at
@@ -375,6 +406,10 @@ proven_size_t proven_crypto_rsa_min_bits(void);
  * upper four words are below p) against the general code: 1 the same, 0 not, -1 where the build
  * has no field of P-256's own or t is not such a value. */
 [[nodiscard]] int proven_crypto_ec_test_p256_reduce(const proven_u64 t[8]);
+/* P-256's assembly against the C code on six numbers below p: the first two multiplied, the first
+ * squared, and the six as two points' coordinates, on the curve or not, added and doubled. 1 all the
+ * same, 0 not, -1 where there is no assembly or a number is not below p. */
+[[nodiscard]] int proven_crypto_ec_test_p256_asm(const proven_u64 v[6][4]);
 /* P-256's own modular addition and subtraction of a and b (least significant word first, both
  * below p) against the general code: 1 both the same, 0 not, -1 where the build has no field of
  * P-256's own or a value is not below p. */

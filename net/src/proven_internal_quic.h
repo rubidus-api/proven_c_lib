@@ -589,6 +589,21 @@ proven_u64 proven_quic_conn_test_tx_max_(const proven_quic_conn_t *c, proven_u64
 void proven_quic_conn_set_max_streams_(proven_quic_conn_t *c, proven_u64 n);
 /* RFC-0026: a ceiling on credit from now on (MAX_STREAM_DATA, MAX_DATA, growth), 0 for none. */
 void proven_quic_conn_cap_window_(proven_quic_conn_t *c, proven_u64 n);
+/* RFC-0087, for HTTP/3's server: from now on what each packet carries is chosen by its streams'
+ * priorities, a byte as proven_internal_http_priority.h has it (0 until set), or
+ * PROVEN_QUIC_PRIO_FIRST: before every other. A stream that is over is no error. */
+#define PROVEN_QUIC_PRIO_FIRST 16u
+void proven_quic_conn_rank_streams_(proven_quic_conn_t *c);
+void proven_quic_stream_set_priority_(proven_quic_conn_t *c, proven_u64 id, proven_u8 prio);
+/* The peer's wish: as above, but not over a value that was set with PROVEN_QUIC_PRIO_HELD. It counts
+ * also when everything of the response has been written and HTTP has let the stream go. */
+#define PROVEN_QUIC_PRIO_HELD 32u
+void proven_quic_stream_ask_priority_(proven_quic_conn_t *c, proven_u64 id, proven_u8 prio);
+/* Bytes all streams together may still write (the connection's send buffer). */
+proven_u64 proven_quic_conn_send_room_(const proven_quic_conn_t *c);
+/* A stream the peer opens: 2 when its STREAM_OPENED is still to come, 1 when it is open, 0 when it
+ * is over, -1 when it is not the peer's to open, or not yet granted. */
+int proven_quic_conn_peer_stream_(const proven_quic_conn_t *c, proven_u64 id);
 /* Whether the handshake resumed a session the client offered (RFC-0020). */
 bool proven_quic_conn_resumed(const proven_quic_conn_t *c);
 /* The protocol agreed (ALPN), as proven_tls_alpn: empty before the handshake has agreed one. */

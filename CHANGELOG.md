@@ -18,6 +18,72 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.151.0] - 2026-12-26
+
+### Added
+
+- HTTP priorities (RFC 9218) in the event-driven server, over HTTP/2 and HTTP/3: the request's `Priority` field and the
+  client's PRIORITY_UPDATE frames order the responses on a connection. `proven_http_stream_priority` reads what
+  a response is sent with, `proven_http_stream_set_priority` lets the handler choose, and `no_priorities` in the
+  server's configuration gives every response an equal turn, as before. `h2.h` names the frame and the setting
+  (`PROVEN_H2_PRIORITY_UPDATE`, `PROVEN_H2_SETTINGS_NO_RFC7540_PRIORITIES`).
+
+### Changed
+
+- SHA-256 runs on the processor's SHA instructions where it has them, on x86 and AArch64: 5.5 times as fast on a
+  Ryzen 9 5900XT (16 KiB in 7.5 microseconds instead of 41). HMAC, HKDF and PBKDF2 with SHA-256, TLS and certificate
+  checks gain with it. A build that lists its source files needs the new `crypto/platform/proven_sys_sha.c`.
+- AES-GCM on x86-64 does two blocks to a register where the processor has VAES and VPCLMULQDQ, on messages of 256
+  bytes and more: 16 KiB with a 128-bit key in 2.1 microseconds instead of 3.5 on the same machine.
+- P-256 and X25519 have their field in assembly on x86-64, used where the processor has BMI2 and ADX. With the gains of
+  the C code further down, on the same machine and with GCC 14: a P-256 key pair in 15 microseconds instead of 49, an ECDSA signature
+  in 24 instead of 68, a shared secret in 54 instead of 131, a verification in 60 instead of 113; an X25519 shared
+  secret in 28 instead of 39. The results are the same bytes.
+- RSA signatures, and Diffie-Hellman over the finite-field groups, have their products whole in assembly on the same
+  processors: with GCC 14 an RSA-2048 signature in 0.44 milliseconds instead of 0.69, a 3072-bit one in 1.4 instead of
+  2.0, a 4096-bit one in 3.2 instead of 4.7. The results are the same bytes.
+- **The library has three assembly files now**, `crypto/platform/proven_sys_p256_x86_64.S`, `proven_sys_25519_x86_64.S` and
+  `proven_sys_mp_x86_64.S`, which GCC and Clang take like C files, on Linux, macOS and Windows. `./nob` and
+  `scripts/build-modules.sh` build them. A build of your own that compiles the C files alone still works, on the C code; to have the assembly, compile the
+  three files too and define `PROVEN_CRYPTO_ASM` as 1 for the C files. **Without them RSA is slower than in v0.150.0** on
+  a processor with BMI2 and ADX, a 2048-bit signature 0.84 milliseconds instead of 0.69: the inline assembly that was in
+  `proven_sys_mp.c` is gone.
+- P-256 is faster on every platform with 64-bit limbs, without the assembly too. On the same machine, built with GCC 14: a key
+  pair in 24 microseconds instead of 49, an ECDSA signature in 32 instead of 68, a shared secret in 94 instead of 131, a
+  verification in 91 instead of 113. RSA-2048 verification takes 18 instead of 27. The results are the same bytes.
+- The constant table behind P-256's key pairs and signatures is 8 KiB instead of 1. A build of the library may choose
+  another: `-DPROVEN_CRYPTO_P256_TABLE=PROVEN_CRYPTO_P256_TABLE_LARGE` takes 148 KiB (with the assembly a key pair in
+  12 microseconds instead of 15, a signature in 21 instead of 24), and `PROVEN_CRYPTO_P256_TABLE_SMALL` 1 KiB, as
+  before (27 and 36).
+- An HTTP/2 connection of the event-driven server asks Linux and macOS to take no more than about 128 KiB of
+  output that cannot be sent yet (`TCP_NOTSENT_LOWAT`), so that an urgent response does not wait behind a
+  megabyte already given to the socket: at 10 MB/s, 30 ms instead of 115 for one of 20 KiB beside ten of 1 MiB.
+  Not with `no_priorities`; Windows has no such option.
+- **The order of responses on one HTTP/2 or HTTP/3 connection.** A client that says nothing of priorities used to have
+  its responses sent by turns; now they go one after another in the order asked for, RFC 9218's default, so a
+  long response holds up those asked for after it. Mark such a response incremental
+  (`proven_http_stream_set_priority`), or set `no_priorities`, to have the turns back.
+- Over HTTP/3 a PRIORITY_UPDATE frame that breaks RFC 9218's rules (naming what is not a request stream, or a
+  stream not granted yet; cut short; sent to a client or on a request stream) ends the connection with that
+  RFC's error. It used to be skipped as an unknown frame.
+- Responses that share an HTTP/2 connection by turns, `no_priorities` included, have turns of 64 KiB, not of however
+  much there was room for: one cut short by a full socket goes on, so those alike end within a turn of each other.
+- An HTTP/2 client connection that receives a PRIORITY_UPDATE frame, and either end that receives
+  SETTINGS_NO_RFC7540_PRIORITIES with a value above 1, ends the connection with PROTOCOL_ERROR (RFC 9218).
+- Collation (`proven_locale`) reads the canonical classes and decompositions of `proven_base` instead of a copy
+  of its own; every result is the same. A program that sorts by a locale is about 37 KB smaller on x86-64.
+- The manual's web pages carry the home button as a link, so it is there without JavaScript too.
+
+### Fixed
+
+- **QUIC: a stream the reader stopped leaked the connection's window.** What arrived of it after
+  STOP_SENDING, and what the RESET_STREAM's final size named, was never given back to the connection's
+  receive window (RFC 9000 sections 4.1 and 4.5). A long-lived HTTP/3 client connection on which responses are
+  given up half way, or a server that answers before an upload has all arrived, received less and less and in
+  the end nothing. The bytes are given back as they come, and the stream is kept until its final size is known.
+- `./nob build` in a fresh clone of the public repository stopped at a documentation check: the README's table of
+  libraries had the number of headers wrong for `proven_fs` and `proven_net`. The release archive was not affected.
+
 ## [0.150.0] - 2026-12-25
 
 ### Added

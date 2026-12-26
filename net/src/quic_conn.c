@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/heap.h"
 #include "proven_internal_quic.h"
+#include "proven_internal_http_priority.h"
 #include "../platform/proven_sys_net_mem.h"
 
 #ifndef PROVEN_NO_HTTP3
@@ -272,11 +273,17 @@ static void rset_free(proven_qmem_t *m, proven_qrset_t *s) {
  * acknowledged above `base` in `acked`. */
 
 typedef struct {
-    proven_qring_t buf;
-    proven_u64 base, end, next;
-    proven_qrset_t lost, acked;
+    proven_u64 next, end;               /* these, to `lost`, are what sendq_empty reads: with a stream's ID and priority, one cache line */
     bool fin, fin_sent, fin_lost, fin_acked;
+    proven_qrset_t lost, acked;
+    proven_u64 base;
+    proven_qring_t buf;
 } proven_qsendq_t;
+
+/* Nothing lost, nothing new, no end to say: whatever the peer's window. */
+static bool sendq_empty(const proven_qsendq_t *q) {
+    return q->next == q->end && q->lost.n == 0 && (!q->fin || q->fin_acked || (q->fin_sent && !q->fin_lost));
+}
 
 static bool sendq_write(proven_qmem_t *m, proven_qsendq_t *q, const proven_byte_t *p, proven_size_t n) {
     if (!ring_reserve(m, &q->buf, q->buf.len + n)) return false;
@@ -421,15 +428,17 @@ static void recvq_free(proven_qmem_t *m, proven_qrecvq_t *q) {
 
 typedef struct {
     proven_u64 id;
-    bool local;                         /* opened by this side */
+    proven_u8 prio;                     /* proven_quic_stream_set_priority_; read only while the connection is `ranked` */
     bool has_tx, has_rx;                /* the directions it has */
+    bool tx_reset;
     proven_qsendq_t tx;
+    bool local;                         /* opened by this side */
     proven_qrecvq_t rx;
     proven_u64 tx_max;                  /* the peer's MAX_STREAM_DATA */
     proven_u64 rx_max;                  /* ours, as last sent */
     proven_u64 rx_window, rx_moved_at;  /* the window as it has grown, and when it last moved (RFC-0019 section 9) */
     bool rx_max_owed;                   /* MAX_STREAM_DATA to send */
-    bool tx_reset, tx_reset_owed, tx_reset_acked;
+    bool tx_reset_owed, tx_reset_acked;
     proven_u64 tx_reset_code, tx_reset_final;
     bool rx_reset;                      /* the peer reset its side */
     proven_u64 rx_reset_code;
@@ -584,6 +593,8 @@ struct proven_quic_conn {
     /* Streams. */
     proven_qstream_t **streams;
     proven_size_t nstreams, streams_cap, cursor, ev_cursor;
+    proven_qstream_t *hold;             /* put_streams_ranked's last choice, when the next packet's is the same; NULL: to be looked for */
+    bool ranked, share_next;            /* streams are sent by priority (RFC 9218); of two kinds at one urgency, an incremental one is next */
     proven_u64 local_opened[2], peer_max_streams[2];    /* [0] bidi, [1] uni */
     proven_u64 peer_opened[2], peer_closed[2], our_max_streams[2];
     proven_u64 grant_bidi;              /* the peer's request streams open at once: cfg.max_streams_bidi, or lower (proven_quic_conn_set_max_streams_) */
@@ -888,11 +899,14 @@ static proven_qstream_t *stream_new(proven_quic_conn_t *c, proven_u64 id) {
 /* Free a stream both of whose sides are over and whose news has been told. */
 static void stream_maybe_free(proven_quic_conn_t *c, proven_qstream_t *s) {
     const bool tx_over = !s->has_tx || s->tx_reset_acked || sendq_done(&s->tx);
-    const bool rx_over = !s->has_rx || s->rx_fin_read || s->rx_reset_reported;
+    /* One the reader stopped stays until its final size is known: what still comes of it counts
+     * against the connection's window, and has to be given back (RFC 9000 section 4.5). */
+    const bool rx_over = !s->has_rx || (s->rx_fin_read && (!s->rx_stopped || s->rx.has_final)) || s->rx_reset_reported;
     if (!tx_over || !rx_over || s->ev_opened || s->ev_readable || s->ev_reset || s->ev_stop || s->rx_max_owed || s->tx_reset_owed || s->rx_stop_owed) return;
     for (proven_size_t i = 0; i < c->nstreams; ++i) {
         if (c->streams[i] != s) continue;
         c->streams[i] = c->streams[--c->nstreams];
+        c->hold = NULL;
         break;
     }
     if (c->cursor >= c->nstreams) c->cursor = 0;
@@ -984,26 +998,30 @@ static void rx_credit(proven_quic_conn_t *c, proven_qstream_t *s, proven_u64 n) 
  * within what the peer has granted beyond what it acknowledged, up to the caps. The congestion
  * window bounds it because a grant alone is the peer's word: one that grants 24 MiB and
  * acknowledges nothing keeps the window, and so the buffer, at the configured floor. */
-static proven_u64 tx_room(const proven_quic_conn_t *c, const proven_qstream_t *s) {
-    proven_u64 stream_cap = c->cfg.stream_send_buffer, conn_cap = c->cfg.conn_send_buffer;
-    const proven_u64 path = 2 * c->cwnd;
-    if (c->cfg.stream_window_max) {
-        const proven_u64 granted = s->tx_max > s->tx.base ? s->tx_max - s->tx.base : 0;
-        stream_cap = qmax(stream_cap, qmin(qmin(granted, path), c->cfg.stream_window_max));
-    }
+static proven_u64 tx_conn_room(const proven_quic_conn_t *c) {
+    proven_u64 cap = c->cfg.conn_send_buffer;
     if (c->cfg.conn_window_max) {
         const proven_u64 acked = c->tx_written - c->send_buffered;
         const proven_u64 granted = c->tx_max_data > acked ? c->tx_max_data - acked : 0;
-        conn_cap = qmax(conn_cap, qmin(qmin(granted, path), c->cfg.conn_window_max));
+        cap = qmax(cap, qmin(qmin(granted, 2 * c->cwnd), c->cfg.conn_window_max));
+    }
+    return cap - qmin(c->send_buffered, cap);
+}
+
+static proven_u64 tx_room(const proven_quic_conn_t *c, const proven_qstream_t *s) {
+    proven_u64 stream_cap = c->cfg.stream_send_buffer;
+    if (c->cfg.stream_window_max) {
+        const proven_u64 granted = s->tx_max > s->tx.base ? s->tx_max - s->tx.base : 0;
+        stream_cap = qmax(stream_cap, qmin(qmin(granted, 2 * c->cwnd), c->cfg.stream_window_max));
     }
     const proven_u64 held = s->tx.end - s->tx.base;
-    const proven_u64 room = qmin(stream_cap - qmin(held, stream_cap), conn_cap - qmin(c->send_buffered, conn_cap));
-    return qmin(room, Q_STREAM_LIMIT - s->tx.end);
+    return qmin(qmin(stream_cap - qmin(held, stream_cap), tx_conn_room(c)), Q_STREAM_LIMIT - s->tx.end);
 }
 
 /* This side's sending half ends early (a reset of its own, or the peer's STOP_SENDING). */
 static void stream_tx_reset(proven_quic_conn_t *c, proven_qstream_t *s, proven_u64 code) {
     if (!s->has_tx || s->tx_reset || sendq_done(&s->tx)) return;
+    c->hold = NULL;
     s->tx_reset = true; s->tx_reset_owed = true;
     s->tx_reset_code = code;
     s->tx_reset_final = s->tx.next;
@@ -1764,6 +1782,17 @@ static proven_u64 on_crypto(proven_quic_conn_t *c, int lvl, const proven_quic_fr
     return 0;
 }
 
+/* More of a stream the reader stopped, up to `end`: given back to the connection's window at once,
+ * and the stream let go when that was the last of it. */
+static void stopped_upto(proven_quic_conn_t *c, proven_qstream_t *s, proven_u64 end) {
+    if (end > s->rx.highest) {
+        const proven_u64 more = end - s->rx.highest;
+        s->rx.highest = s->rx.read = end;
+        rx_credit(c, NULL, more);
+    }
+    if (s->rx.has_final) { s->rx_stop_owed = false; stream_maybe_free(c, s); }
+}
+
 static proven_u64 on_stream(proven_quic_conn_t *c, const proven_quic_frame_t *f) {
     if (id_local(c, f->id) && id_kind(f->id) == 1) return PROVEN_QUIC_STREAM_STATE_ERROR;
     proven_u64 err;
@@ -1780,8 +1809,8 @@ static proven_u64 on_stream(proven_quic_conn_t *c, const proven_quic_frame_t *f)
     }
     if (f->fin) { q->has_final = true; q->final = end; }
     if (s->rx_reset || s->rx_stopped) {
-        /* Nothing is kept for a reader that is gone; the bytes still count against the window. */
-        if (end > q->highest) q->highest = end;
+        /* Nothing is kept for a reader that is gone. */
+        if (s->rx_stopped) stopped_upto(c, s, end);
         return 0;
     }
     const proven_size_t ranges = q->got.n;
@@ -1803,8 +1832,9 @@ static proven_u64 on_reset_stream(proven_quic_conn_t *c, const proven_quic_frame
     if (f->final_size > s->rx_max) return PROVEN_QUIC_FLOW_CONTROL_ERROR;
     c->rx_data += f->final_size - q->highest;
     if (c->rx_data > c->rx_max_data) return PROVEN_QUIC_FLOW_CONTROL_ERROR;
-    q->highest = f->final_size;
     q->has_final = true; q->final = f->final_size;
+    if (s->rx_stopped) { stopped_upto(c, s, f->final_size); return 0; }
+    q->highest = f->final_size;
     if (s->rx_reset || s->rx_fin_read) return 0;
     s->rx_reset = true;
     s->rx_reset_code = f->value;
@@ -2418,7 +2448,83 @@ static void put_crypto(proven_quic_conn_t *c, int lvl, proven_quic_wr_t *w, prov
     }
 }
 
+/* The next piece of a stream that a packet with `room` bytes left can take. */
+typedef struct { proven_u64 off, len; bool fin, fresh; } proven_qpiece_t;
+
+static bool stream_piece(const proven_quic_conn_t *c, const proven_qstream_t *s, proven_size_t room, proven_qpiece_t *p) {
+    const proven_u64 limit = qmin(s->tx_max, s->tx.next + (c->tx_max_data - c->tx_data));
+    const proven_size_t over = proven_quic_stream_overhead(s->id, s->tx.next + room, room);
+    return room > over && sendq_next(&s->tx, room - over, limit, &p->off, &p->len, &p->fin, &p->fresh);
+}
+
+/* Whether `a` is sent before `b`: this side's own streams of HTTP/3's, then the lower urgency;
+ * at one urgency the kind whose turn it is, and of those not incremental the lower ID. Two
+ * incremental ones are equal: the first met from the cursor. */
+static bool stream_ahead(const proven_quic_conn_t *c, const proven_qstream_t *a, const proven_qstream_t *b) {
+    if ((a->prio ^ b->prio) & PROVEN_QUIC_PRIO_FIRST) return (a->prio & PROVEN_QUIC_PRIO_FIRST) != 0;
+    if ((a->prio ^ b->prio) & PROVEN_HTTP_PRIO_URGENCY) return (a->prio & PROVEN_HTTP_PRIO_URGENCY) < (b->prio & PROVEN_HTTP_PRIO_URGENCY);
+    const bool shares = (a->prio & PROVEN_HTTP_PRIO_INCREMENTAL) != 0;
+    if ((a->prio ^ b->prio) & PROVEN_HTTP_PRIO_INCREMENTAL) return shares == c->share_next;
+    return !shares && a->id < b->id;
+}
+
+/* The stream whose turn it is, and its piece; NULL when none has anything to send now - bytes, or
+ * room in the peer's windows for them.
+ *
+ * Looking at every stream for every packet is what a server with a hundred small responses would
+ * notice. So the choice is held: when it was of one kind only at its urgency, the same stream is
+ * next again (or, incremental, the next of its like), until it has nothing more or `hold` is
+ * cleared - by whatever may have given another stream something to send. */
+static proven_qstream_t *stream_next(proven_quic_conn_t *c, proven_size_t room, proven_qpiece_t *p) {
+    const proven_size_t n = c->nstreams;
+    if (c->hold && !(c->hold->prio & PROVEN_HTTP_PRIO_INCREMENTAL)) {
+        if (stream_piece(c, c->hold, room, p)) return c->hold;
+    } else if (c->hold) {
+        for (proven_size_t k = 0, i = c->cursor; k < n; ++k, i = i + 1 == n ? 0 : i + 1) {
+            proven_qstream_t *s = c->streams[i];
+            if (((s->prio ^ c->hold->prio) & (PROVEN_HTTP_PRIO_URGENCY | PROVEN_HTTP_PRIO_INCREMENTAL | PROVEN_QUIC_PRIO_FIRST)) || !s->has_tx || s->tx_reset || sendq_empty(&s->tx) || !stream_piece(c, s, room, p)) continue;
+            c->cursor = i + 1 == n ? 0 : i + 1;
+            return s;
+        }
+    }
+    proven_qstream_t *best = NULL;
+    proven_size_t at = 0;
+    unsigned kinds[2] = { 0, 0 };                  /* the urgencies at which a stream of each kind has something */
+    for (proven_size_t k = 0, i = c->cursor; k < n; ++k, i = i + 1 == n ? 0 : i + 1) {
+        proven_qstream_t *s = c->streams[i];
+        proven_qpiece_t mine;
+        if (!s->has_tx || s->tx_reset || sendq_empty(&s->tx)) continue;
+        kinds[(s->prio & PROVEN_HTTP_PRIO_INCREMENTAL) != 0] |= 1u << (s->prio & PROVEN_HTTP_PRIO_URGENCY);
+        if ((best && !stream_ahead(c, s, best)) || !stream_piece(c, s, room, &mine)) continue;
+        best = s; at = i; *p = mine;
+    }
+    c->hold = NULL;
+    if (!best || (best->prio & PROVEN_QUIC_PRIO_FIRST)) return best;
+    const bool shares = (best->prio & PROVEN_HTTP_PRIO_INCREMENTAL) != 0;
+    if (!((kinds[!shares] >> (best->prio & PROVEN_HTTP_PRIO_URGENCY)) & 1u)) c->hold = best;
+    c->share_next = !shares;
+    if (shares) c->cursor = at + 1 == n ? 0 : at + 1;
+    return best;
+}
+
+/* Streams by priority (RFC 9218 section 10; RFC-0087), chosen anew for every frame. What was lost
+ * goes with its stream. */
+static void put_streams_ranked(proven_quic_conn_t *c, proven_quic_wr_t *w, proven_qsent_t *rec) {
+    while (rec->nfr < QC_MAX_FRAMES && w->cap - w->n >= 24) {
+        proven_qpiece_t p = { 0 };
+        proven_qstream_t *s = stream_next(c, w->cap - w->n, &p);
+        if (!s) return;
+        proven_quic_frame_t f = { .type = PROVEN_QUIC_FT_STREAM, .id = s->id, .offset = p.off, .fin = p.fin,
+                                  .data = { .ptr = p.len ? sendq_at(&s->tx, p.off) : NULL, .size = (proven_size_t)p.len } };
+        if (!proven_quic_frame_put(w, &f)) return;
+        if (p.fresh && p.off + p.len > s->tx.next) c->tx_data += p.off + p.len - s->tx.next;
+        sendq_sent(&c->mem, &s->tx, p.off, p.len, p.fin);
+        (void)rec_add(rec, FR_STREAM, s->id, p.off, p.len, p.fin);
+    }
+}
+
 static void put_streams(proven_quic_conn_t *c, proven_quic_wr_t *w, proven_qsent_t *rec) {
+    if (c->ranked) { put_streams_ranked(c, w, rec); return; }
     const proven_size_t n = c->nstreams;
     for (proven_size_t k = 0; k < n && rec->nfr < QC_MAX_FRAMES; ++k) {
         if (w->cap - w->n < 24) break;
@@ -2795,6 +2901,7 @@ proven_u64 proven_quic_conn_deadline(const proven_quic_conn_t *c) {
 void proven_quic_conn_timeout(proven_quic_conn_t *c, proven_u64 now) {
     if (!c || c->state == QS_CLOSED) return;
     c->now = now;
+    c->hold = NULL;
     if (c->state >= QS_CLOSING) {
         /* A close not sent yet - none could be, the amplification limit, say - ends with the idle time. */
         if (c->close_unsent ? now >= idle_end(c) : now >= c->close_deadline) c->state = QS_CLOSED;
@@ -2838,6 +2945,7 @@ static void replay_held(proven_quic_conn_t *c) {
 proven_err_t proven_quic_conn_receive(proven_quic_conn_t *c, proven_mem_view_t d, const proven_quic_addr_t *from, proven_u8 ecn, proven_u64 now) {
     if (!c || !from || (d.size && !d.ptr)) return PROVEN_ERR_INVALID_ARG;
     c->now = now;
+    c->hold = NULL;
     if (c->state == QS_DRAINING || c->state == QS_CLOSED || d.size == 0 || d.size > 65527) return PROVEN_OK;
     if (!c->server && !addr_eq(from, &c->peer_addr)) { ++c->st.packets_dropped; return PROVEN_OK; }   /* a server does not move */
     if (c->scratch_cap < 2 * QC_MAX_DGRAM || c->scratch_cap < d.size) {
@@ -2915,6 +3023,7 @@ proven_err_t proven_quic_stream_write(proven_quic_conn_t *c, proven_u64 id, prov
     if (!s->has_tx || s->tx_reset || s->tx.fin) return PROVEN_ERR_INVALID_STATE;
     const proven_u64 room = tx_room(c, s);
     const proven_size_t n = data.size < room ? data.size : (proven_size_t)room;
+    c->hold = NULL;
     if (n && !sendq_write(&c->mem, &s->tx, data.ptr, n)) { c->mem.oom = false; return PROVEN_ERR_NOMEM; }
     c->send_buffered += n;
     c->tx_written += n;
@@ -2922,6 +3031,30 @@ proven_err_t proven_quic_stream_write(proven_quic_conn_t *c, proven_u64 id, prov
     if (fin && n == data.size) s->tx.fin = true;
     if (n < data.size) s->tx_blocked = true;
     return PROVEN_OK;
+}
+
+proven_u64 proven_quic_conn_send_room_(const proven_quic_conn_t *c) { return tx_conn_room(c); }
+
+void proven_quic_conn_rank_streams_(proven_quic_conn_t *c) { if (c) c->ranked = true; }
+
+void proven_quic_stream_set_priority_(proven_quic_conn_t *c, proven_u64 id, proven_u8 prio) {
+    proven_qstream_t *s = c ? stream_find(c, id) : NULL;
+    if (s) s->prio = prio;
+    if (c) c->hold = NULL;
+}
+
+void proven_quic_stream_ask_priority_(proven_quic_conn_t *c, proven_u64 id, proven_u8 prio) {
+    proven_qstream_t *s = stream_find(c, id);
+    if (s && !(s->prio & PROVEN_QUIC_PRIO_HELD)) s->prio = prio;
+    c->hold = NULL;
+}
+
+int proven_quic_conn_peer_stream_(const proven_quic_conn_t *c, proven_u64 id) {
+    const unsigned k = id_kind(id);
+    if (id_local(c, id) || (id >> 2) >= c->our_max_streams[k]) return -1;
+    if ((id >> 2) >= c->peer_opened[k]) return 2;
+    const proven_qstream_t *s = stream_find(c, id);
+    return !s ? 0 : s->ev_opened ? 2 : 1;
 }
 
 proven_u64 proven_quic_stream_room(proven_quic_conn_t *c, proven_u64 id) {

@@ -395,6 +395,11 @@ proven_size_t proven_http_event_h3_buffered_(const proven_http_stream_t *stream)
 [[nodiscard]]
 bool proven_http_event_h3_early_(const proven_http_stream_t *stream);
 #endif
+[[nodiscard]]
+proven_http_priority_t proven_http_event_h2_priority_(const proven_http_stream_t *stream);
+proven_err_t proven_http_event_h2_set_priority_(proven_http_stream_t *stream, proven_http_priority_t priority);
+proven_http_priority_t proven_http_event_h3_priority_(const proven_http_stream_t *stream);
+proven_err_t proven_http_event_h3_set_priority_(proven_http_stream_t *stream, proven_http_priority_t priority);
 /* An HTTP/2 stream whose request arrived in early data (RFC-0027). */
 bool proven_http_event_h2_early_(const proven_http_stream_t *stream);
 

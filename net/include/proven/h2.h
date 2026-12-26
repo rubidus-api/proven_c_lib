@@ -52,7 +52,8 @@ typedef enum {
     PROVEN_H2_PING = 0x6,
     PROVEN_H2_GOAWAY = 0x7,
     PROVEN_H2_WINDOW_UPDATE = 0x8,
-    PROVEN_H2_CONTINUATION = 0x9
+    PROVEN_H2_CONTINUATION = 0x9,
+    PROVEN_H2_PRIORITY_UPDATE = 0x10   /**< RFC 9218: a client changes a response's priority. proven_h2_frame_check passes it as it does a type it does not know; a client connection that receives one ends with PROTOCOL_ERROR */
 } proven_h2_frame_type_t;
 
 /** @brief Frame flags. A flag means something only on the frame types named. */
@@ -88,7 +89,8 @@ typedef enum {
     PROVEN_H2_SETTINGS_INITIAL_WINDOW_SIZE = 0x4,
     PROVEN_H2_SETTINGS_MAX_FRAME_SIZE = 0x5,
     PROVEN_H2_SETTINGS_MAX_HEADER_LIST_SIZE = 0x6,
-    PROVEN_H2_SETTINGS_ENABLE_CONNECT_PROTOCOL = 0x8  /**< RFC 8441: 1 from a server that takes extended CONNECT */
+    PROVEN_H2_SETTINGS_ENABLE_CONNECT_PROTOCOL = 0x8, /**< RFC 8441: 1 from a server that takes extended CONNECT */
+    PROVEN_H2_SETTINGS_NO_RFC7540_PRIORITIES = 0x9    /**< RFC 9218: 1 from an end that ignores RFC 7540's priority tree, as this library always does */
 } proven_h2_setting_id_t;
 
 /** @brief One setting: an identifier and its value. */

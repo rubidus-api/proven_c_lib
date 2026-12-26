@@ -322,7 +322,8 @@ typedef struct {
     bool established, closed, remote_close, mute;
     bool ecn;                          /* this socket reads and sets the ECN field (RFC-0035) */
     int first_type;                    /* the first datagram's first byte, high nibble: 0xf for a Retry; -1 before one has come */
-    int aim;                           /* the first byte of the destination ID of the first Initial sent; -1 before one has gone */
+    int aim;                           /* the first byte of the destination ID of the first Initial sent, after a Retry of the first that answers it; -1 before one has gone */
+    bool retried;
     proven_u64 close_code;
     int goaways;
     proven_u64 goaway_id;
@@ -455,6 +456,7 @@ static void cl_pump(cl_t *c, proven_u32 ms) {
     }
     while (r.err == PROVEN_OK) {
         if (c->first_type < 0 && r.value > 0) c->first_type = dg[0] >> 4;
+        if (c->first_type == 0xf && !c->retried) { c->retried = true; c->aim = -1; }   /* the Initial that follows names the Retry's ID */
         (void)proven_quic_conn_receive(c->q, (proven_mem_view_t){ dg, r.value }, &sa, ecn, us_now());
         r = proven_net_udp_recv_marked_(&c->udp, (proven_mem_mut_t){ dg, sizeof dg }, &seg, &ecn, &from);
     }
@@ -514,6 +516,12 @@ static bool cl_wait_closed(cl_t *c, int ms) {
 /* Pump for `ms` of the clock's time. */
 static void cl_run(cl_t *c, int ms) {
     for (const proven_u64 end = ms_now() + (proven_u64)ms; ms_now() < end && !c->closed;) cl_pump(c, 5);
+}
+
+/* Pump until the server has been given `n` requests since reset_counts. */
+static bool cl_until_requests(cl_t *c, int n, int ms) {
+    for (const proven_u64 end = ms_now() + (proven_u64)ms * PROVEN_TEST_BULK_SCALE; ms_now() < end && !c->closed && atomic_load(&g_requests) < n;) cl_pump(c, 5);
+    return atomic_load(&g_requests) >= n;
 }
 
 static bool settled(int done) {
@@ -800,21 +808,22 @@ static void case_port(void) {
 
     /* HTTP/3 from many sockets: each connection's first Initial carries an ID its client drew, and
      * the port's program sends it to the loop that ID names - with a Retry first (http3_retry),
-     * whose own ID must bring the client back to the same loop. */
+     * whose own ID is drawn too: the Initial that brings its token may reach either loop. */
     enum { CLIENTS = 12 };
     cl_t *c = calloc(CLIENTS, sizeof *c);
     char who[CLIENTS];
-    int on[PORT_LOOPS] = { 0 };
-    bool all = true, retried = true;
+    bool all = true, retried = true, aimed = true;
     for (int i = 0; i < CLIENTS; ++i) {
         all = all && cl_connect(&c[i], bound.port);
         retried = retried && c[i].first_type == 0xf;
         who[i] = cl_who(&c[i]);
         all = all && (who[i] == '0' || who[i] == '1');
-        if (who[i] == '0' || who[i] == '1') on[who[i] - '0']++;
+        aimed = aimed && c[i].aim >= 0 && who[i] == '0' + c[i].aim % PORT_LOOPS;
     }
     PROVEN_TEST_ASSERT(all && retried, "twelve HTTP/3 connections, each made through a Retry, each request answered", "");
-    PROVEN_TEST_ASSERT(on[0] > 0 && on[1] > 0, "both loops served some", "");
+    /* Not that both loops had one: the IDs are drawn, and twelve fall to one loop once in 2,048 runs.
+     * That the other loop serves too is asked below, by connections made until one is aimed at it. */
+    PROVEN_TEST_ASSERT(aimed, "each at the loop that the ID it was made with names", "");
 
     /* A client whose address changes (NAT rebinding): its next datagrams come from a new port.
      * The system's hash of the addresses would pick another socket for some; the program, by
@@ -1176,8 +1185,9 @@ int main(void) {
         proven_u16 port = server_start((proven_http_event_server_config_t){ 0 });
         cl_t *c = calloc(1, sizeof *c);
         PROVEN_TEST_ASSERT(cl_connect(c, port), "a connection", "");
+        reset_counts();
         const int later = cl_request(c, "GET", "/later/100000", 0, NULL, 0, true);
-        cl_run(c, 20);
+        PROVEN_TEST_ASSERT(cl_until_requests(c, 1, 5000), "a request the server has begun", "");
         on_loop(do_stop_listening);
         PROVEN_TEST_ASSERT(cl_wait(c, later, later + 1, 5000) && c->r[later].status == 200 && c->r[later].got == 100000 && !c->r[later].bad, "the request on its way is answered whole", "");
         PROVEN_TEST_ASSERT(cl_wait_closed(c, 5000), "and the connection closes", "");
@@ -1191,8 +1201,9 @@ int main(void) {
         /* And again while a connection still holds the UDP socket: the socket kept for it serves the
          * new listener, rather than a second one being refused the port. */
         PROVEN_TEST_ASSERT(cl_connect(c, port), "a connection", "");
+        reset_counts();
         const int slow = cl_request(c, "GET", "/later/1000", 0, NULL, 0, true);
-        cl_run(c, 20);
+        PROVEN_TEST_ASSERT(cl_until_requests(c, 1, 5000), "a request the server has begun", "");
         on_loop(do_stop_listening);
         on_loop(do_relisten);
         PROVEN_TEST_ASSERT(atomic_load(&g_relisten_err) == PROVEN_OK, "a listen while the old socket is still in use succeeds", "");
@@ -1200,9 +1211,9 @@ int main(void) {
         cl_close(c);
         memset(c, 0, sizeof *c);
         PROVEN_TEST_ASSERT(cl_connect(c, port), "and HTTP/3 is served there", "");
-        const int never = cl_request(c, "GET", "/never", 0, NULL, 0, true);
         reset_counts();
-        cl_run(c, 50);
+        const int never = cl_request(c, "GET", "/never", 0, NULL, 0, true);
+        PROVEN_TEST_ASSERT(cl_until_requests(c, 1, 5000), "a request the server has begun", "");
         atomic_store(&g_drain_grace, 300);
         atomic_store(&g_drained_calls, 0);
         on_loop(do_shutdown);
@@ -1215,8 +1226,9 @@ int main(void) {
         port = server_start((proven_http_event_server_config_t){ 0 });
         memset(c, 0, sizeof *c);
         PROVEN_TEST_ASSERT(cl_connect(c, port), "a connection", "");
+        reset_counts();
         (void)cl_request(c, "GET", "/never", 0, NULL, 0, true);
-        cl_run(c, 50);
+        PROVEN_TEST_ASSERT(cl_until_requests(c, 1, 5000), "a request the server has begun", "");
         on_loop(do_destroy);
         PROVEN_TEST_ASSERT(atomic_load(&g_done_reset) == 1, "destroy with an exchange open: on_done with PROVEN_ERR_RESET", "");
         PROVEN_TEST_ASSERT(cl_wait_closed(c, 3000) && c->remote_close, "and the client is told the connection is closed", "");

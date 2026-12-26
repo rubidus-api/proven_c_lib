@@ -100,6 +100,7 @@ PROVEN_BUILD_SOURCE("net/src/http_cookie.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("net/src/hpack.c", PROVEN_SOURCE_FREESTANDING)   /* header compression for HTTP/2 */
 PROVEN_BUILD_SOURCE("net/src/h2.c", PROVEN_SOURCE_FREESTANDING)   /* HTTP/2 frames and header-list rules */
 PROVEN_BUILD_SOURCE("net/src/h2_conn.c", PROVEN_SOURCE_FREESTANDING)   /* an HTTP/2 connection: streams and flow control, no socket */
+PROVEN_BUILD_SOURCE("net/src/http_priority.c", PROVEN_SOURCE_FREESTANDING)   /* the Priority field (RFC 9218) */
 PROVEN_BUILD_SOURCE("net/src/http_coding.c", PROVEN_SOURCE_FREESTANDING)   /* content codings for the HTTP drivers */
 PROVEN_BUILD_SOURCE("net/src/sse.c", PROVEN_SOURCE_FREESTANDING)
 PROVEN_BUILD_SOURCE("net/src/ws.c", PROVEN_SOURCE_FREESTANDING)
@@ -629,7 +630,13 @@ PROVEN_BUILD_SOURCE("platform/proven_sys_env.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_trust.c", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_aes.c", PROVEN_SOURCE_HOSTED_ONLY)   /* hardware AES; the freestanding build is portable only */
 PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_chacha.c", PROVEN_SOURCE_HOSTED_ONLY)   /* ChaCha20 on vector lanes; the freestanding build is portable only */
-PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_mp.c", PROVEN_SOURCE_HOSTED_ONLY)   /* a multi-precision row with MULX and ADX; the freestanding build is portable only */
+PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_sha.c", PROVEN_SOURCE_HOSTED_ONLY)   /* SHA-256 instructions; the freestanding build is portable only */
+PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_mp.c", PROVEN_SOURCE_HOSTED_ONLY)   /* whether the processor has MULX and ADX; the freestanding build is portable only */
+/* Assembly, which the compiler's own preprocessor and assembler take: P-256, Curve25519 and long products with MULX and ADX.
+ * Empty on every target but x86-64. The C sources call it where PROVEN_CRYPTO_ASM is defined as 1. */
+PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_p256_x86_64.S", PROVEN_SOURCE_HOSTED_ONLY)
+PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_25519_x86_64.S", PROVEN_SOURCE_HOSTED_ONLY)
+PROVEN_BUILD_SOURCE("crypto/platform/proven_sys_mp_x86_64.S", PROVEN_SOURCE_HOSTED_ONLY)
 PROVEN_BUILD_SOURCE("codec/platform/proven_sys_cpu.c", PROVEN_SOURCE_HOSTED_ONLY)   /* processor features asked at run time; the freestanding build asks none */
 PROVEN_BUILD_SOURCE("platform/proven_sys_random.c", PROVEN_SOURCE_HOSTED_ONLY)   /* no OS CSPRNG on bare metal */
 PROVEN_BUILD_SOURCE("platform/proven_sys_thread.c", PROVEN_SOURCE_HOSTED_ONLY)

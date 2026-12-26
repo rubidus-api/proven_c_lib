@@ -169,6 +169,8 @@ static void append_mode_cflags(Nob_Cmd *cmd, const char *mode, const char *stand
 static void build_compile_cmd(Nob_Cmd *cmd, const char *compiler, const char *src, const char *obj_tmp, const char *dep_tmp, const char *mode, const char *extra_cflags, const char *standard_flag, const char *sysroot) {
     nob_cmd_append(cmd, compiler);
     append_mode_cflags(cmd, mode, standard_flag, sysroot);
+    /* The .S files are built too, so the C sources may call them; -cflags -DPROVEN_CRYPTO_ASM=0 leaves them unused. */
+    if (!extra_cflags || !strstr(extra_cflags, "PROVEN_CRYPTO_ASM")) nob_cmd_append(cmd, "-DPROVEN_CRYPTO_ASM=1");
     if (extra_cflags) nob_cmd_append(cmd, extra_cflags);
     nob_cmd_append(cmd, "-MMD", "-MF", dep_tmp);
     nob_cmd_append(cmd, "-c", src, "-o", obj_tmp);
@@ -961,7 +963,7 @@ static void append_cross_cflags(Nob_Cmd *cmd, const Proven_Cross_Target *target,
                        "-Wall", "-Wextra", "-Werror", "-I./include", "-I./platform", "-I./fs/include", "-I./fs/platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include", "-I./regex/include", "-I./io/include", "-I./fmt/include", "-I./float/include", "-I./proc/include", "-I./proc/platform");
     } else {
         nob_cmd_append(cmd,
-                       standard_flag, "-D_DEFAULT_SOURCE", "-D_POSIX_C_SOURCE=200809L",
+                       standard_flag, "-D_DEFAULT_SOURCE", "-D_POSIX_C_SOURCE=200809L", "-DPROVEN_CRYPTO_ASM=1",
                        "-Wall", "-Wextra", "-Werror", "-I./include", "-I./platform", "-I./fs/include", "-I./fs/platform", "-I./crypto/include", "-I./crypto/platform", "-I./codec/include", "-I./codec/platform", "-I./net/include", "-I./net/platform", "-I./math/include", "-I./locale/include", "-I./regex/include", "-I./io/include", "-I./fmt/include", "-I./float/include", "-I./proc/include", "-I./proc/platform");
     }
     if (sysroot && *sysroot) nob_cmd_append(cmd, "--sysroot", sysroot);
@@ -1762,7 +1764,7 @@ int main(int argc, char **argv)
         nob_sb_append_cstr(&op, build_dir);
         nob_sb_append_cstr(&op, "/");
         nob_sb_append_cstr(&op, srcs[i]);
-        op.count -= 2; // drop .c
+        op.count -= 2; // drop .c or .S
         nob_sb_append_cstr(&op, obj_ext);
         nob_sb_append_null(&op);
         const char *final_obj_path = op.items;

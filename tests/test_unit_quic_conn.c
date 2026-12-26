@@ -2,6 +2,7 @@
 #include "proven.h"
 #include "proven_test.h"
 #include "../net/src/proven_internal_quic.h"
+#include "../net/src/proven_internal_http_priority.h"
 #include "test_unit_tls_pki.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -469,6 +470,38 @@ static proven_size_t unhex(const char *hex, proven_byte_t *out, proven_size_t ca
     PROVEN_TEST_ASSERT(k <= cap, "a payload that fits", "");
     for (proven_size_t i = 0; i < k; ++i) { char c[3] = { hex[2 * i], hex[2 * i + 1], 0 }; out[i] = (proven_byte_t)strtoul(c, NULL, 16); }
     return k;
+}
+
+/* The server's next datagram, given to the client at once. */
+static void one_datagram(net_t *n) {
+    static proven_byte_t out[1500];
+    for (int k = 0; k < 1000; ++k) {
+        proven_size_t len = 0;
+        proven_quic_addr_t to;
+        proven_u8 ecn = 0;
+        PROVEN_TEST_ASSERT(proven_quic_conn_send(n->ep[1], n->now, (proven_mem_mut_t){ out, sizeof out }, &len, &to, &ecn) == PROVEN_OK, "send", "");
+        if (len) { deliver(n, 0, out, len, &n->addr[1], ecn); return; }
+        n->now += 1000;
+    }
+    PROVEN_TEST_ASSERT(false, "the server has a datagram to send", "");
+}
+
+/* What the client has of a stream since it was last asked. */
+static proven_size_t client_got(net_t *n, proven_u64 id) {
+    static proven_byte_t buf[65536];
+    proven_size_t got = 0;
+    bool fin;
+    return proven_quic_stream_read(n->ep[0], id, (proven_mem_mut_t){ buf, sizeof buf }, &got, &fin) == PROVEN_OK ? got : 0;
+}
+
+static proven_u64 server_stream(net_t *n, int prio, proven_size_t bytes) {
+    static const proven_byte_t zeros[65536];
+    proven_u64 id;
+    proven_size_t taken;
+    PROVEN_TEST_ASSERT(proven_quic_stream_open(n->ep[1], false, &id) == PROVEN_OK, "a stream opens", "");
+    proven_quic_stream_set_priority_(n->ep[1], id, (proven_u8)prio);
+    if (bytes) PROVEN_TEST_ASSERT(proven_quic_stream_write(n->ep[1], id, (proven_mem_view_t){ zeros, bytes }, false, &taken) == PROVEN_OK && taken == bytes, "written", "");
+    return id;
 }
 
 int main(void) {
@@ -1934,6 +1967,109 @@ int main(void) {
         PROVEN_TEST_ASSERT(all && runs > 20, "every draw failing on either side, with and without a Retry: PROVEN_ERR_IO, a close with INTERNAL_ERROR or nothing sent - or a connection that carries the data", "");
         proven_tls_config_destroy(tc); proven_tls_config_destroy(ts);
         n->sweep = false;
+    }
+
+    PROVEN_TEST_SECTION("streams the reader stops", "The bytes of a stream the reader stopped - those on their way, and those the reset's final size names - are given back to the connection's window (RFC 9000 sections 4.1 and 4.5).", "Check on_stream, on_reset_stream and stream_maybe_free in net/src/quic_conn.c.");
+    for (int lossy = 0; lossy < 2; ++lossy) {
+        net_init(n, 77u + (unsigned)lossy);
+        n->cfg[0].conn_window = 65536; n->cfg[0].conn_window_max = 0;
+        n->cfg[0].stream_window = 65536; n->cfg[0].stream_window_max = 0;
+        n->loss = lossy ? 50 : 0;
+        net_start(n);
+        PROVEN_TEST_ASSERT(run_handshake(n, 20000000), "the handshake completes", "");
+        xfers_t *t = calloc(1, sizeof *t);
+        for (int k = 0; k < 40; ++k) {
+            /* One stopped at each moment of its life, two directions in turn. */
+            t->n = 0;
+            xfer_t *x = xfer_open(n, t, 1, k & 1, 1 << 20);
+            for (int r = 0; r < 2 + k % 7; ++r) { pump(n, t); run_for(n, 3000 + 1000 * (proven_u64)(k % 5)); }
+            /* Not found until its first bytes have come. */
+            proven_err_t e;
+            for (int r = 0; (e = proven_quic_stream_stop(n->ep[0], x->id, 7)) == PROVEN_ERR_NOT_FOUND && r < 2000; ++r) { pump(n, t); run_for(n, 1000); }
+            PROVEN_TEST_ASSERT(e == PROVEN_OK, "its first bytes came, and it is stopped", "None came: the connection's window has leaked.");
+            if (x->bidi) (void)proven_quic_stream_reset(n->ep[0], x->id, 7);
+            t->n = 0;
+            for (int r = 0; r < 10; ++r) { pump(n, t); run_for(n, 20000); }
+        }
+        t->n = 0;
+        (void)xfer_open(n, t, 1, false, 1 << 20);
+        PROVEN_TEST_ASSERT(run_xfers(n, t, 60000000), "after forty stopped streams a megabyte still arrives", "The connection's window has leaked.");
+        PROVEN_TEST_ASSERT(!n->closed[0] && !n->closed[1], "and neither side saw an error", "");
+        free(t);
+        net_free(n);
+    }
+
+    PROVEN_TEST_SECTION("streams the reader stops: the reset alone, and a stream with nothing else to wait for", "What was lost on the way is known only from the reset's final size; and a stream whose sending side is over is kept, once stopped, until its final size is known.", "Check on_reset_stream and stream_maybe_free in net/src/quic_conn.c.");
+    for (int lose = 0; lose < 2; ++lose) {
+        net_init(n, 87u + (unsigned)lose);
+        n->cfg[0].conn_window = 65536; n->cfg[0].stream_window = 65536;
+        net_start(n);
+        PROVEN_TEST_ASSERT(run_handshake(n, 20000000), "the handshake completes", "");
+        for (int k = 0; k < 40; ++k) {
+            /* The client asks, and has said all it will; the server answers, and nothing the client is told of is taken. */
+            xfer_t x = { .owner = 1 };
+            proven_u64 off = 0;
+            proven_size_t taken;
+            PROVEN_TEST_ASSERT(proven_quic_stream_open(n->ep[0], true, &x.id) == PROVEN_OK &&
+                               proven_quic_stream_write(n->ep[0], x.id, (proven_mem_view_t){ (const proven_byte_t *)"?", 1 }, true, &taken) == PROVEN_OK, "asked", "");
+            run_for(n, 15000);
+            write_pattern(n, &x, &off, 65536);
+            run_for(n, 25000);
+            PROVEN_TEST_ASSERT(client_got(n, x.id) > 0, "the answer has begun", "The connection's window has leaked.");
+            write_pattern(n, &x, &off, 65536);
+            if (lose) { g_drop_until = n->now + 35000; n->hook = hook_drop_to_client_until; run_for(n, 20000); }
+            PROVEN_TEST_ASSERT(proven_quic_stream_stop(n->ep[0], x.id, 7) == PROVEN_OK, "stopped", "");
+            for (int r = 0; r < 100; ++r) { run_for(n, 5000); note_closes(n); }
+            n->hook = NULL;
+        }
+        PROVEN_TEST_ASSERT(!n->closed[0] && !n->closed[1], "and neither side saw an error", "");
+        net_free(n);
+    }
+
+    PROVEN_TEST_SECTION("streams by priority (RFC-0087)", "The packet after a change already follows it: more urgent bytes written, an urgency set or asked for. Incremental streams share the line beside one that is not.", "Check stream_next and what clears `hold` in net/src/quic_conn.c.");
+    {
+        fresh(n, 93);
+        proven_quic_conn_rank_streams_(n->ep[1]);
+        note_closes(n);
+        run_for(n, 200000);
+        const proven_u64 a = server_stream(n, 5, 20000), b = server_stream(n, 1, 0), c = server_stream(n, 5, 20000), d = server_stream(n, 5, 3000);
+        one_datagram(n); one_datagram(n);
+        PROVEN_TEST_ASSERT(client_got(n, a) > 0 && client_got(n, b) == 0 && client_got(n, c) == 0 && client_got(n, d) == 0, "one after another: the first", "");
+        proven_size_t taken;
+        PROVEN_TEST_ASSERT(proven_quic_stream_write(n->ep[1], b, (proven_mem_view_t){ (const proven_byte_t *)"now", 3 }, false, &taken) == PROVEN_OK, "", "");
+        one_datagram(n);
+        PROVEN_TEST_ASSERT(client_got(n, b) == 3, "urgent bytes written go in the next packet", "");
+        one_datagram(n);
+        proven_quic_stream_set_priority_(n->ep[1], c, 2);
+        one_datagram(n);
+        PROVEN_TEST_ASSERT(client_got(n, c) > 0, "an urgency set holds from the next packet", "");
+        one_datagram(n);
+        proven_quic_stream_ask_priority_(n->ep[1], d, 0);
+        one_datagram(n);
+        PROVEN_TEST_ASSERT(client_got(n, d) > 0, "and so does one the peer asked for", "");
+        net_free(n);
+
+        fresh(n, 94);
+        proven_quic_conn_rank_streams_(n->ep[1]);
+        note_closes(n);
+        run_for(n, 200000);
+        const proven_u64 e = server_stream(n, 3, 20000), f = server_stream(n, 3 | PROVEN_HTTP_PRIO_INCREMENTAL, 20000), g = server_stream(n, 3 | PROVEN_HTTP_PRIO_INCREMENTAL, 20000);
+        for (int k = 0; k < 8; ++k) one_datagram(n);
+        const proven_size_t ge = client_got(n, e), gf = client_got(n, f), gg = client_got(n, g);
+        printf("  eight packets: %zu bytes of the one that waits its turn, %zu and %zu of the two that share\n", ge, gf, gg);
+        PROVEN_TEST_ASSERT(ge > 0 && gf > 0 && gg > 0 && gf < 2 * gg + 1500 && gg < 2 * gf + 1500, "both kinds go, and the incremental ones share", "");
+        net_free(n);
+
+        fresh(n, 95);
+        proven_quic_conn_rank_streams_(n->ep[1]);
+        note_closes(n);
+        run_for(n, 200000);
+        const proven_u64 h = server_stream(n, PROVEN_HTTP_PRIO_INCREMENTAL, 20000), i = server_stream(n, PROVEN_HTTP_PRIO_INCREMENTAL, 20000);
+        for (int k = 0; k < 8; ++k) one_datagram(n);
+        const proven_size_t gh = client_got(n, h), gi = client_got(n, i);
+        printf("  eight packets of two that share: %zu and %zu bytes\n", gh, gi);
+        PROVEN_TEST_ASSERT(gh > 0 && gi > 0 && gh < gi + 1500 && gi < gh + 1500, "two incremental streams alone have equal turns", "");
+        net_free(n);
     }
 
     free(n);

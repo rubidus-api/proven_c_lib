@@ -4,6 +4,7 @@
 #include "proven/utf.h"
 #include "proven/memory.h"
 #include "proven_internal_memrange.h"
+#include "proven_internal_unicode.h"
 #define UNI_NORM
 #include "unicode_tables.h"
 #include "unicode_set.h"
@@ -36,6 +37,9 @@ static unsigned uni_decompose(proven_u32 cp, proven_u32 d[4]) {
     for (unsigned k = 0; k < n; ++k) d[k] = uni_decomp_pool[(uni_decomp_vals[lo] >> 3) + k];
     return n;
 }
+
+unsigned proven_uni_ccc_(proven_u32 cp) { return uni_ccc(cp); }
+unsigned proven_uni_decompose_(proven_u32 cp, proven_u32 d[4]) { return uni_decompose(cp, d); }
 
 /* The primary composite of a and b, or 0. */
 static proven_u32 uni_compose(proven_u32 a, proven_u32 b) {

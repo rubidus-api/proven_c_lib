@@ -596,8 +596,10 @@ static void memory_case(void) {
     PROVEN_TEST_ASSERT(each < 512, "an idle connection holds less than 512 bytes: its struct, and no buffer", "");
 #endif
     for (int i = 0; i < N; ++i) (void)proven_net_close(&socks[i]);
-    until = proven_net_deadline_in(300);
-    while (proven_time_monotonic_now() < until) PROVEN_TEST_ASSERT(proven_loop_poll(loop, until) == PROVEN_OK, "a round", "");
+    /* Until it is so, for ten seconds at most: 300 ms were not enough once on a machine at twice its load. */
+    until = proven_net_deadline_in(10000);
+    while (proven_time_monotonic_now() < until && !(proven_http_event_server_connections(server) == 0 && (count.live == base || PROVEN_HTTP_STREAM_CHECKS)))
+        PROVEN_TEST_ASSERT(proven_loop_poll(loop, proven_net_deadline_in(50)) == PROVEN_OK, "a round", "");
     PROVEN_TEST_ASSERT(proven_http_event_server_connections(server) == 0 && (count.live == base || PROVEN_HTTP_STREAM_CHECKS), "closed by their clients, they have given everything back", "");
     proven_http_event_server_destroy(server);
     /* Its listener's accept was in flight: the server's last bytes go when the loop has

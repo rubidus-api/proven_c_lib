@@ -3,6 +3,7 @@
 #include "../platform/proven_sys_net_mem.h"
 #include "proven_internal_http_event.h"
 #include "proven_internal_http_coding.h"
+#include "proven_internal_http_priority.h"
 
 #if !defined(PROVEN_FREESTANDING) && !defined(PROVEN_NO_NET) && !defined(PROVEN_NO_HTTP3)
 
@@ -38,6 +39,7 @@
 #define H3_READS 256                         /* datagrams taken from a socket in one wake */
 #define H3_BATCH PROVEN_NET_UDP_BATCH_BYTES   /* datagrams of one size to one peer, sent in one call (RFC-0018 S-3) */
 #define H3_SENDS 64                          /* datagrams a connection sends in one round */
+#define H3_LEAST_ROOM 16                     /* less than a DATA frame's header and a byte: proven_h3_send_data takes nothing */
 #define H3_KEYS 8                            /* connection IDs a connection is found by: four issued, the client's first, room */
 #define H3_ENDS (EV_MAX_LISTENERS * 2)       /* sockets: those listening, and those kept for connections after stop_listening */
 
@@ -58,6 +60,9 @@ typedef struct h3s {
     proven_u64 content_length;
     proven_time_t body_due;            /* when a request whose body is owed has been silent too long; 0: nothing is owed, or the handler paused it */
     proven_u64 id;
+    proven_u64 served;                 /* bytes the engine has taken of it, counted from d->turn: among incremental ones the least is next */
+    proven_u8 prio;                    /* RFC 9218: proven_internal_http_priority.h's byte */
+    bool prio_set;                     /* the handler's own: the client's frames no longer count */
     proven_http_method_t method;
     bool active;                       /* on_request was delivered and on_done has not been */
     bool response_begun, response_ended, bodiless, paused, dead;
@@ -128,6 +133,9 @@ struct h3d {
     proven_size_t stream_count;
     proven_loop_timer_t timer;
     proven_u32 depth, calls;
+    proven_u64 turn;                   /* `served` of the incremental stream whose turn was last: where one that comes, or comes back, begins */
+    bool share_next;                   /* of two kinds at one urgency, an incremental stream is next */
+    bool ready;                        /* a stream may have room it has not been given: d_round's to find */
     bool dead;                         /* gone from the server; freed when the outermost entry leaves */
     bool closed;                       /* HTTP/3 is over: the QUIC connection is closing, or closed */
     bool closing;                      /* this side has closed it, and waits for the engine to be done */
@@ -371,6 +379,7 @@ static void s_finish(proven_h3s_t *s, proven_err_t why) {
     else d->streams = s->next;
     if (s->next) s->next->prev = s->prev;
     d->stream_count--;
+    d->ready = true;                               /* it may be the one d_round left to be told of room */
     if (s->zip) { proven_http_compressor_destroy_(s->zip); s->zip = (void *)0; }
     if (s->out) { a.free_fn(a.ctx, s->out); s->out = (void *)0; s->out_len = s->out_off = s->out_cap = 0; }
     if (s->active) {
@@ -485,6 +494,13 @@ static void d_close(h3d_t *d, proven_err_t why) {
 
 static proven_size_t s_out_pending(const proven_h3s_t *s) { return s->out_len - s->out_off; }
 
+/* The engine took `n` bytes of it. Turns are counted in bytes: the room of one can be a hundred times another's. */
+static void s_took(proven_h3s_t *s, proven_size_t n) {
+    s->d->write_since = 0;
+    s->d->share_next = (s->prio & PROVEN_HTTP_PRIO_INCREMENTAL) == 0;
+    s->served += n;
+}
+
 /* What a stream has made, towards the engine; its end when all of it has gone. */
 static void s_push(proven_h3s_t *s) {
     if (s->dead || !s->response_begun) return;
@@ -497,7 +513,7 @@ static void s_push(proven_h3s_t *s) {
         const proven_err_t e = proven_h3_send_data(d->h3, s->id, (proven_mem_view_t){ .ptr = s->out + s->out_off, .size = s_out_pending(s) }, fin, &taken);
         if (e != PROVEN_OK) { s_reset(s, PROVEN_H3_INTERNAL_ERROR, PROVEN_ERR_RESET); break; }
         s->out_off += taken;
-        if (taken > 0) d->write_since = 0;
+        if (taken > 0) s_took(s, taken);
         if (s_out_pending(s) > 0) { s->blocked = true; break; }
         if (fin) s->engine_done = true;
     }
@@ -515,22 +531,45 @@ static void s_push(proven_h3s_t *s) {
     s_leave(s);
 }
 
-/* Handlers that were refused and may write now are told - only from a round, never from
- * inside a call of theirs. A callback may end any stream: the walk starts again after each. */
-static void d_tell_writable(h3d_t *d) {
+/* Whether a stream has something to give the engine, or a handler to be told, and may have room. */
+static bool s_ready(const proven_h3s_t *s) {
+    return !s->dead && !s->blocked && s->response_begun && (s_out_pending(s) > 0 || (s->want_writable && !s->response_ended));
+}
+
+/* RFC 9218's order, as in the engine (stream_ahead in quic_conn.c), for the room in its buffers:
+ * all streams share those, and the less urgent must not fill them first. */
+static bool s_ahead(const proven_h3s_t *a, const proven_h3s_t *b) {
+    const proven_u8 ua = a->prio & PROVEN_HTTP_PRIO_URGENCY, ub = b->prio & PROVEN_HTTP_PRIO_URGENCY;
+    if (ua != ub) return ua < ub;
+    const bool shares = (a->prio & PROVEN_HTTP_PRIO_INCREMENTAL) != 0, other = (b->prio & PROVEN_HTTP_PRIO_INCREMENTAL) != 0;
+    if (shares != other) return shares == a->d->share_next;
+    return shares ? a->served < b->served : a->id < b->id;
+}
+
+/* Room in the engine is given out in order: kept output goes, and handlers that were refused are
+ * told - only from here, never from inside a call of theirs. Either may end any stream: the walk
+ * starts again after each. A stream leaves it blocked, or with nothing more to give. When it is the
+ * connection's buffer that is full, the rest would ask in vain: they wait for the one that was
+ * refused to be told of room (STREAM_WRITABLE), as every stream of the connection then is. */
+static void d_round(h3d_t *d) {
     proven_http_event_server_t *sv = d->server;
-    for (bool again = true; again && !d->dead;) {
-        again = false;
-        for (proven_h3s_t *s = d->streams; s; s = s->next) {
-            if (s->dead || !s->want_writable || s->blocked || s_out_pending(s) > 0 || !s->response_begun || s->response_ended) continue;
-            s->want_writable = false;
-            if (!sv->cfg.on.on_writable) continue;
-            s_enter(s);
-            sv->cfg.on.on_writable(sv->cfg.ctx, (proven_http_stream_t *)(void *)s);
-            s_leave(s);
-            again = true;
-            break;
+    while (!d->dead && !d->closed && d->ready) {
+        proven_h3s_t *s = (void *)0;
+        for (proven_h3s_t *t = d->streams; t; t = t->next) if (s_ready(t) && (!s || s_ahead(t, s))) s = t;
+        if (!s) { d->ready = false; return; }
+        if (s->prio & PROVEN_HTTP_PRIO_INCREMENTAL) {
+            if (s->served < d->turn) s->served = d->turn;      /* no arrears for the time it had nothing to send */
+            d->turn = s->served;
         }
+        s_enter(s);
+        if (s_out_pending(s) > 0) s_push(s);
+        else {
+            s->want_writable = false;
+            if (sv->cfg.on.on_writable) sv->cfg.on.on_writable(sv->cfg.ctx, (proven_http_stream_t *)(void *)s);
+        }
+        const bool refused = !s->dead && s->blocked;
+        s_leave(s);
+        if (refused && !d->dead && proven_quic_conn_send_room_(d->q) < H3_LEAST_ROOM) d->ready = false;
     }
 }
 
@@ -551,6 +590,19 @@ static void d_refuse(h3d_t *d, proven_u64 id, const char status[4]) {
 
 static void s_expect_body(proven_h3s_t *s) {
     s->body_due = s->in_done || s->paused ? 0 : proven_time_monotonic_now() + (proven_time_t)s->h.server->cfg.body_timeout_ms * 1000000;
+}
+
+static void s_take_priority(proven_h3s_t *s, proven_u8 prio) {
+    s->prio = prio;
+    if (!s->h.server->cfg.no_priorities && !s->engine_done) proven_quic_stream_set_priority_(s->d->q, s->id, s->prio_set ? prio | PROVEN_QUIC_PRIO_HELD : prio);
+}
+
+/* A PRIORITY_UPDATE that came first, or the request's field; nothing said, the default. */
+static void s_priority(proven_h3s_t *s, const proven_h2_request_head_t *rq) {
+    proven_u8 prio = PROVEN_HTTP_PRIO_DEFAULT;
+    if (s->h.server->cfg.no_priorities) prio |= PROVEN_HTTP_PRIO_INCREMENTAL;
+    else if (!proven_h3_conn_take_priority_(s->d->h3, s->id, &prio)) prio = proven_http_priority_of_(rq->fields, rq->field_count);
+    s_take_priority(s, prio);
 }
 
 static void d_request(h3d_t *d, const proven_h3_event_t *ev) {
@@ -604,6 +656,7 @@ static void d_request(h3d_t *d, const proven_h3_event_t *ev) {
     s->h = (proven_ev_head_t){ .server = sv, .version_minor = 1, .kind = EV_KIND_H3 };
     s->d = d;
     s->id = ev->stream_id;
+    s_priority(s, rq);
     s->method = req.method;
     s->response_left = PROVEN_HTTP_EVENT_LENGTH_UNKNOWN;
     s->compress_coding = (proven_u8)proven_http_compress_choose_(sv->headers, n, sv->cfg.compress_zstd);
@@ -693,7 +746,10 @@ static void d_event(h3d_t *d, const proven_h3_event_t *ev) {
             if (s) s_reset(s, PROVEN_H3_REQUEST_CANCELLED, PROVEN_ERR_RESET);
             break;
         case PROVEN_H3_EV_STREAM_WRITABLE:
-            if (s) { s->blocked = false; d->write_since = 0; s_push(s); }
+            if (s) { s->blocked = false; d->write_since = 0; d->ready = true; }    /* given out when every event has been read */
+            break;
+        case PROVEN_H3_EV_PRIORITY:
+            if (s && !s->prio_set) s_take_priority(s, (proven_u8)ev->code);
             break;
         case PROVEN_H3_EV_QUIC:
             if (ev->quic.kind == PROVEN_QUIC_EV_CID_NEW) (void)d_key_add(d, &ev->quic.cid);
@@ -723,7 +779,7 @@ static void d_service(h3d_t *d) {
     if (proven_quic_conn_deadline(d->q) <= now) proven_quic_conn_timeout(d->q, now);
     proven_h3_event_t ev;
     while (!d->dead && !d->closed && proven_h3_conn_poll(d->h3, &ev)) d_event(d, &ev);
-    if (!d->dead && !d->closed) d_tell_writable(d);
+    d_round(d);
     if (!d->dead) d_send(d);
     /* What HTTP/3 reports as closed is still answered while QUIC's closing period lasts: a
      * datagram from the peer then gets the CONNECTION_CLOSE again, not a stateless reset. */
@@ -858,6 +914,7 @@ static void x_accept(struct ev_h3 *x, h3e_t *e, const proven_quic_accept_t *acc,
         sv->alloc.free_fn(sv->alloc.ctx, d);
         return;
     }
+    if (!sv->cfg.no_priorities) proven_h3_conn_priorities_(d->h3);
     d->server = sv;
     d->x = x;
     d->e = e;
@@ -1312,7 +1369,7 @@ proven_result_size_t proven_http_event_h3_write_(proven_http_stream_t *stream, p
         } else {
             proven_size_t taken = 0;
             if (proven_h3_send_data(d->h3, s->id, (proven_mem_view_t){ .ptr = data.ptr + done, .size = n }, false, &taken) != PROVEN_OK) { s_reset(s, PROVEN_H3_INTERNAL_ERROR, PROVEN_ERR_RESET); break; }
-            if (taken > 0) d->write_since = 0;
+            if (taken > 0) s_took(s, taken);
             if (taken < n) s->blocked = true;      /* the engine says when there is room */
             n = taken;
         }
@@ -1439,6 +1496,20 @@ void proven_http_event_h3_resume_(proven_http_stream_t *stream) {
 
 void proven_http_event_h3_set_user_(proven_http_stream_t *stream, void *user) { h3s_of(stream)->user = user; }
 void *proven_http_event_h3_user_(const proven_http_stream_t *stream) { return h3s_of_const(stream)->user; }
+
+proven_http_priority_t proven_http_event_h3_priority_(const proven_http_stream_t *stream) {
+    const proven_h3s_t *s = h3s_of_const(stream);
+    return (proven_http_priority_t){ .urgency = s->prio & PROVEN_HTTP_PRIO_URGENCY, .incremental = (s->prio & PROVEN_HTTP_PRIO_INCREMENTAL) != 0 };
+}
+
+proven_err_t proven_http_event_h3_set_priority_(proven_http_stream_t *stream, proven_http_priority_t priority) {
+    proven_h3s_t *s = h3s_of(stream);
+    if (s->dead) return PROVEN_ERR_INVALID_STATE;
+    if (s->h.server->cfg.no_priorities) return PROVEN_OK;
+    s->prio_set = true;
+    s_take_priority(s, (proven_u8)(priority.urgency | (priority.incremental ? PROVEN_HTTP_PRIO_INCREMENTAL : 0u)));
+    return PROVEN_OK;
+}
 
 proven_net_addr_t proven_http_event_h3_peer_(const proven_http_stream_t *stream) {
     const proven_h3s_t *s = h3s_of_const(stream);

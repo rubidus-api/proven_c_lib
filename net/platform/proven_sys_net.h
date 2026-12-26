@@ -269,6 +269,12 @@ proven_sys_net_result_t proven_sys_net_peer_addr(proven_sys_socket_t sock, prove
 /** Turn Nagle's algorithm off (true) or on (false) for a TCP socket. */
 proven_sys_net_result_t proven_sys_net_set_nodelay(proven_sys_socket_t sock, bool on);
 
+/** Have a TCP socket hold no more than about `bytes` it has not sent yet: past that it takes nothing
+ *  and is not writable. What was sent and waits for its acknowledgement does not count, so the
+ *  connection's speed does not depend on it. PROVEN_SYS_NET_UNSUPPORTED where the system has no such option
+ *  (TCP_NOTSENT_LOWAT: Linux and macOS have it, Windows has not). */
+proven_sys_net_result_t proven_sys_net_set_unsent_max(proven_sys_socket_t sock, unsigned bytes);
+
 /** Bytes of scratch memory proven_sys_net_wait needs for `count` items; SIZE_MAX if not representable. */
 proven_size_t proven_sys_net_wait_scratch_size(proven_size_t count);
 

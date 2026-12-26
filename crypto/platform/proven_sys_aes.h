@@ -45,4 +45,8 @@ bool proven_sys_aes_gcm_powers(const uint8_t h[16], uint8_t hpow[112]);
 bool proven_sys_aes_gcm(const uint8_t *rk, int rounds, const uint8_t h[16], const uint8_t hpow[112], const uint8_t nonce[12],
                         const uint8_t *aad, size_t aad_len, const uint8_t *in, uint8_t *out, size_t len, bool decrypt, uint8_t tag[16]);
 
+/* A test hook: the one-pass code without the forms that do two blocks to a register (VAES), from now
+ * on (true), or with them where the processor has them (false). Returns whether it has them. */
+bool proven_sys_aes_force_narrow(bool on);
+
 #endif

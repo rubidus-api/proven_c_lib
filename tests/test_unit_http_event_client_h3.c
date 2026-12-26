@@ -258,14 +258,39 @@ struct raw {
 
 static proven_u64 raw_now(void) { return (proven_u64)proven_time_monotonic_now() / 1000u; }
 
-static void raw_start(raw_t *x, const proven_tls_config_t *tls) {
+static void raw_start_at(raw_t *x, const proven_tls_config_t *tls, proven_net_addr_t where) {
     memset(x, 0, sizeof *x);
     proven_net_addr_t at;
-    PROVEN_TEST_ASSERT(proven_net_udp_open(proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), &x->udp, &at) == PROVEN_OK, "the scripted server's socket", "");
+    PROVEN_TEST_ASSERT(proven_net_udp_open(where, &x->udp, &at) == PROVEN_OK, "the scripted server's socket", "");
     x->port = at.port;
     x->ecn = proven_net_udp_ecn_(&x->udp);
     x->qc = (proven_quic_config_t){ .alloc = g_heap, .tls = tls };
     g_raw = x;
+}
+
+static void raw_start(raw_t *x, const proven_tls_config_t *tls) { raw_start_at(x, tls, proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0)); }
+
+/* The scripted server on a UDP port whose TCP port is closed and stays so: this program holds that TCP port as a
+ * connection's own end, so no other program can be listening there. `hold` is that connection, both ends. */
+static void raw_start_tcp_closed(raw_t *x, const proven_tls_config_t *tls, proven_net_conn_t hold[2]) {
+    for (int i = 0; i < 50; ++i) {
+        proven_net_listener_t l;
+        proven_net_addr_t at, own;
+        PROVEN_TEST_ASSERT(proven_net_listen(proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), 1, &l, &at) == PROVEN_OK &&
+                           proven_net_connect(at, proven_net_deadline_in(5000), &hold[0]) == PROVEN_OK &&
+                           proven_net_accept(&l, proven_net_deadline_in(5000), &hold[1], NULL) == PROVEN_OK &&
+                           proven_net_conn_local_addr(&hold[0], &own) == PROVEN_OK, "a TCP port of this program's own, not listened on", "");
+        (void)proven_net_listener_close(&l);
+        proven_net_udp_t probe;
+        if (proven_net_udp_open(own, &probe, NULL) == PROVEN_OK) {
+            (void)proven_net_udp_close(&probe);
+            raw_start_at(x, tls, own);
+            return;
+        }
+        (void)proven_net_close(&hold[0]);
+        (void)proven_net_close(&hold[1]);
+    }
+    PROVEN_TEST_ASSERT(false, "a UDP port free beside a held TCP port", "");
 }
 
 static void raw_stop(raw_t *x) {
@@ -821,7 +846,8 @@ int main(void) {
         proven_tls_config_t *rtls = NULL;
         PROVEN_TEST_ASSERT(proven_tls_config_create(&ro, &rtls) == PROVEN_OK, "a QUIC server's TLS that offers only h2", "");
         static raw_t x;
-        raw_start(&x, rtls);
+        proven_net_conn_t hold[2];
+        raw_start_tcp_closed(&x, rtls, hold);
         cfg.http3_fallback_ms = 5000;
         PROVEN_TEST_ASSERT(proven_http_event_client_create(g_loop, &cfg, &cl) == PROVEN_OK, "a client whose bound is 5 s", "");
         t0 = proven_time_monotonic_now();
@@ -833,6 +859,8 @@ int main(void) {
         proven_http_event_client_destroy(cl);
         spin(100);
         raw_stop(&x);
+        (void)proven_net_close(&hold[0]);
+        (void)proven_net_close(&hold[1]);
         proven_tls_config_destroy(rtls);
 
         /* An untrusted server: that is the answer, over TCP as over UDP. */

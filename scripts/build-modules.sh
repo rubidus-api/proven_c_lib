@@ -50,9 +50,11 @@ for module do
             fmt/src/fmt_float.c|fmt/src/number_fp_*) has float || continue ;;
         esac
         if [ "${FREESTANDING:-0}" = 1 ] && [ "$mode" = PROVEN_SOURCE_HOSTED_ONLY ]; then continue; fi
-        name=$(basename "$file" .c)
+        name=$(basename "${file%.[cS]}")
         opts=
-        if ! has float; then opts="-DPROVEN_FMT_NO_FLOAT -DPROVEN_SCAN_NO_FLOAT"; fi
+        # The .S files are built too, so the C sources may call them, unless CFLAGS says otherwise.
+        case "$owner:${CFLAGS:-}" in crypto:*PROVEN_CRYPTO_ASM*) ;; crypto:*) opts=-DPROVEN_CRYPTO_ASM=1 ;; esac
+        if ! has float; then opts="$opts -DPROVEN_FMT_NO_FLOAT -DPROVEN_SCAN_NO_FLOAT"; fi
         if [ "${FREESTANDING:-0}" = 1 ]; then opts="$opts -ffreestanding -DPROVEN_FREESTANDING"; fi
         "$cc" -std=c23 -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -I"$dest/include" \
             -Iplatform -Ifs/platform -Icrypto/platform ${CFLAGS:--O2} $opts -c "$file" -o "$tmp/$module/$name.o"

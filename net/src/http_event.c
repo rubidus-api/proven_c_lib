@@ -1709,6 +1709,26 @@ bool proven_http_stream_early(const proven_http_stream_t *c) {
     return c->early_req;
 }
 
+proven_http_priority_t proven_http_stream_priority(const proven_http_stream_t *c) {
+    const proven_http_priority_t usual = { .urgency = 3, .incremental = false };
+    EV_GONE(c, usual);
+    if (c && PROVEN_HTTP_EVENT_IS_H2_(c)) return proven_http_event_h2_priority_(c);
+#if !defined(PROVEN_NO_HTTP3)
+    if (c && PROVEN_HTTP_EVENT_IS_H3_(c)) return proven_http_event_h3_priority_(c);
+#endif
+    return usual;
+}
+
+proven_err_t proven_http_stream_set_priority(proven_http_stream_t *c, proven_http_priority_t priority) {
+    EV_GONE(c, PROVEN_ERR_INVALID_STATE);
+    if (!c || priority.urgency > 7) return PROVEN_ERR_INVALID_ARG;
+    if (PROVEN_HTTP_EVENT_IS_H2_(c)) return proven_http_event_h2_set_priority_(c, priority);
+#if !defined(PROVEN_NO_HTTP3)
+    if (PROVEN_HTTP_EVENT_IS_H3_(c)) return proven_http_event_h3_set_priority_(c, priority);
+#endif
+    return PROVEN_OK;
+}
+
 proven_size_t proven_http_event_early_ahead_(const proven_http_stream_t *c) {
     if (!c || !c->tls) return 0;
     proven_size_t early = 0, total = 0;

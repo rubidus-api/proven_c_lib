@@ -95,7 +95,8 @@ static bool math_may_include(const char *name, size_t len, const char *file) {
 }
 
 static bool locale_may_include(const char *name, size_t len, const char *file) {
-    (void)file;
+    /* Collation reads the base's normalization tables (D-78): one private header, in one file. */
+    if (!strcmp(file, "locale/src/collation.c") && is(name, len, "../../src/proven/proven_internal_unicode.h")) return true;
     return is(name, len, "proven/numfmt.h") || is(name, len, "proven/fmt.h") || module_may_include(name, len, &g_locale_public, &g_locale_own, &g_locale_pal, "proven_locale.h");
 }
 

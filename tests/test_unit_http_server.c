@@ -663,14 +663,16 @@ static void run_drain(proven_job_sys_t *jobs) {
     PROVEN_TEST_ASSERT(client_reply(&ca, PROVEN_HTTP_GET, &rp) && body_is(&rp, "hello") && !rp.close, "answered, and kept", "");
     client_send(&cd, "GET /hold HTTP/1.1\r\nHost: t\r\n\r\n");
     for (int i = 0; i < 5000 && atomic_load(&g_hold_entered) == 0; ++i) pump(NULL);
-    client_send(&cb, "GET /nap HTTP/1.1\r\nHost: t\r\n\r\n");
     client_send(&cc, "GET /hello HTTP/1.1\r\nHo");
+    settle();       /* the half head is read: a connection with nothing of a request is closed at once */
+    client_send(&cb, "GET /nap HTTP/1.1\r\nHost: t\r\n\r\n");
     for (int i = 0; i < 5000 && atomic_load(&g_hold_entered) < 2; ++i) pump(NULL);
     PROVEN_TEST_ASSERT(atomic_load(&g_hold_entered) == 2 && proven_http_server_connection_count(g_server) == 4, "four connections, two handlers running", "");
 
+    /* The grace is long beside the refused connect below: Windows takes all of its 500 ms. */
     const proven_time_t began = proven_time_monotonic_now();
-    PROVEN_TEST_ASSERT(proven_http_server_shutdown(g_server, 600) == PROVEN_OK && proven_http_server_shutting_down(g_server) && !proven_http_server_drained(g_server, &why),
-        "the server begins to end, with 600 ms", "");
+    PROVEN_TEST_ASSERT(proven_http_server_shutdown(g_server, 2000) == PROVEN_OK && proven_http_server_shutting_down(g_server) && !proven_http_server_drained(g_server, &why),
+        "the server begins to end, with 2000 ms", "");
     PROVEN_TEST_ASSERT(client_sees_close(&ca, 300), "the idle connection is closed at once", "");
     proven_net_conn_t late;
     bool refused = proven_net_connect(at, proven_net_deadline_in(500), &late) != PROVEN_OK;
@@ -679,8 +681,8 @@ static void run_drain(proven_job_sys_t *jobs) {
     client_send(&cc, "st: t\r\n\r\n");
     PROVEN_TEST_ASSERT(client_reply(&cc, PROVEN_HTTP_GET, &rp) && body_is(&rp, "hello") && rp.close, "the request whose head was arriving is answered, with Connection: close", "");
     PROVEN_TEST_ASSERT(client_reply(&cb, PROVEN_HTTP_GET, &rp) && body_is(&rp, "rested") && rp.close, "the handler that was running finishes, with Connection: close", "");
-    while (!proven_http_server_drained(g_server, &why) && proven_time_monotonic_now() - began < 3000000000) pump(NULL);
-    PROVEN_TEST_ASSERT(proven_http_server_drained(g_server, &why) && why == PROVEN_ERR_TIMEOUT && proven_time_monotonic_now() - began >= 550000000 &&
+    while (!proven_http_server_drained(g_server, &why) && proven_time_monotonic_now() - began < 10000000000) pump(NULL);
+    PROVEN_TEST_ASSERT(proven_http_server_drained(g_server, &why) && why == PROVEN_ERR_TIMEOUT && proven_time_monotonic_now() - began >= 1950000000 &&
                        atomic_load(&g_hold_left) == 1,
         "at the deadline the shutdown is over, PROVEN_ERR_TIMEOUT, though a handler is still running (the 150 ms one has finished, /hold has not)", "");
     PROVEN_TEST_ASSERT(proven_http_server_connection_count(g_server) == 1, "its connection is the one left: the handler's until it returns", "");

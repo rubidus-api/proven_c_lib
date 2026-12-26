@@ -2,6 +2,7 @@
 #include "proven_internal_crypto.h"
 #if PROVEN_CRYPTO_MP_LIMB_BITS == 64 && !defined(PROVEN_FREESTANDING)
 #include "../platform/proven_sys_mp.h"
+#include "../platform/proven_sys_field.h"
 #include <stdatomic.h>
 #endif
 
@@ -133,8 +134,52 @@ bool proven_crypto_mp_mod_init(proven_crypto_mp_mod_t *mod, const proven_byte_t 
     return true;
 }
 
+/* R^2 mod n for a PUBLIC modulus whose top bit is set: long division, a limb of the quotient at
+ * a time, branching on the values it meets. R mod n is R - n; that times 2^W, `limbs` times over.
+ *
+ * The quotient's limb is estimated from the two top limbs of the dividend by the top limb of n
+ * (Knuth, TAOCP 2, 4.3.1): never too small and at most two too large, which adding n back finds.
+ * The estimate itself multiplies by a reciprocal, v = floor((2^2W - 1) / d) - 2^W (Moeller and
+ * Granlund, "Improved division by invariant integers", algorithm 4); v comes a bit at a time,
+ * since a 128-bit division would be a call into the compiler's runtime. */
+static void mp_rr_public(proven_crypto_mp_mod_t *mod) {
+    const proven_size_t s = mod->limbs;
+    const proven_limb_t *n = mod->n, d = n[s - 1];
+    proven_limb_t *r = mod->rr, t[PROVEN_CRYPTO_MP_MAX], v = 0, rem = (proven_limb_t)~d;
+    for (int i = 0; i < W; ++i) {                               /* ((2^W - 1 - d) 2^W + 2^W - 1) / d */
+        const proven_limb_t high = rem >> (W - 1);
+        rem = (proven_limb_t)((rem << 1) | 1u);
+        v = (proven_limb_t)(v << 1);
+        if (high || rem >= d) { rem -= d; v |= 1u; }
+    }
+    for (proven_size_t i = 0; i < s; ++i) t[i] = 0;
+    (void)proven_crypto_mp_sub_raw(r, t, n, s);                 /* R - n, below n since n is above R / 2 */
+    for (proven_size_t k = 0; k < s; ++k) {
+        const proven_limb_t u1 = r[s - 1], u0 = r[s - 2];       /* the dividend is r 2^W, r below n */
+        proven_limb_t q = ~(proven_limb_t)0;
+        if (u1 < d) {
+            const wide_t e = (wide_t)v * u1 + (((wide_t)u1 << W) | u0);
+            q = (proven_limb_t)((proven_limb_t)(e >> W) + 1u);
+            proven_limb_t left = (proven_limb_t)(u0 - q * d);
+            if (left > (proven_limb_t)e) { q--; left += d; }
+            if (left >= d) q++;
+        }
+        /* t = r 2^W - q n; `under` is what it lacks above the top limb. */
+        proven_limb_t c = 0;
+        for (proven_size_t i = 0; i < s; ++i) {
+            const wide_t p = (wide_t)q * n[i] + c;
+            const proven_limb_t from = i > 0 ? r[i - 1] : 0, low = (proven_limb_t)p;
+            t[i] = from - low;
+            c = (proven_limb_t)(p >> W) + (from < low);
+        }
+        proven_limb_t under = c - r[s - 1];
+        while (under != 0) under -= proven_crypto_mp_add_raw(t, t, n, s);
+        for (proven_size_t i = 0; i < s; ++i) r[i] = t[i];
+    }
+}
+
 /* n0inv and R^2 from the modulus's limbs: arithmetic only, and the same steps for every
- * modulus of one size. `top_limb_set` is PUBLIC: it says the modulus's top limb is not zero,
+ * modulus of one size - but for a public one with its top bit set, as RSA's are. `top_limb_set` is PUBLIC: it says the modulus's top limb is not zero,
  * which a modulus that was stripped of its leading zeros can say and a secret one cannot. */
 static void mp_mod_finish(proven_crypto_mp_mod_t *mod, bool top_limb_set) {
     const proven_size_t limbs = mod->limbs;
@@ -142,6 +187,7 @@ static void mp_mod_finish(proven_crypto_mp_mod_t *mod, bool top_limb_set) {
     proven_limb_t inv = mod->n[0];
     for (int i = 0; i < 5; ++i) inv *= 2u - mod->n[0] * inv;
     mod->n0inv = (proven_limb_t)0 - inv;
+    if (top_limb_set && limbs > 1 && mod->n[limbs - 1] >> (W - 1)) { mp_rr_public(mod); return; }
     /* 2^W * R mod n by doubling, subtracting n whenever the value reaches it. From 1 that is
      * W * (limbs + 1) doublings; from 2^(W * (limbs - 1)), which is below a modulus whose
      * top limb is not zero, it is 2 W of them. */
@@ -170,52 +216,41 @@ static void mp_mod_finish(proven_crypto_mp_mod_t *mod, bool top_limb_set) {
     proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)c, .size = sizeof c });
 }
 
-#if PROVEN_CRYPTO_MP_LIMB_BITS == 64 && !defined(PROVEN_FREESTANDING)
-#define MP_ROWS 1
-/* Whether the processor's row (proven_sys_mp.h) is there, asked once. A modulus of the curves'
- * size gains nothing from it; the products of RSA and Diffie-Hellman are made of long rows. */
-static _Atomic int g_mp_rows;                /* 0 not asked, 1 no, 2 yes: every thread finds the same */
-static bool mp_rows(proven_size_t s) {
-    if (s < 16) return false;
-    int v = atomic_load_explicit(&g_mp_rows, memory_order_relaxed);
-    if (v == 0) { v = proven_sys_mp_available() ? 2 : 1; atomic_store_explicit(&g_mp_rows, v, memory_order_relaxed); }
+#if PROVEN_CRYPTO_MP_LIMB_BITS == 64 && PROVEN_SYS_FIELD
+#define MP_ASM 1
+static_assert(sizeof(proven_limb_t) == sizeof(uint64_t), "a limb is a word of the assembly");
+/* Whether the assembly (proven_sys_field.h) works on a modulus of `s` limbs: those of RSA and
+ * Diffie-Hellman, whose usual sizes are all whole blocks of eight. The processor is asked once. */
+static _Atomic int g_mp_asm;                 /* 0 not asked, 1 no, 2 yes: every thread finds the same */
+static bool mp_asm(proven_size_t s) {
+    if (s < 16 || s % 8 != 0) return false;
+    int v = atomic_load_explicit(&g_mp_asm, memory_order_relaxed);
+    if (v == 0) { v = proven_sys_mp_available() ? 2 : 1; atomic_store_explicit(&g_mp_asm, v, memory_order_relaxed); }
     return v == 2;
 }
 
 bool proven_crypto_mp_force_portable(bool on) {
     const bool has = proven_sys_mp_available();
-    atomic_store_explicit(&g_mp_rows, has && !on ? 2 : 1, memory_order_relaxed);
+    atomic_store_explicit(&g_mp_asm, has && !on ? 2 : 1, memory_order_relaxed);
     return has;
 }
 
-/* t[0..2s) below n R reduced: m n added at each of the low s limbs, and one subtraction by mask. */
-static void mp_rows_reduce(const proven_crypto_mp_mod_t *mod, proven_limb_t *out, proven_limb_t *t) {
-    const proven_size_t s = mod->limbs;
-    proven_limb_t top = 0;
-    for (proven_size_t i = 0; i < s; ++i) {
-        const proven_limb_t c = proven_sys_mp_addmul(t + i, mod->n, s, t[i] * mod->n0inv);
-        const wide_t v = (wide_t)t[i + s] + c + top;
-        t[i + s] = (proven_limb_t)v;
-        top = (proven_limb_t)(v >> W);
-    }
-    proven_limb_t d[PROVEN_CRYPTO_MP_MAX];
-    const proven_limb_t borrow = proven_crypto_mp_sub_raw(d, t + s, mod->n, s);
-    proven_crypto_mp_select(out, d, t + s, mp_mask_from_bit(top | (borrow ^ 1u)), s);
-    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)t, .size = 2 * s * sizeof t[0] });
+/* a b / R mod n, or for no b a squared `squarings` times. */
+static void mp_asm_mont(const proven_crypto_mp_mod_t *mod, proven_limb_t *out, const proven_limb_t *a, const proven_limb_t *b, proven_size_t squarings) {
+    uint64_t t[2 * PROVEN_CRYPTO_MP_MAX + 8];
+    proven_sys_mp_args_t m = { (const uint64_t *)mod->n, t, mod->n0inv, mod->limbs / 8 };
+    if (b) proven_sys_mp_montmul((uint64_t *)out, (const uint64_t *)a, (const uint64_t *)b, &m);
+    else proven_sys_mp_montsqr_n((uint64_t *)out, (const uint64_t *)a, squarings, &m);
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)t, .size = (2 * mod->limbs + 8) * sizeof t[0] });      /* the part used */
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)&m.n0inv, .size = sizeof m.n0inv });
 }
 #else
 bool proven_crypto_mp_force_portable(bool on) { (void)on; return false; }
 #endif
 
 void proven_crypto_mp_montmul(const proven_crypto_mp_mod_t *mod, proven_limb_t *out, const proven_limb_t *a, const proven_limb_t *b) {
-#if defined(MP_ROWS)
-    if (mp_rows(mod->limbs)) {
-        proven_limb_t p[2 * PROVEN_CRYPTO_MP_MAX];
-        for (proven_size_t i = 0; i < mod->limbs; ++i) p[i] = 0;
-        for (proven_size_t i = 0; i < mod->limbs; ++i) p[i + mod->limbs] = proven_sys_mp_addmul(p + i, a, mod->limbs, b[i]);
-        mp_rows_reduce(mod, out, p);
-        return;
-    }
+#if defined(MP_ASM)
+    if (mp_asm(mod->limbs)) { mp_asm_mont(mod, out, a, b, 0); return; }
 #endif
     const proven_size_t s = mod->limbs;
     const proven_limb_t *n = mod->n;
@@ -254,18 +289,15 @@ void proven_crypto_mp_montmul(const proven_crypto_mp_mod_t *mod, proven_limb_t *
  * montmul's; then the reduction, a limb at a time, as montmul's. The same loops for every
  * value: nothing here depends on a's digits but the arithmetic. */
 void proven_crypto_mp_montsqr(const proven_crypto_mp_mod_t *mod, proven_limb_t *out, const proven_limb_t *a) {
+#if defined(MP_ASM)
+    if (mp_asm(mod->limbs)) { mp_asm_mont(mod, out, a, nullptr, 1); return; }
+#endif
     const proven_size_t s = mod->limbs;
     const proven_limb_t *n = mod->n;
     proven_limb_t t[2 * PROVEN_CRYPTO_MP_MAX];
     for (proven_size_t i = 0; i < 2 * s; ++i) t[i] = 0;
-#if defined(MP_ROWS)
-    const bool rows = mp_rows(s);
-#endif
     /* The products a_i a_j for i < j, each once. */
     for (proven_size_t i = 0; i + 1 < s; ++i) {
-#if defined(MP_ROWS)
-        if (rows) { t[i + s] = proven_sys_mp_addmul(t + 2 * i + 1, a + i + 1, s - i - 1, a[i]); continue; }
-#endif
         wide_t c = 0;
         const wide_t ai = a[i];
         PROVEN_MP_UNROLL
@@ -289,9 +321,6 @@ void proven_crypto_mp_montsqr(const proven_crypto_mp_mod_t *mod, proven_limb_t *
         t[2 * i + 1] = (proven_limb_t)v;
         c = v >> W;
     }
-#if defined(MP_ROWS)
-    if (rows) { mp_rows_reduce(mod, out, t); return; }
-#endif
     /* The reduction: m n added at each of the low s limbs makes it zero; what carries past the
      * top is kept in `top` and added at the next position. */
     proven_limb_t top = 0;
@@ -408,6 +437,42 @@ void proven_crypto_mp_pow(const proven_crypto_mp_mod_t *mod, proven_limb_t *out,
     for (proven_size_t i = 0; i < s; ++i) out[i] = acc[i];
 }
 
+/* out = a^(2^n), in Montgomery form, n at least 1. */
+static void mp_montsqr_n(const proven_crypto_mp_mod_t *mod, proven_limb_t *out, const proven_limb_t *a, unsigned n) {
+#if defined(MP_ASM)
+    if (mp_asm(mod->limbs)) { mp_asm_mont(mod, out, a, nullptr, n); return; }
+#endif
+    proven_crypto_mp_montsqr(mod, out, a);
+    while (--n > 0) proven_crypto_mp_montsqr(mod, out, out);
+}
+
+/* The entry `want` (SECRET) of a table of `entries` (16 at most) numbers of s limbs, `stride` limbs
+ * apart: every one is read and one kept by mask. */
+static void mp_pick(proven_limb_t *out, const proven_limb_t *table, unsigned entries, proven_size_t stride, proven_size_t s, proven_limb_t want) {
+    proven_limb_t mask[16];
+    for (unsigned e = 0; e < entries; ++e) mask[e] = mp_mask_zero(e ^ want);          /* all ones when e == want */
+    proven_size_t j = 0;
+#if defined(__GNUC__)
+    /* 64 bytes of every entry at a time, in the compilers' own vectors. */
+    typedef proven_limb_t vec_t __attribute__((vector_size(16), may_alias, aligned(LB)));
+    for (; j + 64 / LB <= s; j += 64 / LB) {
+        vec_t v0 = { 0 }, v1 = { 0 }, v2 = { 0 }, v3 = { 0 };
+        const proven_limb_t *from = table + j;
+        for (unsigned e = 0; e < entries; ++e, from += stride) {
+            const vec_t *at = (const vec_t *)from, m = (vec_t){ 0 } | mask[e];
+            v0 |= at[0] & m; v1 |= at[1] & m; v2 |= at[2] & m; v3 |= at[3] & m;
+        }
+        vec_t *to = (vec_t *)(out + j);
+        to[0] = v0; to[1] = v1; to[2] = v2; to[3] = v3;
+    }
+#endif
+    for (; j < s; ++j) {
+        out[j] = 0;
+        for (unsigned e = 0; e < entries; ++e) out[j] |= table[e * stride + j] & mask[e];
+    }
+    proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)mask, .size = sizeof mask });
+}
+
 bool proven_crypto_mp_pow_ct(const proven_crypto_mp_mod_t *mod, proven_limb_t *out, const proven_limb_t *base, const proven_limb_t *exp) {
     const proven_size_t s = mod->limbs;
     if (s > PROVEN_CRYPTO_MP_CT_MAX) return false;
@@ -422,13 +487,8 @@ bool proven_crypto_mp_pow_ct(const proven_crypto_mp_mod_t *mod, proven_limb_t *o
      * the wanted entry by mask, one multiplication - by 1 when the window is zero. */
     for (proven_size_t i = s; i-- > 0;) {
         for (int nibble = W / 4 - 1; nibble >= 0; --nibble) {
-            for (int q = 0; q < 4; ++q) proven_crypto_mp_montsqr(mod, acc, acc);
-            const proven_limb_t w = (exp[i] >> (4 * nibble)) & 15u;
-            for (proven_size_t j = 0; j < s; ++j) sel[j] = 0;
-            for (proven_limb_t k = 0; k < 16; ++k) {
-                const proven_limb_t mask = mp_mask_zero(k ^ w);                 /* all ones when k == w */
-                for (proven_size_t j = 0; j < s; ++j) sel[j] |= table[k][j] & mask;
-            }
+            mp_montsqr_n(mod, acc, acc, 4);
+            mp_pick(sel, table[0], 16, PROVEN_CRYPTO_MP_CT_MAX, s, (exp[i] >> (4 * nibble)) & 15u);
             proven_crypto_mp_montmul(mod, acc, acc, sel);
         }
     }
@@ -456,13 +516,8 @@ bool proven_crypto_mp_pow_ct_short(const proven_crypto_mp_mod_t *mod, proven_lim
     for (proven_size_t j = 0; j < s; ++j) acc[j] = table[j];
     for (proven_size_t i = exp_limbs; i-- > 0;) {
         for (int shift = W - (int)wbits; shift >= 0; shift -= (int)wbits) {
-            for (unsigned q = 0; q < wbits; ++q) proven_crypto_mp_montsqr(mod, acc, acc);
-            const proven_limb_t w = (exp[i] >> shift) & (entries - 1);
-            for (proven_size_t j = 0; j < s; ++j) sel[j] = 0;
-            for (proven_limb_t k = 0; k < entries; ++k) {
-                const proven_limb_t mask = mp_mask_zero(k ^ w);
-                for (proven_size_t j = 0; j < s; ++j) sel[j] |= table[k * s + j] & mask;
-            }
+            mp_montsqr_n(mod, acc, acc, wbits);
+            mp_pick(sel, table, entries, s, s, (exp[i] >> shift) & (entries - 1));
             proven_crypto_mp_montmul(mod, acc, acc, sel);
         }
     }

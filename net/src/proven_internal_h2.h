@@ -33,4 +33,18 @@ proven_size_t proven_h2_conn_pending_vec_(const proven_h2_conn_t *conn, proven_m
 [[nodiscard]]
 proven_size_t proven_h2_conn_pending_bytes_(const proven_h2_conn_t *conn);
 
+/* Priorities (RFC 9218; RFC-0087), for a server's connection. Right after proven_h2_conn_create,
+ * before any output is taken: the first SETTINGS says SETTINGS_NO_RFC7540_PRIORITIES, and
+ * PRIORITY_UPDATE frames are read from then on instead of skipped. False: no memory. */
+[[nodiscard]]
+bool proven_h2_conn_priorities_(proven_h2_conn_t *conn);
+
+/* The event for one that names an open stream: `stream_id`, `user`, and the value in `code`
+ * (proven_internal_http_priority.h). Only from a connection given the call above. */
+#define PROVEN_H2_EVENT_PRIORITY_ ((proven_h2_event_kind_t)100)
+
+/* What a PRIORITY_UPDATE said of this stream before it was opened: true, and once. */
+[[nodiscard]]
+bool proven_h2_conn_take_priority_(proven_h2_conn_t *conn, proven_u32 stream_id, proven_u8 *prio);
+
 #endif
