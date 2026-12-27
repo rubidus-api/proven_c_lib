@@ -242,8 +242,8 @@ typedef struct proven_zstd_encoder proven_zstd_encoder_t;
 /**
  * @brief Make a compressor. Its hash tables are allocated here; its buffers as input comes.
  * @return PROVEN_ERR_INVALID_ARG for a bad allocator, level, window or out pointer, or a dictionary
- *         of fewer than 8 bytes; PROVEN_ERR_INVALID_FORMAT for a formatted dictionary that does not
- *         read (as proven_zstd_decoder_use_dictionary); PROVEN_ERR_NOMEM.
+ *         of fewer than 8 bytes or more than 1 GiB; PROVEN_ERR_INVALID_FORMAT for a formatted dictionary
+ *         that does not read (as proven_zstd_decoder_use_dictionary); PROVEN_ERR_NOMEM.
  */
 [[nodiscard]]
 proven_err_t proven_zstd_encoder_create(const proven_zstd_encoder_options_t *options, proven_zstd_encoder_t **out);

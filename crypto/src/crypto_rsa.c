@@ -527,22 +527,27 @@ static proven_u32 rsa_small_k(proven_u32 f, proven_u32 e) {
     return (proven_u32)((e - inv) % e);
 }
 
-/* Is the odd number `x` (limbs limbs, top bit set) prime? Trial division, then Miller-Rabin. */
-static bool rsa_is_prime(const proven_byte_t *bytes, proven_size_t len, int rounds, proven_crypto_random_fn random, void *ctx) {
+/* What the test of a candidate works in, all of it made from the candidate. */
+typedef struct {
     proven_crypto_mp_mod_t mod;
     proven_crypto_limb_t t[RSA_PRIME_LIMBS], y[RSA_PRIME_LIMBS], one[RSA_PRIME_LIMBS], minus[RSA_PRIME_LIMBS];
+} rsa_prime_work_t;
+
+/* Is the odd number `x` (limbs limbs, top bit set) prime? Trial division, then Miller-Rabin. */
+static bool rsa_prime_test(rsa_prime_work_t *w, const proven_byte_t *bytes, proven_size_t len, int rounds, proven_crypto_random_fn random, void *ctx) {
+    proven_crypto_limb_t *const t = w->t, *const y = w->y, *const one = w->one, *const minus = w->minus;
     proven_byte_t rnd[RSA_PRIME_BYTES];
-    if (!proven_crypto_mp_mod_init(&mod, bytes, len) || mod.limbs > RSA_PRIME_LIMBS) return false;
-    const proven_size_t s = mod.limbs;
+    if (!proven_crypto_mp_mod_init(&w->mod, bytes, len) || w->mod.limbs > RSA_PRIME_LIMBS) return false;
+    const proven_size_t s = w->mod.limbs;
     /* Small factors first: most candidates end here, at almost no cost. */
     for (proven_u32 d = 3; d < 2000; d += 2) {
         bool d_prime = true;
         for (proven_u32 f = 3; f * f <= d; f += 2) if (d % f == 0) { d_prime = false; break; }
-        if (d_prime && proven_crypto_mp_mod_small(mod.n, s, d) == 0) return false;
+        if (d_prime && proven_crypto_mp_mod_small(w->mod.n, s, d) == 0) return false;
     }
     /* x - 1 = 2^r * t with t odd. */
     proven_size_t r = 0;
-    for (proven_size_t i = 0; i < s; ++i) t[i] = mod.n[i];
+    for (proven_size_t i = 0; i < s; ++i) t[i] = w->mod.n[i];
     t[0] &= ~(proven_crypto_limb_t)1;
     while ((t[0] & 1u) == 0) {
         for (proven_size_t i = 0; i < s; ++i) t[i] = (t[i] >> 1) | (i + 1 < s ? t[i + 1] << (PROVEN_CRYPTO_MP_LIMB_BITS - 1) : 0u);
@@ -550,24 +555,31 @@ static bool rsa_is_prime(const proven_byte_t *bytes, proven_size_t len, int roun
     }
     for (proven_size_t i = 0; i < s; ++i) one[i] = 0;
     one[0] = 1;
-    proven_crypto_mp_to_mont(&mod, one, one);                        /* 1, in Montgomery form */
+    proven_crypto_mp_to_mont(&w->mod, one, one);                        /* 1, in Montgomery form */
     for (proven_size_t i = 0; i < s; ++i) y[i] = 0;
-    proven_crypto_mp_sub(&mod, minus, y, one);                       /* -1, as 0 - 1 */
+    proven_crypto_mp_sub(&w->mod, minus, y, one);                       /* -1, as 0 - 1 */
     for (int round = 0; round < rounds; ++round) {
         random(ctx, rnd, len);
-        proven_crypto_mp_reduce_be(&mod, y, rnd, len);
-        proven_crypto_mp_to_mont(&mod, y, y);
+        proven_crypto_mp_reduce_be(&w->mod, y, rnd, len);
+        proven_crypto_mp_to_mont(&w->mod, y, y);
         if (proven_crypto_mp_is_zero(y, s) || proven_crypto_mp_eq(y, one, s) || proven_crypto_mp_eq(y, minus, s)) continue;
-        if (!proven_crypto_mp_pow_ct(&mod, y, y, t)) return false;
+        if (!proven_crypto_mp_pow_ct(&w->mod, y, y, t)) return false;
         if (proven_crypto_mp_eq(y, one, s) || proven_crypto_mp_eq(y, minus, s)) continue;
         bool witness = true;
         for (proven_size_t i = 1; i < r && witness; ++i) {
-            proven_crypto_mp_montsqr(&mod, y, y);
+            proven_crypto_mp_montsqr(&w->mod, y, y);
             if (proven_crypto_mp_eq(y, minus, s)) witness = false;
         }
         if (witness) return false;
     }
     return true;
+}
+
+static bool rsa_is_prime(const proven_byte_t *bytes, proven_size_t len, int rounds, proven_crypto_random_fn random, void *ctx) {
+    rsa_prime_work_t w;
+    const bool prime = rsa_prime_test(&w, bytes, len, rounds, random, ctx);
+    rsa_wipe(&w, sizeof w);                      /* the candidate, half of the key when it passes */
+    return prime;
 }
 
 bool proven_crypto_rsa_generate(proven_size_t bits, proven_crypto_random_fn random, void *ctx, proven_crypto_rsa_key_t *k, proven_byte_t *d) {

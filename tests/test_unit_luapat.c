@@ -348,6 +348,33 @@ int main(void) {
         heap.free_fn(heap.ctx, m.value.ptr);
     }
 
+    PROVEN_TEST_SECTION("an empty view without a pointer",
+        "A zero view is an empty subject, pattern or replacement, and answers as \"\" does: a pattern that matches nothing matches it.",
+        "Check lp_view in fmt/src/luapat.c: the matcher's NULL means \"no match\".");
+    {
+        const proven_u8str_view_t none = { 0 };
+        bool found = false;
+        proven_size_t st = 9, en = 9, nc = 9, count = 9;
+        PROVEN_TEST_ASSERT(proven_luapat_find(none, sv("^%s*$"), 0, 0, &found, &st, &en, NULL, &nc) == PROVEN_OK && found && st == 0 && en == 0 && nc == 0,
+            "an empty subject", "");
+        found = false;
+        PROVEN_TEST_ASSERT(proven_luapat_find(none, none, 0, 0, &found, NULL, NULL, NULL, NULL) == PROVEN_OK && found &&
+                           proven_luapat_find(sv("ab"), none, 1, 0, &found, &st, &en, NULL, NULL) == PROVEN_OK && found && st == 1 && en == 1 &&
+                           proven_luapat_validate(none) == PROVEN_OK,
+            "an empty pattern", "");
+        proven_luapat_iter_t it;
+        proven_luapat_iter_init(&it, none, sv("a*"), 0);
+        PROVEN_TEST_ASSERT(proven_luapat_iter_next(&it, &found, NULL, NULL, NULL, NULL) == PROVEN_OK && found &&
+                           proven_luapat_iter_next(&it, &found, NULL, NULL, NULL, NULL) == PROVEN_OK && !found,
+            "one empty match, then the end", "");
+        proven_u8str_t out = { 0 };
+        PROVEN_TEST_ASSERT(proven_luapat_gsub(heap, none, sv("(a*)"), sv("<%1>"), PROVEN_LUAPAT_REPLACE_ALL, 0, &out, &count) == PROVEN_OK && count == 1 &&
+                           proven_u8str_as_view(&out).size == 2 && proven_luapat_gsub(heap, sv("aba"), sv("a"), none, PROVEN_LUAPAT_REPLACE_ALL, 0, &out, &count) == PROVEN_OK &&
+                           count == 2 && proven_u8str_as_view(&out).size == 3 && memcmp(proven_u8str_as_view(&out).ptr, "<>b", 3) == 0,
+            "a substitution in nothing, and by nothing", "");
+        proven_u8str_destroy(heap, &out);
+    }
+
     PROVEN_TEST_PASS("every Lua 5.4 pattern rule, limit, and substitution contract holds.");
     return 0;
 }

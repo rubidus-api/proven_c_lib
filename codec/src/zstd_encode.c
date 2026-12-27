@@ -579,6 +579,8 @@ struct proven_zstd_encoder {
     proven_size_t dict_at;
 };
 
+#define ZSTD_ENC_DICT_MAX ((proven_size_t)1 << 30)
+
 /* A dictionary as the encoder keeps it: as read, and a formatted one's tables built as a decoder
  * builds them, for the first block to repeat. */
 struct proven_zstd_cdict {
@@ -701,7 +703,9 @@ static proven_err_t make(const proven_zstd_encoder_options_t *o, proven_u64 size
     proven_zstd_dict_t_ dr;
     proven_size_t dlen = 0;
     if (o->dictionary.size > 0 || o->dictionary.ptr) {
-        const proven_err_t de = zstd_dict_read(o->dictionary, &dr);
+        /* Positions are 32 bits, and the content lies before the window (1.5 GiB of buffer at most) or before a
+         * whole input of up to 2 GiB. */
+        const proven_err_t de = o->dictionary.size > ZSTD_ENC_DICT_MAX ? PROVEN_ERR_INVALID_ARG : zstd_dict_read(o->dictionary, &dr);
         if (de != PROVEN_OK) { o->alloc.free_fn(o->alloc.ctx, z); return de; }
         dlen = dr.content_len;
     }
@@ -1323,7 +1327,9 @@ static void opt_begin(struct proven_opt *o, const proven_byte_t *src, proven_siz
     opt_prices(o);
 }
 
-static inline proven_u32 opt_ll_price(const struct proven_opt *o, proven_u32 ll) { return o->ll_p[ll_code(ll)]; }
+/* A block of 128 KiB that is all literals so far has one more than the longest length a sequence can state
+ * (131,071, code 35). No sequence gets it - the path weighs it at the block's very end - so the last code's price does. */
+static inline proven_u32 opt_ll_price(const struct proven_opt *o, proven_u32 ll) { return o->ll_p[ll < ZSTD_BLOCK_MAX ? ll_code(ll) : 35]; }
 static inline proven_u32 opt_match_price(const struct proven_opt *o, proven_u32 offv, proven_u32 ml) { return o->of_p[highbit32(offv)] + o->ml_p[ml_code(ml)]; }
 
 /* The repeat offsets after a sequence with `ll` literals and a match `dist` back, and the offset

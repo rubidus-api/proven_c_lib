@@ -108,6 +108,11 @@ int main(void) {
                        veq(proven_u8str_as_view(&out), "C:/base/dir/sub/file.c"), "win join slash", NULL);
     proven_u8str_destroy(heap, &out);
 
+    PROVEN_TEST_ASSERT(proven_path_join(heap, sv("\\\\?\\UNC\\"), sv("server"), PROVEN_PATH_STYLE_WINDOWS, &out) == PROVEN_ERR_INVALID_ARG &&
+                       proven_path_join(heap, sv("\\\\?\\"), sv("UNC//x"), PROVEN_PATH_STYLE_WINDOWS, &out) == PROVEN_ERR_INVALID_ARG &&
+                       proven_path_join(heap, sv("\\\\?\\UNC\\s\\h"), sv("x"), PROVEN_PATH_STYLE_WINDOWS, &out) == PROVEN_OK && veq(proven_u8str_as_view(&out), "\\\\?\\UNC\\s\\h\\x"),
+                       "a join that would be no path (a server without its share) is refused", NULL);
+    proven_u8str_destroy(heap, &out);
     PROVEN_TEST_ASSERT(proven_path_join(heap, sv("/base"), sv("/abs"), PROVEN_PATH_STYLE_POSIX, &out) == PROVEN_ERR_INVALID_ARG,
                        "join rejects absolute rhs", NULL);
     PROVEN_TEST_ASSERT(proven_path_join(heap, sv("C:\\base"), sv("D:rel"), PROVEN_PATH_STYLE_WINDOWS, &out) == PROVEN_ERR_INVALID_ARG,

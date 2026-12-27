@@ -139,7 +139,8 @@ proven_err_t proven_path_normalize(
  * @brief Join relative subpath `rel` onto `base` into `*out` (`*out` untouched on error).
  *
  * Unlike `os.path.join` / `Path.Combine`, a non-relative `rel` (leading `/`, `\\`, or `X:`)
- * is rejected with `PROVEN_ERR_INVALID_ARG` rather than silently discarding `base`.
+ * is rejected with `PROVEN_ERR_INVALID_ARG` rather than silently discarding `base`; so is a
+ * join that would be no path (`\\?\UNC\` and `server`: a server without its share).
  */
 [[nodiscard]]
 proven_err_t proven_path_join(

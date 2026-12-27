@@ -784,6 +784,7 @@ static bool ec_load_scalar(const proven_ec_curve_t *c, proven_crypto_limb_t *k, 
     if (!proven_crypto_mp_load_be(k, c->limbs, priv, c->bytes)) return false;
     proven_crypto_limb_t ok = proven_crypto_mp_lt(k, c->n.n, c->limbs) & ~proven_crypto_mp_is_zero(k, c->limbs);
     PROVEN_CT_PUBLIC(&ok, sizeof ok);
+    if (ok == 0) proven_mem_wipe((proven_mem_mut_t){ .ptr = (proven_byte_t *)k, .size = c->limbs * sizeof *k });
     return ok != 0;
 }
 

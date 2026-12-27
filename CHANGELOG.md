@@ -18,6 +18,31 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.152.1] - 2026-12-28
+
+What the review of v0.152.0 had left to read, fuzz targets for five more parts, and the repair of what they found.
+
+### Changed
+
+- `proven_zstd_encoder_create` and `proven_zstd_encode_all` refuse a dictionary of more than 1 GiB
+  (`PROVEN_ERR_INVALID_ARG`). The encoder's positions are 32 bits, and with a dictionary of a few gibibytes they
+  would have wrapped.
+- `proven_path_join` refuses a join whose result `proven_path_classify` calls invalid (`PROVEN_ERR_INVALID_ARG`), such as
+  `\\?\UNC\` and `server`, a server without its share. It gave that path.
+
+### Fixed
+
+- `proven_luapat_find`, `_iter_next`, `_gsub` and `_gsub_fn`: an empty subject given as a view without a pointer
+  was "no match" even to a pattern that matches nothing. It now answers as `""` does. The pointer arithmetic on the
+  null pointer was undefined behaviour.
+- The Zstandard encoder at levels 16 and up read one element past a table of prices when a full 128 KiB block was
+  literals to its very end. The value was used only to compare two ways of writing the block; the frames decoded.
+
+### Security
+
+- RSA key generation wipes what its primality test worked in: the primes it chose stayed on the stack. An EC private
+  key refused for its range is wiped as an accepted one is.
+
 ## [0.152.0] - 2026-12-27
 
 A review of the whole library (its hand-written code, in parts) and the repair of what it found.

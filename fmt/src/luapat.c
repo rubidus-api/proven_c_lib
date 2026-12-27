@@ -120,9 +120,16 @@ static bool lp_single_match(const lp_state_t *ms, const proven_byte_t *s,
     }
 }
 
+/* An empty view may have no pointer. The matcher needs one: it steps along the bytes, and a NULL result is "no match". */
+static proven_u8str_view_t lp_view(proven_u8str_view_t v) {
+    static const proven_byte_t none[1] = { 0 };
+    return v.ptr ? v : (proven_u8str_view_t){ none, 0 };
+}
+
 /* Validate pattern upfront so malformed patterns fail regardless of subject text. */
 static proven_err_t lp_validate_impl(proven_u8str_view_t pat, proven_size_t *out_ncaps) {
     if (pat.size > 0 && !pat.ptr) return PROVEN_ERR_INVALID_ARG;
+    pat = lp_view(pat);
     const proven_byte_t *p = pat.ptr;
     const proven_byte_t *p_end = pat.ptr + pat.size;
 
@@ -503,6 +510,8 @@ static proven_err_t lp_find_core(
     if (ncaps) *ncaps = 0;
 
     if (init > s.size) return PROVEN_OK;
+    s = lp_view(s);
+    pat = lp_view(pat);
 
     bool anchor = allow_anchor && pat.size > 0 && pat.ptr[0] == '^';
     const proven_byte_t *p = pat.ptr + (anchor ? 1u : 0u);
@@ -610,6 +619,8 @@ proven_err_t proven_luapat_iter_next(
         it->validated = true;
     }
     if (it->done) return PROVEN_OK;
+    it->s = lp_view(it->s);
+    it->pat = lp_view(it->pat);
 
     lp_state_t ms = {
         .src_init = it->s.ptr,
@@ -754,6 +765,9 @@ static proven_err_t lp_gsub_impl(
         return PROVEN_ERR_INVALID_ARG;
     }
 
+    s = lp_view(s);
+    pat = lp_view(pat);
+
     proven_size_t pat_ncaps = 0;
     proven_err_t err = lp_validate_impl(pat, &pat_ncaps);
     if (err != PROVEN_OK) {
@@ -857,7 +871,7 @@ proven_err_t proven_luapat_gsub(
         if (count) *count = 0;
         return PROVEN_ERR_INVALID_ARG;
     }
-    lp_str_repl_ctx_t ctx = { .s = s, .repl = repl };
+    lp_str_repl_ctx_t ctx = { .s = lp_view(s), .repl = lp_view(repl) };
     return lp_gsub_impl(alloc, s, pat, lp_str_repl_cb, &ctx, max_repl, max_steps, out, count, &ctx);
 }
 

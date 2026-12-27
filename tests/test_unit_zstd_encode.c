@@ -239,6 +239,28 @@ int main(void) {
         PROVEN_TEST_ASSERT(bad == 0, "a million bytes of one value at 13, 16 and 19: under 200 bytes, and quickly", "Check bt_update: without its skip this takes minutes.");
     }
 
+    PROVEN_TEST_SECTION("a block that is all literals to its end", "A streamed block of 128 KiB whose only match is its last nine bytes, far back, and costs more than they do: levels 16 to 22 weigh a literal run of 131,072, one more than a sequence can state.", "Check opt_ll_price in codec/src/zstd_encode.c; under UBSan this read past the prices of the literal lengths.");
+    {
+        /* Nine zeros near the start and at the end, a non-zero byte on each side; between them every other byte
+         * is zero and the rest an LFSR's states, of which no two neighbours come twice. */
+        enum { N = 131072 };
+        memset(g_in, 0, N);
+        g_in[0] = g_in[1] = g_in[N - 10] = 1;
+        unsigned s = 1;
+        for (proven_size_t i = 11; i < N - 9; i += 2) {
+            for (int k = 0; k < 8; ++k) s = (s >> 1) ^ ((s & 1) ? 0xB400u : 0u);
+            g_in[i] = (proven_byte_t)s;
+        }
+        for (int level = 16; level <= 22; ++level) {
+            proven_zstd_encoder_t *z = NULL;
+            proven_size_t made = 0;
+            PROVEN_TEST_ASSERT(proven_zstd_encoder_create(&(proven_zstd_encoder_options_t){ .alloc = g_heap, .level = level, .window_log = 18 }, &z) == PROVEN_OK &&
+                               encode_steps(z, g_in, N, N, (proven_size_t)-1, false, g_enc, sizeof g_enc, &made) == PROVEN_OK && decodes_to(g_enc, made, g_in, N, 0),
+                               "streamed, it decodes to its bytes", "");
+            proven_zstd_encoder_destroy(z);
+        }
+    }
+
     PROVEN_TEST_SECTION("what the frame states", "A whole buffer states its size, and its window is that size; a stream states its window.", "Check frame_header in codec/src/zstd_encode.c.");
     {
         proven_zstd_encoder_options_t o = { .alloc = g_heap, .level = 1 };
@@ -590,6 +612,7 @@ int main(void) {
         (void)memcpy(dd, DICT, sizeof DICT);
         dd[DICT_REPS_AT] = 0; dd[DICT_REPS_AT + 1] = 0; dd[DICT_REPS_AT + 2] = 0; dd[DICT_REPS_AT + 3] = 0;
         PROVEN_TEST_ASSERT(proven_zstd_encoder_create(&(proven_zstd_encoder_options_t){ .alloc = g_heap, .level = 3, .dictionary = { DICT, 7 } }, &z) == PROVEN_ERR_INVALID_ARG && z == NULL &&
+                           proven_zstd_encoder_create(&(proven_zstd_encoder_options_t){ .alloc = g_heap, .level = 3, .dictionary = { DICT, ((proven_size_t)1 << 30) + 1 } }, &z) == PROVEN_ERR_INVALID_ARG && z == NULL &&
                            proven_zstd_encoder_create(&(proven_zstd_encoder_options_t){ .alloc = g_heap, .level = 3, .dictionary = { dd, sizeof dd } }, &z) == PROVEN_ERR_INVALID_FORMAT && z == NULL &&
                            proven_zstd_encoder_create(&(proven_zstd_encoder_options_t){ .alloc = g_heap, .level = 3, .dictionary = { DICT, 100 } }, &z) == PROVEN_ERR_INVALID_FORMAT && z == NULL,
                            "a dictionary of fewer than 8 bytes is PROVEN_ERR_INVALID_ARG; a repeat offset of 0, or tables cut short, PROVEN_ERR_INVALID_FORMAT", "");

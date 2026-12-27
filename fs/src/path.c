@@ -552,9 +552,8 @@ proven_err_t proven_path_join(
         const proven_path_parts_t rp = proven_path_classify(rel, st);
         if (rp.kind != PROVEN_PATH_KIND_RELATIVE) return PROVEN_ERR_INVALID_ARG;
     }
-    if (base.size > 0 && proven_path_classify(base, st).kind == PROVEN_PATH_KIND_INVALID) {
-        return PROVEN_ERR_INVALID_ARG;
-    }
+    const proven_path_parts_t base_parts = proven_path_classify(base, st);
+    if (base.size > 0 && base_parts.kind == PROVEN_PATH_KIND_INVALID) return PROVEN_ERR_INVALID_ARG;
 
     proven_u8str_t tmp = {0};
     proven_err_t e = PROVEN_OK;
@@ -565,8 +564,7 @@ proven_err_t proven_path_join(
     } else {
         e = proven_u8str_append_grow(alloc, &tmp, base);
         if (proven_is_ok(e) && !proven_path_is_sep(base.ptr[base.size - 1], st)) {
-            const proven_path_parts_t bp = proven_path_classify(base, st);
-            if (bp.kind != PROVEN_PATH_KIND_WIN_DRIVE_REL || bp.rest.size > 0) {
+            if (base_parts.kind != PROVEN_PATH_KIND_WIN_DRIVE_REL || base_parts.rest.size > 0) {
                 proven_byte_t sep = '/';
                 if (st == PROVEN_PATH_STYLE_WINDOWS) {
                     for (proven_size_t i = 0; i < base.size; ++i) {
@@ -578,6 +576,8 @@ proven_err_t proven_path_join(
             }
         }
         if (proven_is_ok(e)) e = proven_u8str_append_grow(alloc, &tmp, rel);
+        /* Onto `\\?\` or `\\?\UNC\` alone, `rel` becomes the server and share, or fails to name them. */
+        if (proven_is_ok(e) && proven_path_classify(proven_u8str_as_view(&tmp), st).kind == PROVEN_PATH_KIND_INVALID) e = PROVEN_ERR_INVALID_ARG;
     }
 
     if (!proven_is_ok(e)) {
