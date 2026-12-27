@@ -203,7 +203,7 @@ proven_err_t proven_fs_copy_tree(proven_allocator_t alloc, proven_u8str_view_t s
  * @brief Move (rename) `src` - a file, link or directory - to `dst`.
  *
  * On one volume this is one rename: atomic, and with CLASH_FAIL a taken `dst` is refused in the
- * same step. Across volumes it is PROVEN_ERR_UNSUPPORTED unless PROVEN_FS_OP_ALLOW_CROSS_VOLUME:
+ * same step (by proven_fs_rename_at without `replace`, and its hard-link form where it says so). Across volumes it is PROVEN_ERR_UNSUPPORTED unless PROVEN_FS_OP_ALLOW_CROSS_VOLUME:
  * then the source is copied and removed only after the copy is complete, and the receipt says
  * `cross_volume`. A tree is copied whole - links inside it as links, read-only entries and
  * staging-named files too - and `opts->links` is not consulted; a tree holding anything that

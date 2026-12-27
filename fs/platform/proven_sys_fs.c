@@ -1809,6 +1809,30 @@ proven_sys_fs_open_result_t proven_sys_fs_remove_at(proven_sys_dirh_t dir, const
     return path_refusal(e);
 }
 
+/* A rename that refuses a taken name, where no system call does it whole: a second hard link, which the
+ * system refuses in one step when `to_name` is taken, and then the first name goes. Between the two
+ * both names are the same file. A directory has no hard links, and some file systems have none at all:
+ * UNSUPPORTED. If the first name cannot go, the second is taken away again and nothing has changed. */
+static proven_sys_fs_open_result_t posix_link_rename(proven_sys_dirh_t from, const char *from_name,
+                                                     proven_sys_dirh_t to, const char *to_name) {
+    if (posix_kind_at(from.fd, from_name) == 'd') return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+    if (linkat(from.fd, from_name, to.fd, to_name, 0) != 0) {
+        int e = errno;
+        if (e == EEXIST) return PROVEN_SYS_FS_OPEN_EXISTS;
+        /* EPERM: no hard links here, or not of this file. EMLINK: no more of it. Not a refusal of the rename. */
+        if (e == EPERM || e == EMLINK || e == EOPNOTSUPP || e == ENOSYS || e == EINVAL) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+        return path_refusal(e);
+    }
+    if (unlinkat(from.fd, from_name, 0) == 0) return PROVEN_SYS_FS_OPEN_OK;
+    int e = errno;
+    if (e == ENOENT) return PROVEN_SYS_FS_OPEN_OK;   /* another process took the first name away: the file is at `to_name` */
+    struct stat a, b;
+    if (fstatat(from.fd, from_name, &a, AT_SYMLINK_NOFOLLOW) == 0 && fstatat(to.fd, to_name, &b, AT_SYMLINK_NOFOLLOW) == 0 &&
+        a.st_dev == b.st_dev && a.st_ino == b.st_ino)
+        (void)unlinkat(to.fd, to_name, 0);
+    return path_refusal(e);
+}
+
 proven_sys_fs_open_result_t proven_sys_fs_rename_at(proven_sys_dirh_t from, const char *from_name,
                                                     proven_sys_dirh_t to, const char *to_name, bool replace) {
     int r;
@@ -1817,14 +1841,14 @@ proven_sys_fs_open_result_t proven_sys_fs_rename_at(proven_sys_dirh_t from, cons
     } else {
 #if defined(__linux__) && defined(SYS_renameat2)
         r = (int)syscall(SYS_renameat2, from.fd, from_name, to.fd, to_name, 1u /* RENAME_NOREPLACE */);
-        if (r != 0 && (errno == EINVAL || errno == ENOSYS)) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+        if (r != 0 && (errno == EINVAL || errno == ENOSYS)) return posix_link_rename(from, from_name, to, to_name);
 #elif defined(__APPLE__) && defined(RENAME_EXCL)
         r = renameatx_np(from.fd, from_name, to.fd, to_name, RENAME_EXCL);
-        if (r != 0 && (errno == ENOTSUP || errno == EINVAL)) return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+        if (r != 0 && (errno == ENOTSUP || errno == EINVAL)) return posix_link_rename(from, from_name, to, to_name);
 #else
-        /* No system call that refuses a taken name in the same step: checking first and renaming
-         * after would be the race this API exists to close. */
-        return PROVEN_SYS_FS_OPEN_UNSUPPORTED;
+        /* No system call that refuses a taken name in the same step. Checking first and renaming
+         * after would be the race this API exists to close; a hard link is not. */
+        return posix_link_rename(from, from_name, to, to_name);
 #endif
     }
     if (r == 0) return PROVEN_SYS_FS_OPEN_OK;

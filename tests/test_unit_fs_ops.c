@@ -164,6 +164,118 @@ static bool stream_io(const char *rel, const char *stream, char *text, DWORD cap
 }
 #endif
 
+#if defined(__linux__) && defined(__has_include)
+#if __has_include(<linux/seccomp.h>) && __has_include(<linux/filter.h>)
+#define T_SECCOMP 1
+#include <errno.h>
+#include <stddef.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define T_ARG(n) ((unsigned)offsetof(struct seccomp_data, args[n]) + 4u)
+#else
+#define T_ARG(n) ((unsigned)offsetof(struct seccomp_data, args[n]))
+#endif
+#if defined(SYS_renameat)
+#define T_RENAMEAT SYS_renameat
+#else
+#define T_RENAMEAT SYS_renameat2
+#endif
+
+/* From here on this process's renameat2 answers EINVAL, as on a file system without RENAME_NOREPLACE. */
+static bool refuse_noreplace(void) {
+    struct sock_filter f[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (unsigned)offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned)SYS_renameat2, 0, 3),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, T_ARG(4)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0u, 1, 0),   /* no flags: a plain rename */
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EINVAL),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog p = { .len = sizeof f / sizeof f[0], .filter = f };
+    return prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 && prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p) == 0;
+}
+
+/* From here on a rename within one directory handle answers EIO: of a swap's renames, the last. */
+static bool refuse_same_handle(void) {
+    struct sock_filter f[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (unsigned)offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned)T_RENAMEAT, 1, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned)SYS_renameat2, 0, 5),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, T_ARG(0)),
+        BPF_STMT(BPF_MISC | BPF_TAX, 0),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, T_ARG(2)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_X, 0, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EIO),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog p = { .len = sizeof f / sizeof f[0], .filter = f };
+    return prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 && prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p) == 0;
+}
+
+#define T_NO_FILTER 77
+
+static void child_link_form(void) {
+    if (!refuse_noreplace()) _exit(T_NO_FILTER);
+    PROVEN_TEST_ASSERT(proven_fs_move(g_heap, at("rr/a"), at("rr/b"), NULL) == PROVEN_OK && has("rr/b", "A") && !exists("rr/a"), "a file moves", NULL);
+    PROVEN_TEST_ASSERT(proven_fs_move(g_heap, at("rr/b"), at("rr/taken"), NULL) == PROVEN_ERR_EXISTS && has("rr/b", "A") && has("rr/taken", "T"),
+                       "a taken name is refused, both files as they were", NULL);
+    PROVEN_TEST_ASSERT(proven_fs_copy_file(g_heap, at("rr/b"), at("rr/c"), NULL) == PROVEN_OK && has("rr/c", "A") && !has_staging("rr"),
+                       "a copy is published, no staging name left", NULL);
+    struct stat st;
+    PROVEN_TEST_ASSERT(stat((const char *)at("rr/b").ptr, &st) == 0 && st.st_nlink == 1, "one name is left", NULL);
+    PROVEN_TEST_ASSERT(proven_fs_move(g_heap, at("rr/dir"), at("rr/dir2"), NULL) == PROVEN_ERR_UNSUPPORTED && exists("rr/dir") && !exists("rr/dir2"),
+                       "a directory has no such form", NULL);
+    if (geteuid() != 0) {
+        PROVEN_TEST_ASSERT(proven_fs_move(g_heap, at("rr/ro/f"), at("rr/f"), NULL) == PROVEN_ERR_PERMISSION && has("rr/ro/f", "F") && !exists("rr/f"),
+                           "the first name cannot go: the second is taken away again", NULL);
+    }
+    _exit(0);
+}
+
+static void child_stranded(void) {
+    if (!refuse_same_handle()) _exit(T_NO_FILTER);
+    proven_fs_op_record_t rec = {0};
+    proven_fs_op_opts_t o = { .out_rec = &rec, .rec_alloc = g_heap };
+    PROVEN_TEST_ASSERT(proven_fs_replace_keeping(g_heap, at("st/doc"), at("sb/doc.new"), at("sb/doc.bak"), &o) == PROVEN_ERR_IO, "the last rename's error", NULL);
+    PROVEN_TEST_ASSERT(has("st/doc", "V2") && !exists("sb/doc.new") && has("sb/doc.bak", "OLD"), "the target is replaced, the older backup as it was", NULL);
+    PROVEN_TEST_ASSERT(rec.err == PROVEN_ERR_IO && rec.items_affected == 1 && !rec.reversible && rec.backup_or_trash_path.size > 0, "the receipt says so", NULL);
+    proven_result_u8str_t old = proven_fs_read_all_u8str(g_heap, rec.backup_or_trash_path);
+    PROVEN_TEST_ASSERT(old.err == PROVEN_OK && proven_u8str_view_eq(proven_u8str_as_view(&old.value), sv("V1")), "and names the old file", NULL);
+    proven_u8str_destroy(g_heap, &old.value);
+    proven_fs_op_record_release(g_heap, &rec);
+    _exit(0);
+}
+
+static void in_child(void (*fn)(void), const char *what) {
+    fflush(NULL);
+    pid_t pid = fork();
+    PROVEN_TEST_ASSERT(pid >= 0, "fork", what);
+    if (pid == 0) { fn(); _exit(1); }
+    int status = 0;
+    PROVEN_TEST_ASSERT(waitpid(pid, &status, 0) == pid && WIFEXITED(status), "the child ends", what);
+    if (WEXITSTATUS(status) == T_NO_FILTER) PROVEN_TEST_INFO("no seccomp filter here: refused renames not exercised");
+    else PROVEN_TEST_ASSERT(WEXITSTATUS(status) == 0, "the child's checks", what);
+}
+
+static void refused_renames(void) {
+    PROVEN_TEST_ASSERT(proven_fs_mkdir_all(g_heap, at("rr/ro")) == PROVEN_OK && proven_fs_mkdir(g_heap, at("rr/dir")) == PROVEN_OK &&
+                       put("rr/a", "A") && put("rr/taken", "T") && put("rr/ro/f", "F"), "fixtures", NULL);
+    PROVEN_TEST_ASSERT(proven_fs_chmod(g_heap, at("rr/ro"), (proven_fs_perms_t)0555) == PROVEN_OK, "rr/ro read-only", NULL);
+    in_child(child_link_form, "hard-link form");
+    PROVEN_TEST_ASSERT(proven_fs_chmod(g_heap, at("rr/ro"), (proven_fs_perms_t)0755) == PROVEN_OK, "rr/ro writable", NULL);
+    PROVEN_TEST_ASSERT(proven_fs_mkdir(g_heap, at("st")) == PROVEN_OK && proven_fs_mkdir(g_heap, at("sb")) == PROVEN_OK &&
+                       put("st/doc", "V1") && put("sb/doc.new", "V2") && put("sb/doc.bak", "OLD"), "fixtures", NULL);
+    in_child(child_stranded, "stranded backup");
+}
+#endif
+#endif
+
 int main(void) {
     g_heap = proven_heap_allocator();
 
@@ -863,6 +975,12 @@ int main(void) {
         PROVEN_TEST_ASSERT(proven_fs_replace_keeping(g_heap, at("kt/doc"), at("kb/doc.new"), at("kb/doc.bak"), NULL) == PROVEN_OK &&
                            has("kt/doc", "V2") && has("kb/doc.bak", "V1") && !has_staging("kb"), "then it goes through", NULL);
     }
+
+#if T_SECCOMP
+    /* ------------------------------------------------------------------ */
+    PROVEN_TEST_SECTION("refused renames", "Verify, with the kernel refusing chosen renames in a child process, the hard-link form of a no-replace rename and the receipt of a swap whose last rename fails.", NULL);
+    refused_renames();
+#endif
 
     /* ------------------------------------------------------------------ */
     PROVEN_TEST_SECTION("scoped forms", "Verify the scoped forms stay inside their scopes, check capabilities and rules, and say why they refused.", NULL);

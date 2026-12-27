@@ -24,8 +24,19 @@ void proven_zstd_decode_force_plain_(bool on);
 
 /* Inlining that the hot loops need, and the bit scans the processor has, where the compiler
  * says how to ask for them; plain C otherwise. PROVEN_ZSTD_NO_BUILTINS takes the plain C bit
- * scans everywhere, so that a test can run the code other compilers get. */
-#if defined(__GNUC__) || defined(__clang__)
+ * scans everywhere, so that a test can run the code other compilers get.
+ * Under a sanitizer the inlining is the compiler's choice: forced, the encoder's match finders grow
+ * so large with the checks in them that gcc 14 takes minutes over the file (234 s of CPU at -O1 with
+ * ASan and UBSan, 17 s this way). GCC says nothing of UBSan alone: PROVEN_ZSTD_NO_FORCED_INLINE. */
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define ZSTD_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer) || \
+    __has_feature(undefined_behavior_sanitizer)
+#define ZSTD_SANITIZED 1
+#endif
+#endif
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(ZSTD_SANITIZED) && !defined(PROVEN_ZSTD_NO_FORCED_INLINE)
 #define ZSTD_HOT static inline __attribute__((always_inline))
 #else
 #define ZSTD_HOT static inline

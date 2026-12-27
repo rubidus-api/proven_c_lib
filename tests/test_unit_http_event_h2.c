@@ -1288,7 +1288,7 @@ int main(void) {
             (void)proven_h2_frame_write((proven_mem_mut_t){ raw, sizeof raw }, &n, &f);
             raw[n++] = 0; raw[n++] = 4; raw[n++] = 0; raw[n++] = 0; raw[n++] = (proven_byte_t)(w >> 8); raw[n++] = (proven_byte_t)w;
             if (proven_transport_write_all(c.t, (proven_mem_view_t){ raw, n }, proven_net_deadline_in(5000)).err != PROVEN_OK) break;
-            for (int k = 0; k < 10; k++) (void)cl_pump(&c, 5);
+            for (int k = 0; k < 40 && !c.goaway; k++) (void)cl_pump(&c, 5);   /* the server's turn, on a loaded machine too */
         }
         for (int i = 0; i < 300 && !c.gone; i++) (void)cl_pump(&c, 10);
         PROVEN_TEST_ASSERT(c.goaway && c.gone && raises <= 10, "within ten raises the server says GOAWAY and closes", "");

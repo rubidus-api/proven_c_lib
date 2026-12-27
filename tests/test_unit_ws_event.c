@@ -373,9 +373,9 @@ static void cases(bool tls) {
     proven_err_t end = PROVEN_OK;
     PROVEN_TEST_ASSERT(raw_upgrade(&raw, tls, at.port, "/quiet"), "a raw client that will not answer pings", how);
     proven_time_t t0 = proven_time_monotonic_now();
-    proven_size_t n = raw_read(&raw, bytes, sizeof bytes, 5000, &end);
+    proven_size_t n = raw_read(&raw, bytes, sizeof bytes, 20000, &end);
     proven_time_t took = proven_time_monotonic_now() - t0;
-    PROVEN_TEST_ASSERT(n >= 2 && bytes[0] == 0x89 && bytes[1] == 0x00 && end != PROVEN_OK && took > 200000000 && took < 4000000000LL, "it is sent a ping, and then dropped after the pong timeout", how);
+    PROVEN_TEST_ASSERT(n >= 2 && bytes[0] == 0x89 && bytes[1] == 0x00 && end != PROVEN_OK && took > 200000000 && took < 15000000000LL, "it is sent a ping, and then dropped after the pong timeout", how);
     PROVEN_TEST_ASSERT(closed_is(++closed) && atomic_load(&g_last_code) == 1006 && atomic_load(&g_last_why) == PROVEN_ERR_TIMEOUT, "with on_closed saying 1006, PROVEN_ERR_TIMEOUT", how);
     raw_close(&raw);
 

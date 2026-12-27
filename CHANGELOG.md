@@ -18,6 +18,22 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.151.1] - 2026-12-27
+
+### Changed
+
+- The HPACK encoder no longer puts a `:path` in its table when it is neither the connection's first nor the same as
+  the one before it. A client that asks for a new path each time had its own `user-agent`, `accept` and the rest
+  pushed out of the table and sent whole again: on twelve browser-like fields a head took 1.15 microseconds to
+  encode and takes 0.36. A path that repeats is still sent as one table reference.
+- `proven_fs_rename_at` without `replace`, and with it `proven_fs_copy_file`, `proven_fs_move` and the calls built on
+  them, work on a POSIX file system that has no rename refusing a taken name: a file or a link gets the new name as
+  a second hard link, refused by the system when the name is taken, and then loses the old one. They were
+  `PROVEN_ERR_UNSUPPORTED` there. A directory still is.
+- The Zstandard encoder's inlining is the compiler's choice under a sanitizer. Forced, GCC 14 took minutes over
+  `codec/src/zstd_encode.c` at `-O1` with ASan and UBSan. GCC does not say when UBSan is on alone:
+  `-DPROVEN_ZSTD_NO_FORCED_INLINE` does the same there. Code built without a sanitizer is unchanged.
+
 ## [0.151.0] - 2026-12-26
 
 ### Added

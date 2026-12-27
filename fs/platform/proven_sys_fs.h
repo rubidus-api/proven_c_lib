@@ -512,7 +512,8 @@ proven_sys_fs_open_result_t proven_sys_fs_mkdir_at(proven_sys_dirh_t dir, const 
 proven_sys_fs_open_result_t proven_sys_fs_remove_at(proven_sys_dirh_t dir, const char *name, bool is_dir);
 
 /** @brief Rename `from_name` of `from` to `to_name` of `to`. Without `replace` a taken name is EXISTS,
- *         decided by the system in the one call; where it cannot be, UNSUPPORTED. */
+ *         decided by the system in the one call; where POSIX has no such call, by a hard link and
+ *         then the first name's removal; where that cannot be either (a directory), UNSUPPORTED. */
 [[nodiscard]]
 proven_sys_fs_open_result_t proven_sys_fs_rename_at(proven_sys_dirh_t from, const char *from_name,
                                                     proven_sys_dirh_t to, const char *to_name, bool replace);

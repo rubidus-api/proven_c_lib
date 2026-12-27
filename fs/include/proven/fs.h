@@ -1039,8 +1039,11 @@ proven_err_t proven_fs_remove_at(proven_fs_dirh_t dir, proven_u8str_view_t name,
  *
  * With `replace` an existing `to_name` is replaced, as proven_fs_rename does, and under the same rule:
  * a file whose owner-write bit is clear is not replaced (PROVEN_ERR_PERMISSION). Without it a taken
- * `to_name` is PROVEN_ERR_EXISTS, decided by the system in the same step as the rename - where the
- * system or file system cannot do that, PROVEN_ERR_UNSUPPORTED, never a check followed by a rename.
+ * `to_name` is PROVEN_ERR_EXISTS, decided by the system in the step that takes the name, never by a
+ * check followed by a rename. Where a POSIX system or file system has no such rename, a file or a link
+ * gets `to_name` as a second hard link and then loses `from_name`: for a moment, or after a crash
+ * between the two, both names are the same file. A directory there, and a file where hard links cannot
+ * be made either, is PROVEN_ERR_UNSUPPORTED.
  * A link at `from_name` is renamed itself. Different file systems: PROVEN_ERR_UNSUPPORTED.
  */
 [[nodiscard]]

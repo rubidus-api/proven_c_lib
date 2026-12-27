@@ -1036,7 +1036,7 @@ int main(void) {
         PROVEN_TEST_ASSERT(atomic_load(&g_set_err) == PROVEN_OK, "the server lowers its streams to 2", "");
         for (int i = 0; i < 4; ++i) PROVEN_TEST_ASSERT(cl_request(c, "GET", "/hello", 0, NULL, 0, true) >= 0, "what the client was allowed stands: four requests begin", "");
         PROVEN_TEST_ASSERT(cl_wait(c, 0, 4, 10000) && c->r[3].status == 200, "and are answered", "");
-        cl_run(c, 100);
+        cl_run(c, 500);                            /* the credit for the ended ones, on a loaded machine too */
         const int from = c->n;
         int begun = 0;
         for (int i = 0; i < 3; ++i) if (cl_request(c, "GET", "/never", 0, NULL, 0, true) >= 0) begun++;

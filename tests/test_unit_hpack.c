@@ -548,6 +548,26 @@ int main(void) {
         proven_hpack_decoder_destroy(d);
     }
 
+    PROVEN_TEST_SECTION("paths", "A :path that changes with every request stays out of the table; one that repeats goes in.", "Inspect hp_path_index in net/src/hpack.c.");
+    {
+        proven_hpack_encoder_t *c = NULL;
+        proven_hpack_decoder_t *d = NULL;
+        PROVEN_TEST_ASSERT(proven_hpack_encoder_create(g_heap, 4096, &c) == PROVEN_OK && proven_hpack_decoder_create(g_heap, 4096, &d) == PROVEN_OK, "an encoder and a decoder", "");
+        /* The path of each request, and how many entries the table then holds beside the agent's one. */
+        static const struct { const char *path; proven_size_t held; } step[] = {
+            { "/first", 1 }, { "/first", 1 }, { "/b", 1 }, { "/c", 1 }, { "/d", 1 }, { "/d", 2 }, { "/d", 2 }, { "/first", 2 }, { "/e", 2 }, { "/", 2 },
+        };
+        for (proven_size_t i = 0; i < sizeof step / sizeof step[0]; ++i) {
+            proven_http_header_t list[2] = { { PROVEN_LIT(":path"), sv(step[i].path) }, { PROVEN_LIT("user-agent"), PROVEN_LIT("an agent") } };
+            proven_size_t n = 0, got = 0;
+            PROVEN_TEST_ASSERT(proven_hpack_encode(c, list, 2, NULL, (proven_mem_mut_t){ g_block, sizeof g_block }, &n) == PROVEN_OK && decode(d, g_block, n, &got) == PROVEN_OK && got == 2 &&
+                               proven_u8str_view_eq(g_fields[0].value, list[0].value) && proven_u8str_view_eq(g_fields[1].value, list[1].value), "sent and read back", step[i].path);
+            PROVEN_TEST_ASSERT(proven_hpack_decoder_table_count(d) == step[i].held + 1, "remembered when it is the first or comes twice in a row, and only then", step[i].path);
+        }
+        proven_hpack_encoder_destroy(c);
+        proven_hpack_decoder_destroy(d);
+    }
+
     PROVEN_TEST_SECTION("round trips", "Generated header lists through an encoder and a decoder that share a table, at several sizes.", "A mismatch here is the two tables drifting apart: check eviction order on both sides.");
     {
         static const proven_size_t tables[] = { 0, 64, 200, 4096 };

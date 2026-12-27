@@ -500,6 +500,7 @@ struct proven_hpack_encoder {
     proven_size_t peer_max;            /* the most the peer allows */
     proven_size_t announce_low;        /* a size to announce first: the smallest in force since the last block */
     bool announce;                     /* the size changed since the last block */
+    proven_u32 path_last;              /* a hash of the last :path looked for in vain; 0: none yet */
 };
 
 proven_err_t proven_hpack_encoder_create(proven_allocator_t alloc, proven_size_t max_table_bytes, proven_hpack_encoder_t **out) {
@@ -585,6 +586,20 @@ static int hp_reserve_kind(proven_u8str_view_t name) {
 #undef HP_IS
 }
 
+#define HPACK_STATIC_PATH 4u           /* :path, by RFC 7541 Appendix A */
+
+/* Whether to remember this :path. The first of a connection, yes; after that only one that comes twice in a
+ * row: a client that asks for a new path each time would otherwise push its own user-agent, accept and
+ * the rest out of the table every few dozen requests, and send them whole again. */
+static bool hp_path_index(proven_hpack_encoder_t *c, proven_u8str_view_t v) {
+    proven_u32 h = 2166136261u;                    /* FNV-1a; a collision costs an entry, nothing else */
+    for (proven_size_t i = 0; i < v.size; ++i) h = (h ^ v.ptr[i]) * 16777619u;
+    if (h == 0) h = 1;
+    const bool yes = c->path_last == 0 || c->path_last == h;
+    c->path_last = h;
+    return yes;
+}
+
 proven_err_t proven_hpack_encode(proven_hpack_encoder_t *c, const proven_http_header_t *headers, proven_size_t count,
                                  const bool *sensitive, proven_mem_mut_t out, proven_size_t *len) {
     if (!c || !len || (count > 0 && !headers) || (out.size > 0 && !out.ptr) || *len > out.size) return PROVEN_ERR_INVALID_ARG;
@@ -638,7 +653,7 @@ proven_err_t proven_hpack_encode(proven_hpack_encoder_t *c, const proven_http_he
             continue;
         }
         proven_size_t entry = name.size + value.size + PROVEN_HPACK_ENTRY_OVERHEAD;
-        bool index = reserve == 0 && entry <= t->max;
+        bool index = reserve == 0 && entry <= t->max && (by_name != HPACK_STATIC_PATH || hp_path_index(c, value));
         if (index) hp_put_int(out.ptr, &at, 6, 0x40, by_name);
         else hp_put_int(out.ptr, &at, 4, reserve == 2 ? 0x10 : 0x00, by_name);
         if (by_name == 0) hp_put_string(out.ptr, &at, out.size, name);
