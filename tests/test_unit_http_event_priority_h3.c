@@ -195,6 +195,7 @@ static void cl_open(cl_t *c, proven_u16 port, proven_u32 stream_window) {
     memset(c, 0, sizeof *c);
     c->server = proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, port);
     PROVEN_TEST_ASSERT(proven_net_udp_open(proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), &c->udp, NULL) == PROVEN_OK, "a socket", "");
+    (void)proven_net_udp_set_buffers(&c->udp, 0, 4u << 20, NULL, NULL);      /* the system's own may not hold a whole flight */
     const proven_quic_config_t qc = { .alloc = g_heap, .tls = g_client_tls, .stream_window = stream_window ? stream_window : STREAM_WINDOW, .conn_window = WINDOW };
     const proven_quic_addr_t sa = proven_quic_addr_of_(&c->server);
     const proven_h3_config_t hc = { .alloc = g_heap };
@@ -299,8 +300,11 @@ static bool order_is(const cl_t *c, const int *want, int n) {
 // -----------------------------------------------------------------------------
 
 /* What may have come of a later one when an earlier one ends: a packet or two put in its place
- * on the way, not a share. */
+ * on the way, not a share. A datagram lost at the end of one is more than that: what comes after
+ * it goes on until it is sent again. So a batch that shows more is asked for again, three times in
+ * all; an order that is wrong is wrong each time. */
 #define STRAY ((proven_size_t)6000)
+#define TRIES 3
 
 static void order_cases(proven_u16 port, char how) {
     cl_t *c = malloc(sizeof *c);
@@ -308,20 +312,28 @@ static void order_cases(proven_u16 port, char how) {
     snprintf(p, sizeof p, "/%c100000", how);
     printf("  -- answered with '%c'\n", how);
 
+    for (int k = 1;; k++) {
     cl_plugged(c, port, 5, false);
     { const char *u[] = { "u=5", "u=3", "u=0", "u=6", "u=1" }; for (int i = 0; i < 5; i++) cl_ask(c, p, u[i]); }
     cl_unplug(c);
     PROVEN_TEST_ASSERT(cl_all(c, 5) && order_is(c, (int[]){ 2, 4, 1, 0, 3 }, 5), "the most urgent ends first, then the next", "");
     printf("    when u=0 ended: %zu %zu %zu %zu; when u=3 ended, u=5 had %zu\n", (size_t)c->at_end[2][4], (size_t)c->at_end[2][1], (size_t)c->at_end[2][0], (size_t)c->at_end[2][3], (size_t)c->at_end[1][0]);
-    PROVEN_TEST_ASSERT(c->at_end[2][0] + c->at_end[2][1] + c->at_end[2][3] + c->at_end[2][4] <= STRAY && c->at_end[1][0] <= STRAY, "one ends before anything less urgent is sent", "");
+    if (c->at_end[2][0] + c->at_end[2][1] + c->at_end[2][3] + c->at_end[2][4] <= STRAY && c->at_end[1][0] <= STRAY) break;
+    PROVEN_TEST_ASSERT(k < TRIES && settled(5), "one ends before anything less urgent is sent", "");
+    cl_close(c);
+    }
     PROVEN_TEST_ASSERT(settled(5) && g_seen[0].urgency == 5 && g_seen[2].urgency == 0 && !g_seen[2].incremental, "each is done; the handler is told what the client asked for", "");
     cl_close(c);
 
+    for (int k = 1;; k++) {
     cl_plugged(c, port, 4, true);
     for (int i = 0; i < 4; i++) cl_ask(c, p, i == 2 ? "u=3" : NULL);
     cl_unplug(c);
     PROVEN_TEST_ASSERT(cl_all(c, 4) && order_is(c, (int[]){ 0, 1, 2, 3 }, 4), "nothing said, or u=3: one after another in the order asked, though answered backwards", "");
-    PROVEN_TEST_ASSERT(c->at_end[0][1] + c->at_end[0][2] + c->at_end[0][3] <= STRAY && c->at_end[1][2] + c->at_end[2][3] <= STRAY, "one ends before the next begins", "");
+    if (c->at_end[0][1] + c->at_end[0][2] + c->at_end[0][3] <= STRAY && c->at_end[1][2] + c->at_end[2][3] <= STRAY) break;
+    PROVEN_TEST_ASSERT(k < TRIES && settled(4), "one ends before the next begins", "");
+    cl_close(c);
+    }
     PROVEN_TEST_ASSERT(settled(4) && g_seen[0].urgency == 3 && !g_seen[0].incremental, "urgency 3, not incremental, is what the handler reads", "");
     cl_close(c);
 

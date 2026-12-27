@@ -150,6 +150,7 @@ void proven_sys_time_sleep_ms(unsigned int ms) {
     Sleep(ms);
 }
 #else
+#include <errno.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/time.h>
@@ -217,8 +218,8 @@ void proven_sys_time_sleep_ms(unsigned int ms) {
     struct timespec req;
     req.tv_sec = (time_t)(ms / 1000);
     req.tv_nsec = (long)((ms % 1000) * 1000000UL);
-    while (nanosleep(&req, &req) != 0) {
-        /* retry if interrupted */
+    while (nanosleep(&req, &req) != 0 && errno == EINTR) {
+        /* the rest of it, after a signal */
     }
 }
 #endif

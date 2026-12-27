@@ -485,6 +485,10 @@ static void render_arg(proven_fmt_ctx_t *ctx, const proven_arg_t *arg, proven_fm
         }
         case PROVEN_ARG_STR_VIEW: {
             proven_size_t n = arg->value.str_view.size;
+            if (n > 0 && !arg->value.str_view.ptr) {
+                ctx->err = PROVEN_ERR_INVALID_ARG;
+                return;
+            }
             if (spec.precision >= 0 && n > (proven_size_t)spec.precision)
                 n = fmt_utf8_whole(arg->value.str_view.ptr, (proven_size_t)spec.precision);
             proven_render_with_spec(ctx, (const char*)arg->value.str_view.ptr, n, spec);

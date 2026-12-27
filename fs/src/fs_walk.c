@@ -1,71 +1,16 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/fs_walk.h"
-#include "../platform/proven_sys_fs.h"
+#include "fs_internal.h"
 #include "proven/time.h"
 #include "proven/utf.h"
 #include "proven/memory.h"
 #include <string.h>
 
-#if defined(_WIN32) || defined(_WIN64)
-#define WALK_DIRH_OK(d) ((d).internal.ptr != NULL)
-#define WALK_DIRH_SYS(d) ((proven_sys_dirh_t){ .handle = (d).internal.ptr })
-#define WALK_PATH_STYLE PROVEN_PATH_STYLE_WINDOWS
-#else
-#define WALK_DIRH_OK(d) ((d).internal.fd > 0)
-#define WALK_DIRH_SYS(d) ((proven_sys_dirh_t){ .fd = (d).internal.fd })
-#define WALK_PATH_STYLE PROVEN_PATH_STYLE_POSIX
-#endif
-
-static proven_err_t err_from_sys(proven_sys_fs_open_result_t why) {
-    switch (why) {
-        case PROVEN_SYS_FS_OPEN_OK:               return PROVEN_OK;
-        case PROVEN_SYS_FS_OPEN_NOT_FOUND:        return PROVEN_ERR_NOT_FOUND;
-        case PROVEN_SYS_FS_OPEN_DENIED:           return PROVEN_ERR_PERMISSION;
-        case PROVEN_SYS_FS_OPEN_BUSY:             return PROVEN_ERR_BUSY;
-        case PROVEN_SYS_FS_OPEN_EXISTS:           return PROVEN_ERR_EXISTS;
-        case PROVEN_SYS_FS_OPEN_NOT_EMPTY:        return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_CROSS_DEVICE:     return PROVEN_ERR_UNSUPPORTED;
-        case PROVEN_SYS_FS_OPEN_IS_LINK:          return PROVEN_ERR_IS_LINK;
-        case PROVEN_SYS_FS_OPEN_IS_DIR:           return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_NOT_DIR:          return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_NOT_LINK:         return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_UNSUPPORTED:      return PROVEN_ERR_UNSUPPORTED;
-        case PROVEN_SYS_FS_OPEN_NO_SPACE:         return PROVEN_ERR_NO_SPACE;
-        case PROVEN_SYS_FS_OPEN_INVALID_ENCODING: return PROVEN_ERR_INVALID_ENCODING;
-        default:                                  return PROVEN_ERR_IO;
-    }
-}
-
-static proven_fs_dirh_t dirh_from_sys(proven_sys_dirh_t h) {
-    proven_fs_dirh_t d = {0};
-#if defined(_WIN32) || defined(_WIN64)
-    d.internal.ptr = h.handle;
-#else
-    d.internal.fd = h.fd;
-#endif
-    return d;
-}
-
-static proven_err_t view_to_cstr(proven_allocator_t alloc, proven_u8str_view_t v, char **out_cstr) {
-    *out_cstr = NULL;
-    if (!proven_alloc_is_valid(alloc) || v.size == 0 || !v.ptr) return PROVEN_ERR_INVALID_ARG;
-    for (proven_size_t i = 0; i < v.size; ++i) {
-        if (v.ptr[i] == 0) return PROVEN_ERR_INVALID_ARG;
-    }
-    if (proven_utf8_validate(v, NULL) != PROVEN_OK) return PROVEN_ERR_INVALID_ENCODING;
-    proven_size_t cap = 0;
-    if (PROVEN_CKD_ADD(&cap, v.size, 1u)) return PROVEN_ERR_OVERFLOW;
-    proven_result_mem_mut_t m = alloc.alloc_fn(alloc.ctx, cap, 1u);
-    if (!proven_is_ok(m.err)) return m.err;
-    char *buf = (char *)m.value.ptr;
-    memcpy(buf, v.ptr, v.size);
-    buf[v.size] = '\0';
-    *out_cstr = buf;
-    return PROVEN_OK;
-}
-
-static void free_cstr(proven_allocator_t alloc, char *buf) {
-    if (buf && proven_alloc_is_valid(alloc)) alloc.free_fn(alloc.ctx, buf);
+/* fsi_cstr, for text that must be UTF-8 too. */
+static proven_err_t text_to_cstr(proven_allocator_t alloc, proven_u8str_view_t v, char **out) {
+    *out = NULL;
+    if (v.size > 0 && v.ptr && proven_utf8_validate(v, NULL) != PROVEN_OK) return PROVEN_ERR_INVALID_ENCODING;
+    return fsi_cstr(alloc, v, out);
 }
 
 /* --- 1. OS Discovery, Remote Predicate & Absolute Paths ------------------ */
@@ -161,7 +106,7 @@ proven_err_t proven_fs_roots(proven_allocator_t alloc, proven_fs_root_list_t *ou
         if (b.slab) alloc.free_fn(alloc.ctx, b.slab);
         if (b.path_offs) alloc.free_fn(alloc.ctx, b.path_offs);
         if (b.label_offs) alloc.free_fn(alloc.ctx, b.label_offs);
-        return b.err != PROVEN_OK ? b.err : err_from_sys(why);
+        return b.err != PROVEN_OK ? b.err : fsi_err(why);
     }
 
     for (proven_size_t i = 0; i < b.count; ++i) {
@@ -196,7 +141,7 @@ proven_result_u8str_t proven_fs_known_dir(proven_allocator_t alloc, proven_fs_kn
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
     size_t need = proven_sys_fs_known_dir((proven_sys_fs_known_dir_t)kind, probe, 0, &why);
     if (need == 0 || why != PROVEN_SYS_FS_OPEN_OK) {
-        res.err = why != PROVEN_SYS_FS_OPEN_OK ? err_from_sys(why) : PROVEN_ERR_NOT_FOUND;
+        res.err = why != PROVEN_SYS_FS_OPEN_OK ? fsi_err(why) : PROVEN_ERR_NOT_FOUND;
         return res;
     }
     proven_size_t cap = (proven_size_t)need + 1u;
@@ -206,7 +151,7 @@ proven_result_u8str_t proven_fs_known_dir(proven_allocator_t alloc, proven_fs_kn
     size_t got = proven_sys_fs_known_dir((proven_sys_fs_known_dir_t)kind, buf, (size_t)need, &why);
     if (got == 0 || got > need || why != PROVEN_SYS_FS_OPEN_OK) {
         alloc.free_fn(alloc.ctx, buf);
-        res.err = why != PROVEN_SYS_FS_OPEN_OK ? err_from_sys(why) : PROVEN_ERR_IO;
+        res.err = why != PROVEN_SYS_FS_OPEN_OK ? fsi_err(why) : PROVEN_ERR_IO;
         return res;
     }
     buf[got] = '\0';
@@ -222,45 +167,45 @@ proven_err_t proven_fs_is_remote(proven_allocator_t scratch, proven_u8str_view_t
     if (!out_remote) return PROVEN_ERR_INVALID_ARG;
     *out_remote = false;
     char *cpath = NULL;
-    proven_err_t e = view_to_cstr(scratch, path, &cpath);
+    proven_err_t e = text_to_cstr(scratch, path, &cpath);
     if (!proven_is_ok(e)) return e;
     proven_sys_fs_open_result_t why = proven_sys_fs_is_remote(cpath, out_remote);
-    free_cstr(scratch, cpath);
-    return err_from_sys(why);
+    fsi_cstr_free(scratch, cpath);
+    return fsi_err(why);
 }
 
 proven_result_u8str_t proven_fs_absolute(proven_allocator_t alloc, proven_u8str_view_t path) {
     proven_result_u8str_t res = {0};
     char *cpath = NULL;
-    proven_err_t e = view_to_cstr(alloc, path, &cpath);
+    proven_err_t e = text_to_cstr(alloc, path, &cpath);
     if (!proven_is_ok(e)) { res.err = e; return res; }
 
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
     char probe[1] = {0};
     size_t need = proven_sys_fs_absolute(cpath, probe, 0, &why);
     if (need == 0 || why != PROVEN_SYS_FS_OPEN_OK) {
-        free_cstr(alloc, cpath);
-        res.err = why != PROVEN_SYS_FS_OPEN_OK ? err_from_sys(why) : PROVEN_ERR_IO;
+        fsi_cstr_free(alloc, cpath);
+        res.err = why != PROVEN_SYS_FS_OPEN_OK ? fsi_err(why) : PROVEN_ERR_IO;
         return res;
     }
     proven_result_mem_mut_t m = alloc.alloc_fn(alloc.ctx, (proven_size_t)need + 1u, 1u);
     if (!proven_is_ok(m.err)) {
-        free_cstr(alloc, cpath);
+        fsi_cstr_free(alloc, cpath);
         res.err = m.err;
         return res;
     }
     char *raw = (char *)m.value.ptr;
     size_t got = proven_sys_fs_absolute(cpath, raw, (size_t)need, &why);
-    free_cstr(alloc, cpath);
+    fsi_cstr_free(alloc, cpath);
     if (got == 0 || got > need || why != PROVEN_SYS_FS_OPEN_OK) {
         alloc.free_fn(alloc.ctx, raw);
-        res.err = why != PROVEN_SYS_FS_OPEN_OK ? err_from_sys(why) : PROVEN_ERR_IO;
+        res.err = why != PROVEN_SYS_FS_OPEN_OK ? fsi_err(why) : PROVEN_ERR_IO;
         return res;
     }
     raw[got] = '\0';
     proven_u8str_t norm = {0};
     e = proven_path_normalize(alloc, (proven_u8str_view_t){ (const proven_byte_t *)raw, (proven_size_t)got },
-                              WALK_PATH_STYLE, 0u, &norm);
+                              FSI_PATH_STYLE, 0u, &norm);
     alloc.free_fn(alloc.ctx, raw);
     if (!proven_is_ok(e)) {
         proven_u8str_destroy(alloc, &norm);
@@ -437,9 +382,9 @@ proven_err_t proven_fs_listing_read(proven_allocator_t alloc, proven_u8str_view_
 
 proven_err_t proven_fs_listing_read_dirh(proven_allocator_t alloc, proven_fs_dirh_t dir,
                                          proven_u32 dir_flags, proven_fs_listing_t *out) {
-    if (!proven_alloc_is_valid(alloc) || !WALK_DIRH_OK(dir) || !out) return PROVEN_ERR_INVALID_ARG;
+    if (!proven_alloc_is_valid(alloc) || !FSI_DIRH_OK(dir) || !out) return PROVEN_ERR_INVALID_ARG;
     *out = (proven_fs_listing_t){0};
-    proven_sys_dir_handle_t dh = proven_sys_fs_dir_open_dirh(WALK_DIRH_SYS(dir));
+    proven_sys_dir_handle_t dh = proven_sys_fs_dir_open_dirh(FSI_DIRH_SYS(dir));
     if (!dh.internal) return PROVEN_ERR_IO;
     proven_err_t e = read_listing_handle_slab(alloc, dh, dir_flags, out);
     proven_sys_fs_dir_close(dh);
@@ -450,7 +395,7 @@ proven_err_t proven_fs_listing_read_scoped(proven_allocator_t alloc, const prove
                                            proven_u8str_view_t rel_dir, proven_u32 dir_flags,
                                            proven_fs_listing_t *out, proven_fs_deny_reason_t *deny) {
     if (deny) *deny = (proven_fs_deny_reason_t){0};
-    if (!proven_alloc_is_valid(alloc) || !scope || !WALK_DIRH_OK(scope->root) || !out) return PROVEN_ERR_INVALID_ARG;
+    if (!proven_alloc_is_valid(alloc) || !scope || !FSI_DIRH_OK(scope->root) || !out) return PROVEN_ERR_INVALID_ARG;
     *out = (proven_fs_listing_t){0};
     if (!(scope->policy.allow_caps & PROVEN_FS_ALLOW_READ)) {
         if (deny) *deny = (proven_fs_deny_reason_t){ PROVEN_FS_DENY_CAPABILITY, PROVEN_ERR_PERMISSION };
@@ -472,80 +417,10 @@ proven_err_t proven_fs_listing_read_arena(proven_arena_t *arena, proven_u8str_vi
                                           proven_u32 dir_flags, proven_fs_listing_t *out) {
     if (!arena || !out) return PROVEN_ERR_INVALID_ARG;
     *out = (proven_fs_listing_t){0};
-    proven_allocator_t a = {
-        .ctx = arena,
-        .alloc_fn = proven_arena_alloc_trait,
-        .realloc_fn = proven_arena_realloc_trait,
-        .free_fn = NULL
-    };
-    char *cpath = NULL;
-    proven_size_t len_c = 0;
-    if (dir_path.size == 0 || !dir_path.ptr) return PROVEN_ERR_INVALID_ARG;
-    for (proven_size_t i = 0; i < dir_path.size; ++i) {
-        if (dir_path.ptr[i] == 0) return PROVEN_ERR_INVALID_ARG;
-    }
-    if (proven_utf8_validate(dir_path, NULL) != PROVEN_OK) return PROVEN_ERR_INVALID_ENCODING;
-    if (PROVEN_CKD_ADD(&len_c, dir_path.size, 1u)) return PROVEN_ERR_OVERFLOW;
-    proven_result_mem_mut_t cm = proven_arena_alloc_aligned(arena, len_c, 1u);
-    if (!proven_is_ok(cm.err)) return cm.err;
-    cpath = (char *)cm.value.ptr;
-    memcpy(cpath, dir_path.ptr, dir_path.size);
-    cpath[dir_path.size] = '\0';
-
-    proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
-    proven_sys_dirh_t sdir = proven_sys_fs_dirh_open(cpath, &why);
-    if (!proven_sys_fs_dirh_valid(sdir)) return err_from_sys(why);
-    proven_sys_dir_handle_t dh = proven_sys_fs_dir_open_dirh(sdir);
-    proven_sys_fs_dirh_close(sdir);
-    if (!dh.internal) return PROVEN_ERR_IO;
-
-    proven_size_t cap = 0, count = 0, bad = 0;
-    proven_fs_item_t *items = NULL;
-    unsigned int sys_flags = sys_dir_flags_from_pub(dir_flags);
-    proven_sys_dir_entry_t de;
-    int step = 0;
-    proven_err_t err = PROVEN_OK;
-    while ((step = proven_sys_fs_dir_step_ex(dh, sys_flags, &de)) > 0) {
-        proven_u8str_view_t nv = {0};
-        if (step != 2 && de.name) nv = (proven_u8str_view_t){ .ptr = (const proven_byte_t *)de.name, .size = (proven_size_t)de.name_len };
-        if (!nv.ptr || proven_utf8_validate(nv, NULL) != PROVEN_OK) {
-            if (dir_flags & PROVEN_FS_DIR_OPT_SKIP_BAD_NAMES) { ++bad; continue; }
-            err = PROVEN_ERR_INVALID_ENCODING;
-            goto done;
-        }
-        proven_size_t n1 = 0;
-        if (PROVEN_CKD_ADD(&n1, nv.size, 1u)) { err = PROVEN_ERR_OVERFLOW; goto done; }
-        proven_result_mem_mut_t nm = proven_arena_alloc_aligned(arena, n1, 1u);
-        if (!proven_is_ok(nm.err)) { err = nm.err; goto done; }
-        if (nv.size > 0) memcpy(nm.value.ptr, nv.ptr, nv.size);
-        nm.value.ptr[nv.size] = '\0';
-
-        if (count == cap) {
-            proven_size_t ncap = cap ? cap * 2u : 32u;
-            proven_size_t ibytes = 0;
-            if (PROVEN_CKD_MUL(&ibytes, ncap, sizeof(proven_fs_item_t))) { err = PROVEN_ERR_OVERFLOW; goto done; }
-            proven_result_mem_mut_t im = proven_arena_alloc_aligned(arena, ibytes, _Alignof(proven_fs_item_t));
-            if (!proven_is_ok(im.err)) { err = im.err; goto done; }
-            proven_fs_item_t *nitems = (proven_fs_item_t *)(void *)im.value.ptr;
-            if (items && count > 0) memcpy(nitems, items, count * sizeof(proven_fs_item_t));
-            items = nitems;
-            cap = ncap;
-        }
-        fill_item_from_sys(&items[count], &de, dir_flags, 0u);
-        items[count].name.ptr = (const proven_byte_t *)nm.value.ptr;
-        items[count].name.size = nv.size;
-        count++;
-    }
-    if (step < 0) err = PROVEN_ERR_IO;
-done:
-    proven_sys_fs_dir_close(dh);
-    (void)a;
-    if (!proven_is_ok(err)) return err;
-    out->items = items;
-    out->count = count;
-    out->cap = cap;
-    out->bad_names = bad;
-    out->internal = NULL;
+    if (dir_path.size > 0 && dir_path.ptr && proven_utf8_validate(dir_path, NULL) != PROVEN_OK) return PROVEN_ERR_INVALID_ENCODING;
+    const proven_err_t e = proven_fs_listing_read(proven_arena_as_allocator(arena), dir_path, dir_flags, out);
+    if (!proven_is_ok(e)) return e;
+    out->internal = NULL;                             /* the arena's to free, with all the rest */
     out->arena_backed = true;
     return PROVEN_OK;
 }
@@ -826,7 +701,7 @@ proven_result_tree_walk_t proven_fs_tree_walk_open_scoped(proven_allocator_t all
                                                           proven_fs_deny_reason_t *deny) {
     proven_result_tree_walk_t res = {0};
     if (deny) *deny = (proven_fs_deny_reason_t){0};
-    if (!proven_alloc_is_valid(alloc) || !scope || !WALK_DIRH_OK(scope->root)) {
+    if (!proven_alloc_is_valid(alloc) || !scope || !FSI_DIRH_OK(scope->root)) {
         res.err = PROVEN_ERR_INVALID_ARG;
         return res;
     }
@@ -857,13 +732,13 @@ proven_result_tree_walk_t proven_fs_tree_walk_open_scoped(proven_allocator_t all
     proven_u8str_t norm_rel = {0};
     if (self_root) {
         proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
-        proven_sys_dirh_t d = proven_sys_fs_dirh_dup(WALK_DIRH_SYS(scope->root), &why);
+        proven_sys_dirh_t d = proven_sys_fs_dirh_dup(FSI_DIRH_SYS(scope->root), &why);
         if (!proven_sys_fs_dirh_valid(d)) {
             alloc.free_fn(alloc.ctx, w);
-            res.err = err_from_sys(why);
+            res.err = fsi_err(why);
             return res;
         }
-        root_dh = dirh_from_sys(d);
+        root_dh = fsi_dirh(d);
     } else {
         proven_result_dirh_t dr = proven_fs_scope_open_dir(scope, rel_root, deny);
         if (!proven_is_ok(dr.err)) {
@@ -890,7 +765,7 @@ proven_result_tree_walk_t proven_fs_tree_walk_open_scoped(proven_allocator_t all
         return res;
     }
 
-    proven_sys_dir_handle_t iter = proven_sys_fs_dir_open_dirh(WALK_DIRH_SYS(root_dh));
+    proven_sys_dir_handle_t iter = proven_sys_fs_dir_open_dirh(FSI_DIRH_SYS(root_dh));
     if (!iter.internal) {
         proven_u8str_destroy(alloc, &norm_rel);
         proven_fs_dirh_close(root_dh);
@@ -984,7 +859,7 @@ static proven_err_t tw_try_enter_pending(tree_walk_impl_t *w, proven_fs_item_t *
         return PROVEN_OK;
     }
 
-    proven_sys_dir_handle_t iter = proven_sys_fs_dir_open_dirh(WALK_DIRH_SYS(dr.value));
+    proven_sys_dir_handle_t iter = proven_sys_fs_dir_open_dirh(FSI_DIRH_SYS(dr.value));
     if (!iter.internal) {
         proven_fs_dirh_close(dr.value);
         *out_item = (proven_fs_item_t){
@@ -1021,7 +896,7 @@ proven_err_t proven_fs_tree_walk_next(proven_fs_tree_walk_t *walk, proven_fs_ite
     if (w->opts.budget_ms > 0u) {
         proven_time_t now = proven_time_monotonic_now();
         proven_u64 elapsed_ns = (now > w->start_ns) ? (proven_u64)(now - w->start_ns) : 0u;
-        if (elapsed_ns >= w->opts.budget_ms * 1000000ULL) {
+        if (elapsed_ns / 1000000u >= w->opts.budget_ms) {
             w->done = true;
             return PROVEN_ERR_TIMEOUT;
         }
@@ -1131,7 +1006,7 @@ void proven_fs_tree_walk_close(proven_fs_tree_walk_t *walk) {
     for (proven_size_t i = w->top + 1u; i > 0u; --i) {
         walk_frame_t *fr = &w->frames[i - 1u];
         if (fr->dh.internal) { proven_sys_fs_dir_close(fr->dh); fr->dh.internal = NULL; }
-        if (WALK_DIRH_OK(fr->dirh)) { proven_fs_dirh_close(fr->dirh); fr->dirh = (proven_fs_dirh_t){0}; }
+        if (FSI_DIRH_OK(fr->dirh)) { proven_fs_dirh_close(fr->dirh); fr->dirh = (proven_fs_dirh_t){0}; }
     }
     if (w->rel_buf) w->alloc.free_fn(w->alloc.ctx, w->rel_buf);
     w->alloc.free_fn(w->alloc.ctx, w);
@@ -1224,7 +1099,7 @@ proven_err_t proven_fs_measure_usage_scoped(proven_allocator_t scratch, const pr
                                             const proven_fs_usage_opts_t *opts,
                                             proven_fs_usage_t *out, proven_fs_deny_reason_t *deny) {
     if (deny) *deny = (proven_fs_deny_reason_t){0};
-    if (!proven_alloc_is_valid(scratch) || !scope || !WALK_DIRH_OK(scope->root) || !out) {
+    if (!proven_alloc_is_valid(scratch) || !scope || !FSI_DIRH_OK(scope->root) || !out) {
         return PROVEN_ERR_INVALID_ARG;
     }
     *out = (proven_fs_usage_t){0};
@@ -1306,14 +1181,14 @@ proven_err_t proven_fs_measure_usage(proven_allocator_t scratch, proven_u8str_vi
         out->file_count = 1u;
         out->logical_bytes = (proven_u64)st.size;
         char *cpath = NULL;
-        if (proven_is_ok(view_to_cstr(scratch, path, &cpath))) {
+        if (proven_is_ok(text_to_cstr(scratch, path, &cpath))) {
             uint64_t od = 0u;
             if (proven_sys_fs_on_disk_size(cpath, &od) == PROVEN_SYS_FS_OPEN_OK) {
                 out->on_disk_bytes = (proven_u64)od;
             } else {
                 out->on_disk_bytes = (proven_u64)st.size;
             }
-            free_cstr(scratch, cpath);
+            fsi_cstr_free(scratch, cpath);
         } else {
             out->on_disk_bytes = (proven_u64)st.size;
         }

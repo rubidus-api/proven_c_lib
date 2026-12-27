@@ -78,6 +78,8 @@ typedef struct {
 
 /**
  * @brief Opens a file at the specified path with the given mode.
+ *
+ * A child process does not inherit it (close-on-exec on POSIX, as on Windows).
  */
 [[nodiscard]]
 proven_result_file_t proven_fs_open(proven_allocator_t scratch, proven_u8str_view_t path, proven_fs_mode_t mode);
@@ -255,7 +257,8 @@ proven_err_t proven_fs_remove(proven_allocator_t scratch, proven_u8str_view_t pa
  *       your own and proven_fs_rename it over `dest` when a reader must never see that.
  * @note Symbolic links are followed at both ends: a symlinked `src` copies the file it points
  *       to, and a symlinked `dest` is written through to its target.
- * @note `dest` gets the source's permission bits. A `src` and `dest` that are the same file
+ * @note `dest` gets the source's permission bits when it is a regular file; a device or a FIFO keeps
+ *       its own. A `src` and `dest` that are the same file
  *       (the same path, or two hard links to one file) are PROVEN_ERR_INVALID_ARG and nothing
  *       is touched.
  * @note A read-only `dest` is refused with PROVEN_ERR_PERMISSION - see "ONE RULE FOR ALL THREE
@@ -364,6 +367,9 @@ typedef struct {
  * a config directory and useless for a mail spool.
  *
  * This walks it one entry at a time and allocates nothing per entry.
+ *
+ * @return PROVEN_ERR_NOT_FOUND, PROVEN_ERR_PERMISSION, PROVEN_ERR_INVALID_STATE when it is not a
+ *         directory, PROVEN_ERR_IO otherwise.
  */
 [[nodiscard]]
 proven_result_dir_t proven_fs_dir_open(proven_allocator_t scratch, proven_u8str_view_t path);
@@ -524,6 +530,7 @@ void proven_fs_walk_close(proven_fs_walk_t *walk);
  *       call PROVEN_ERR_INVALID_ENCODING - leaving it out would be a listing that hides a
  *       file. To list such a directory anyway, use proven_fs_dir_next, which reports that
  *       one entry and goes on.
+ * @note A directory that cannot be opened: the errors of proven_fs_dir_open.
  */
 [[nodiscard]]
 proven_result_array_t proven_fs_list(proven_allocator_t alloc, proven_u8str_view_t path);

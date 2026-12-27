@@ -1060,7 +1060,7 @@ static proven_err_t cl_exchange_h3(proven_cl_call_t *call, const proven_http_cli
         if (e != PROVEN_OK) { call->h3_req = (void *)0; return e; }
         if (streaming) cl_h3_pump(call);
         /* The head: connect_timeout_ms for the connection the event client may make, then io_timeout_ms. */
-        e = cl_h3_wait(c, &call->h3_head, &call->h3_done, proven_net_deadline_in(c->cfg.connect_timeout_ms + c->cfg.io_timeout_ms));
+        e = cl_h3_wait(c, &call->h3_head, &call->h3_done, proven_net_deadline_in(c->cfg.connect_timeout_ms) + (proven_net_deadline_t)c->cfg.io_timeout_ms * 1000000);
         if (e == PROVEN_OK && !call->h3_head) e = call->h3_why != PROVEN_OK ? call->h3_why : PROVEN_ERR_RESET;
         if (e == PROVEN_OK) break;
         if (call->h3_req) proven_http_event_request_abort(call->h3_req);

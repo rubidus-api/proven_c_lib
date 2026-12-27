@@ -178,6 +178,28 @@ int main(void) {
         PROVEN_TEST_ASSERT(!wrong, "a receive reports the mark sent, or none", "");
 #if defined(__linux__)
         PROVEN_TEST_ASSERT(asked && seen >= 4, "Linux keeps the mark on loopback, alone and in a batch", "");
+        /* With a DSCP on the socket a marked datagram carries both: the whole byte is read. */
+        proven_u8 dscp = 0;
+        PROVEN_TEST_ASSERT(proven_net_udp_set_dscp(&es, 46, er_at, &dscp) == PROVEN_OK && dscp == 46, "a DSCP", "");
+        for (int k = 0; k < 2; ++k) {
+            const proven_size_t total = k ? 2000 : 900;
+            PROVEN_TEST_ASSERT(proven_net_udp_send_marked_(&es, er_at, (proven_mem_view_t){ out, total }, k ? 1000 : total, 2, &sent) == PROVEN_OK && sent == total, "marked, with a DSCP", "");
+            for (proven_size_t got = 0; got < total;) {
+                union { char b[256]; struct cmsghdr align; } ctl;
+                struct iovec iov = { in, 65536 };
+                struct msghdr m = { .msg_iov = &iov, .msg_iovlen = 1, .msg_control = ctl.b, .msg_controllen = sizeof ctl.b };
+                ssize_t n = -1;
+                for (int idle = 0; n < 0 && idle < 500; ++idle) { n = recvmsg((int)er.internal.handle, &m, MSG_DONTWAIT); if (n < 0) proven_time_sleep(1); }
+                PROVEN_TEST_ASSERT(n > 0, "it arrives", "");
+                int tos = -1;
+                for (struct cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
+                    if (c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_TOS) tos = *(unsigned char *)CMSG_DATA(c);
+                    if (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_TCLASS) memcpy(&tos, CMSG_DATA(c), sizeof tos);
+                }
+                PROVEN_TEST_ASSERT(tos == (46 << 2 | 2), "both are in the traffic class byte", "Inspect proven_net_udp_send_marked_ in net/src/net.c and msg_send in net/platform/proven_sys_net.c.");
+                got += (proven_size_t)n;
+            }
+        }
 #endif
         (void)proven_net_udp_close(&es);
         (void)proven_net_udp_close(&er);

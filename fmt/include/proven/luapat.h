@@ -20,6 +20,7 @@
  *   malformed patterns always fail with PROVEN_ERR_INVALID_FORMAT regardless of subject text.
  * - Recursion depth is capped at PROVEN_LUAPAT_DEPTH_MAX (200) and matching steps by
  *   `max_steps` (0 means `(s.size + 1) * 1000`), returning PROVEN_ERR_LIMIT when exceeded.
+ *   `%b` and the back references `%1`-`%9` cost one step more for every 16 bytes they read.
  * - Matches on single bytes under the C ASCII locale (no UTF-8 interpretation).
  *
  * Pure computation, freestanding-available. Searching and iteration do not allocate;

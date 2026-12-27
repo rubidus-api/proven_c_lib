@@ -143,6 +143,9 @@ proven_err_t proven_u16str_append_grow(proven_allocator_t alloc, proven_u16str_t
             return PROVEN_ERR_OVERFLOW;
         }
         proven_bufref_t alias_ref = proven_bufref_capture(str->internal.ptr, str->internal.cap, data.ptr, data_bytes);
+        if (!alias_ref.valid && proven_range_overlaps(str->internal.ptr, str->internal.cap, data.ptr, data_bytes)) {
+            return PROVEN_ERR_INVALID_ARG;   /* partly in the string: growing would free that part */
+        }
 
         proven_result_mem_mut_t new_mem = alloc.realloc_fn(alloc.ctx, str->internal.ptr, str->internal.cap, new_cap, PROVEN_DEFAULT_ALIGNMENT);
         if (!proven_is_ok(new_mem.err)) {

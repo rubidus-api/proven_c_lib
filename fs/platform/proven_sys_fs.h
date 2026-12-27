@@ -48,7 +48,13 @@ typedef enum {
      * current user and SYSTEM and no one else, with the current user as owner, given to the
      * creating call. Again only for a file this call creates.
      */
-    PROVEN_SYS_FS_OWNER_ONLY = 1 << 7
+    PROVEN_SYS_FS_OWNER_ONLY = 1 << 7,
+    /**
+     * Open to look at the object, not to wait for it: a FIFO without a writer does not block (POSIX
+     * O_NONBLOCK, taken off again once open). The caller looks at the type before it reads. Without
+     * READ, Windows asks for the attributes only, which no sharing mode refuses; POSIX opens for reading.
+     */
+    PROVEN_SYS_FS_PROBE = 1 << 8
 } proven_sys_fs_mode_t;
 
 /** @brief Why an open did not happen. The three a caller can actually act on, and everything else. */
@@ -289,8 +295,9 @@ typedef struct {
 #define PROVEN_SYS_FS_DIR_OPT_FOLLOW  (1u << 4)
 #define PROVEN_SYS_FS_DIR_OPT_ON_DISK (1u << 5)
 
+/** @brief Open a directory to list it. `*reason` says why not, NOT_DIR for anything that is no directory. */
 [[nodiscard]]
-proven_sys_dir_handle_t proven_sys_fs_dir_open(const char *path);
+proven_sys_dir_handle_t proven_sys_fs_dir_open(const char *path, proven_sys_fs_open_result_t *reason);
 
 /**
  * @brief Open a subdirectory of an already-open directory, by name, WITHOUT following a
@@ -802,5 +809,11 @@ bool proven_sys_fs_destroy(void *ptr, size_t size, void *internal_handle);
 
 [[nodiscard]]
 bool proven_sys_fs_sync(void *ptr, size_t size);
+
+#if defined(_WIN32) || defined(_WIN64)
+/** @brief `path` (UTF-8) as an absolute UTF-16 path, with the long-path prefix when it needs one. NULL when it
+ *         cannot be converted or memory is out. HeapFree on the process heap frees it. */
+wchar_t *proven_sys_fs_win_path(const char *path);
+#endif
 
 #endif /* PROVEN_PLATFORM_SYS_FS_H */

@@ -228,7 +228,8 @@ proven_sys_net_result_t proven_sys_net_send_to(proven_sys_socket_t sock, const v
  *  went - all of them on OK; on WOULD_BLOCK a whole number of datagrams, the rest not sent. At
  *  most PROVEN_SYS_NET_SEGMENTS_MAX_BYTES and _MAX_COUNT datagrams. `ecn` (0 to 3, RFC 3168) is
  *  the ECN field of every datagram (RFC-0035): a control message beside the batch's (Linux IP_TOS
- *  / IPV6_TCLASS, Windows IP_ECN / IPV6_ECN); 0 or where the system refuses it, none. */
+ *  / IPV6_TCLASS, Windows IP_ECN / IPV6_ECN); 0 or where the system refuses it, none. On POSIX the
+ *  six bits above it are the DSCP to go with the mark, for the message replaces the socket's. */
 proven_sys_net_result_t proven_sys_net_send_segments(proven_sys_socket_t sock, const void *buf, proven_size_t total,
                                                      proven_size_t seg, const proven_sys_net_addr_t *to, proven_u8 ecn, proven_size_t *sent);
 

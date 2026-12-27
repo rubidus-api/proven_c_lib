@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.151.1)
+# proven Test Matrix (v0.152.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -20,7 +20,7 @@ The class says what kind of question the test answers:
 |---|---|---|
 | `unit` | Does this module do what it says, used the way a caller uses it? | 187 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
-| `regression` | Does a defect that actually shipped stay fixed? | 30 |
+| `regression` | Does a defect that actually shipped stay fixed? | 31 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
 | `portability` | Does it compile, link, and keep its platform branches intact where we cannot run it? | 17 |
 | `stress` | Does it survive concurrency, under a sanitizer, long enough for a race to be likely? | 1 |
@@ -350,6 +350,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
+v0.152.0, 2026-12-27: the full suite on the release's code (after it only this line changed) - 525 targets on each word size, tests and manual examples: x86-64 514 PASS, i686 514 PASS, none failed; 11 on each are for other systems and say SKIP.
+
 v0.151.1, 2026-12-27: the full suite on the release's code (c805d8bc; after it only the version and documents changed) - 524 targets on each word size, tests and manual examples: x86-64 513 PASS, i686 513 PASS, none failed; 11 on each are for other systems and say SKIP.
 
 v0.151.0, 2026-12-26: the full suite on b79b1682 - 524 targets on each word size, tests and manual examples: x86-64 513 PASS, 0 FAIL, 11 SKIP; i686 512 PASS, 1 FAIL, 11 SKIP. The failure was `test_unit_http_server`, whose graceful end left 54 ms of its 600 for Windows; with the test corrected (ca609e88) it passes on both word sizes. The library's code is that of the release. The 11 are for other systems.
@@ -381,7 +383,7 @@ Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before
 ## Test catalog
 
 
-The hosted full run builds and executes 251 registered tests - 251 executables in all. The manual's 262 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 36-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 264 test files: the 251 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 252 registered tests - 252 executables in all. The manual's 262 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 37-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 265 test files: the 252 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -890,7 +892,7 @@ Sub-checks:
 - Confirms expected files are present.
 - Releases listed strings and removes test files/directories.
 
-Failure tip: inspect `platform/proven_sys_fs.c` for directory iteration and path handling. On failure, check whether cleanup from a previous run left permissions or stale entries behind.
+Failure tip: inspect `fs/platform/proven_sys_fs.c` for directory iteration and path handling. On failure, check whether cleanup from a previous run left permissions or stale entries behind.
 
 ### `tests/test_unit_fs_basic` - basic filesystem
 
@@ -905,7 +907,7 @@ Sub-checks:
 - Verifies an exclusive create over the existing file is `PROVEN_ERR_EXISTS` and a missing name opened for reading is `PROVEN_ERR_NOT_FOUND` (RFC-0009 X-009).
 - Verifies absolute path classification for POSIX, drive-letter Windows paths, UNC paths, and extended Windows paths.
 
-Failure tip: inspect `io/src/fs.c` and `platform/proven_sys_fs.c`. If only Windows path cases fail, check path-prefix parsing rather than POSIX filesystem behavior.
+Failure tip: inspect `fs/src/fs.c` and `fs/platform/proven_sys_fs.c`. If only Windows path cases fail, check path-prefix parsing rather than POSIX filesystem behavior.
 
 ### `tests/test_unit_fs_metadata_perms` - filesystem metadata and permissions
 
@@ -918,7 +920,7 @@ Sub-checks:
 - Opens files for write where needed.
 - Acquires and releases advisory locks where supported.
 
-Failure tip: inspect `platform/proven_sys_fs.c`. Permission and locking semantics are OS-dependent; keep differences in PAL code and avoid assuming POSIX behavior on every target.
+Failure tip: inspect `fs/platform/proven_sys_fs.c`. Permission and locking semantics are OS-dependent; keep differences in PAL code and avoid assuming POSIX behavior on every target.
 
 ### `tests/test_unit_hash` - hashing by use case
 
@@ -1476,7 +1478,7 @@ Sub-checks:
 - A loop destroyed with a receive and bytes in flight calls nothing (and the sanitizer runs find no leak).
 - ECN (RFC-0035): batches sent marked none, ECT(0) and ECT(1) in turn reach `received` with the mark sent or none, never another; on Linux, where loopback keeps the mark, the loop's receives report it, in both the platform's way and the one-at-a-time way.
 
-Failure tip: inspect `net/src/loop.c` - `loop_run_done` and `sock_deliver` for delivery, `sock_flush` for sends, `sock_event` and `acc_event` for what the selector reports. The completion port - Windows', and io_uring's on Linux - is `loop_report` and the functions it calls (`sock_ms_done` for the multishot receive; the pool is `proven_sys_net_port_pool` and `proven_sys_net_ov_read` in `net/platform/proven_sys_net.c`); io_uring runs only where the kernel allows it (5.19 or later, not refused by a seccomp filter or `io_uring_disabled`), and a build with `-DPROVEN_LOOP_AUTO_URING_` makes every default loop of the suite a ring, which is how the event servers' and clients' tests are run on it. Not covered here: the kqueue path.
+Failure tip: inspect `net/src/loop.c` - `loop_run_done` and `sock_deliver` for delivery, `sock_flush` for sends, `sock_event` and `acc_event` for what the selector reports. The completion port - Windows', and io_uring's on Linux - is `loop_report` and the functions it calls (`sock_ms_done` for the multishot receive; the pool is `proven_sys_net_port_pool` and `proven_sys_net_ov_read` in `net/platform/proven_sys_net_port.c`); io_uring runs only where the kernel allows it (5.19 or later, not refused by a seccomp filter or `io_uring_disabled`), and a build with `-DPROVEN_LOOP_AUTO_URING_` makes every default loop of the suite a ring, which is how the event servers' and clients' tests are run on it. Not covered here: the kqueue path.
 
 ### `tests/test_unit_http_event` - the event-driven HTTP server
 
@@ -1553,6 +1555,7 @@ Intent: verify that the event-driven server sends the responses on an HTTP/3 con
 
 Sub-checks:
 
+- What had come of a less urgent response when a more urgent one ended is bounded. A lost datagram raises it with no fault in the order, so a batch over the bound is asked for again, three times in all.
 - The order, for responses given whole and written until refused: by urgency; one after another by stream when nothing was said; by turns when incremental, none left far behind, and one that comes late not given the line to itself; both kinds at one urgency by turns; a stream whose own window is shut holds up nobody.
 - Changed on the way: PRIORITY_UPDATE before the request, after it, and for a response that is wholly in the engine already; the handler's choice over all of them.
 - Responses given up: the one that waits for room is reset by the client, again and again, and the others still end.
@@ -1988,6 +1991,7 @@ Intent: verify `seek` / `tell` / `truncate` / `pread` / `pwrite` / `sync`, and t
 
 Sub-checks:
 
+- `proven_fs_dir_open` and `proven_fs_list` tell a missing directory, a file and one without permission apart.
 - `SEEK_SET` / `SEEK_CUR` / `SEEK_END` land where arithmetic says, and a read afterwards sees the right byte.
 - `pread` and `pwrite` do **not** move the file position - the whole point of positional I/O.
 - `pread` past the end is `PROVEN_ERR_EOF`, not a zero-byte success.
@@ -1996,7 +2000,7 @@ Sub-checks:
 - A FIFO seek is `PROVEN_ERR_UNSUPPORTED`, not `PROVEN_ERR_IO`: not being seekable is a property of a pipe, not a failure.
 - `proven_fs_write_file_durable` round-trips, preserves the target's permissions, and leaves no temp file behind.
 
-Failure tip: inspect `proven_fs_seek` and friends in `io/src/fs.c`, and the libc calls behind them in `platform/proven_sys_io.c`.
+Failure tip: inspect `proven_fs_seek` and friends in `fs/src/fs.c`, and the libc calls behind them in `platform/proven_sys_io.c`.
 
 ### `tests/test_unit_list` - intrusive list
 
@@ -2095,7 +2099,7 @@ Sub-checks:
 - Modifies mapped memory and syncs/unmaps it.
 - Reads the file back to verify the modification reached disk when mapping mode requires it.
 
-Failure tip: inspect `io/src/mmap.c` and `platform/proven_sys_fs.c`. Pay special attention to offset alignment, map length, file handle lifetime, and unmap ownership.
+Failure tip: inspect `io/src/mmap.c` and `fs/platform/proven_sys_fs.c`. Pay special attention to offset alignment, map length, file handle lifetime, and unmap ownership.
 
 ### `tests/test_unit_pool` - pool allocator
 
@@ -2476,6 +2480,7 @@ Intent: verify the internal segment calls of RFC-0018 S-3 over loopback: datagra
 
 Sub-checks:
 
+- A marked datagram on a socket with a DSCP carries both in its traffic class byte (Linux, both families, alone and in a batch).
 - The don't-fragment bit (RFC-0018 section 11): on Linux and Windows the call that sets it succeeds; on Linux the socket then reports `IP_PMTUDISC_PROBE`, and an IPv6 socket `IPV6_PMTUDISC_PROBE`; everywhere a datagram of 1,452 bytes still goes and arrives whole.
 - Refusals before anything is sent: a datagram size of 0; 65 datagrams; 65,508 bytes. Nothing to send is a success.
 - In four modes - the platform's way and the one-at-a-time way forced, each against a fresh receiver with GRO asked for and one without (with the one-at-a-time way forced, GRO is not granted): 1, 2, 44 and 45 datagrams of 1,452 bytes, 44 with a 300-byte last one, 1 with a 700-byte last one, 54 of 1,200 and 53 with a 1-byte last one, 64 of 60 and 63 with a 20-byte last one - every datagram received in order, its size and every byte as sent.
@@ -3301,7 +3306,7 @@ Sub-checks:
 - Two thousand names: no two alike.
 - Refusals: prefixes with a separator, a NUL, a staging name's end or too long, and on Windows what is no name there; a directory that is not there; each allocation failing in turn; nothing made and no memory kept.
 
-Failure tip: inspect the last section of `io/src/fs.c`.
+Failure tip: inspect the last section of `fs/src/fs.c`.
 
 ### `tests/test_unit_fs_dirh` - names under a directory handle
 
@@ -3317,7 +3322,7 @@ Sub-checks:
 - Times: set in seconds and nanoseconds and read back as the file system keeps them, one kept with `PROVEN_FS_TIME_KEEP`, an out-of-range nanosecond count refused; the link count of a hard-linked file; `proven_fs_final_name` ends with the name as stored.
 - The swap race: 4,000 rounds of another thread swapping a directory and a link at one name while this one opens under it; no open ever reaches the target.
 
-Failure tip: inspect the last section of `io/src/fs.c` (the name rule and the error mapping) and of `platform/proven_sys_fs.c` (the calls per platform).
+Failure tip: inspect the last section of `fs/src/fs.c` (the name rule and the error mapping) and of `fs/platform/proven_sys_fs.c` (the calls per platform).
 
 ### `tests/test_unit_fs_owner_only` - owner-only files
 
@@ -3331,7 +3336,7 @@ Sub-checks:
 - Narrowed: a widened file made owner-only (POSIX 0640 to 0600; Windows the DACL read back); a directory narrowed while the widened file inside keeps its permissions until narrowed itself; a missing path.
 - Windows: a file made by a plain create inside an owner-only directory inherits the two entries only. POSIX: a link at the name refused by the owner-only create and mkdir under a handle, and followed by the path check.
 
-Failure tip: inspect the owner-only section at the end of `io/src/fs.c` and `proven_sys_fs_*owner_only*` in `platform/proven_sys_fs.c` (`pv_owner_only_sd` and `pv_judge` on Windows).
+Failure tip: inspect the owner-only section at the end of `fs/src/fs.c` and `proven_sys_fs_*owner_only*` in `fs/platform/proven_sys_fs.c` (on Windows `pv_owner_only_sd` and `pv_judge` in `proven_sys_fs_win.c`).
 
 ### `tests/test_unit_fs_unnamed` - a file with no name, a file's time, processor time
 
@@ -3404,7 +3409,7 @@ Failure tip: inspect the operation named in the failing check in `fs/src/fs_ops.
 
 ### `tests/test_unit_proc` - child processes
 
-Intent: verify RFC-0080 phase 1 with the test's own executable as the child (`--child <mode>`). The pure rules on every system: the Windows command line by the C runtime's quoting (spaces, empty, quotes, backslashes before a quote and at the end, a quote in the program refused, the 32,766-unit limit), batch names (`.bat`/`.cmd` with case ignored, trailing dots and spaces), PATH entries (empty, `.`, relative and drive-relative skipped, quotes stripped), the environment merge (`Path` and `PATH` one name on Windows and two on POSIX, the hidden `=C:` entries kept, unset, clear, the last of two settings winning). Then: argv byte for byte (spaces, empty, quotes, backslashes, Hangul and an emoji, a tab); exit 7, and a signal told apart from an exit code (POSIX); 1 MB on stdout and stderr at once with no deadlock; caps keeping their bytes and dropping the rest; a 300 KB stdin round trip; stderr lines without `\n` or `\r\n`; `MERGE_OUT`; a read and a wait reaching their deadline; a second wait's same status; kill; a write to a gone child `PROVEN_ERR_EOF` with no `SIGPIPE`; close reaping (POSIX) and ending a running child; `NOT_FOUND`, `PERMISSION` (POSIX) and `INVALID_ARG` for bad input; `run`'s deadline and stop; `kill_tree` reaching a grandchild, and `UNSUPPORTED` without `NEW_GROUP`; a grandchild holding stdout after the child exits read about 2 s, then killed; env set and unset; cwd; a copy of the program in the current folder not found through the current folder, `.`, an empty or a relative PATH entry, but found on an absolute one; `./program` taken against cwd; on Windows a `.cmd` refused by its name, with a trailing dot, with a trailing space and through PATHEXT, and run through `cmd.exe /c` with `PROVEN_PROC_WIN_RAW_LINE`; no descriptor above 2 in the child although one without close-on-exec is open (glibc 2.34+), no inheritable event reaching it (Windows); and with `SIGCHLD` ignored, the lost status `PROVEN_ERR_INVALID_STATE` and no kill sent.
+Intent: verify RFC-0080 phase 1 with the test's own executable as the child (`--child <mode>`). The pure rules on every system: the Windows command line by the C runtime's quoting (spaces, empty, quotes, backslashes before a quote and at the end, a quote in the program refused, the 32,766-unit limit), batch names (`.bat`/`.cmd` with case ignored, trailing dots and spaces), PATH entries (empty, `.`, relative and drive-relative skipped, quotes stripped), the environment merge (`Path` and `PATH` one name on Windows and two on POSIX, the hidden `=C:` entries kept, unset, clear, the last of two settings winning). Then: argv byte for byte (spaces, empty, quotes, backslashes, Hangul and an emoji, a tab); exit 7, and a signal told apart from an exit code (POSIX); 1 MB on stdout and stderr at once with no deadlock; caps keeping their bytes and dropping the rest; a 300 KB stdin round trip; stderr lines without `\n` or `\r\n`; `MERGE_OUT`; a read and a wait reaching their deadline; a second wait's same status; kill; a write to a gone child `PROVEN_ERR_EOF` with no `SIGPIPE`; close reaping (POSIX) and ending a running child; `NOT_FOUND`, `PERMISSION` (POSIX) and `INVALID_ARG` for bad input; `run`'s deadline and stop; `kill_tree` reaching a grandchild, and `UNSUPPORTED` without `NEW_GROUP`; a grandchild holding stdout after the child exits read about 2 s, then killed; env set and unset; cwd; a copy of the program in the current folder not found through the current folder, `.`, an empty or a relative PATH entry, but found on an absolute one; `./program` taken against cwd; on Windows a `.cmd` refused by its name, with a trailing dot, with a trailing space and through PATHEXT, and run through `cmd.exe /c` with `PROVEN_PROC_WIN_RAW_LINE`; no descriptor above 2 in the child although one without close-on-exec is open (glibc 2.34+), no inheritable event reaching it (Windows); and with `SIGCHLD` ignored, the lost status `PROVEN_ERR_INVALID_STATE` and no kill sent. On Linux, a child that may not be killed (`kill` replaced by one that refuses): `run` answers TIMEOUT after 2 s, `close` returns, and the child still runs.
 
 Failure tip: inspect `proc/src/proc.c` (the rules, `run`) and `proc/platform/proven_sys_proc.c` (the system calls). A hang is the two pipes deadlocking or a wait without its deadline; the scratch folder is `test_unit_proc.d` in the run folder.
 
@@ -3413,6 +3418,12 @@ Failure tip: inspect `proc/src/proc.c` (the rules, `run`) and `proc/platform/pro
 Intent: verify a `readdir()` that fails mid-directory is reported with the last path component as the name and the directory's own depth (not its children's), and that a directory swapped for a symlink at the moment of descent is not followed out of the tree.
 
 Failure tip: inspect the readdir-failure branch of `proven_fs_walk_next` and the fd-relative, `O_NOFOLLOW` descent (`proven_sys_fs_dir_open_at`). Both defects were found by the standing audit and are pinned here against the same fault injection.
+
+### `tests/test_regression_fs_review_0090` - faults of fs/ found by the review of RFC-0090
+
+Intent: verify that an open that only looks (scope stat, canonical, sandbox, copy) does not wait on a FIFO, that a sandbox deny rule holds for a path made after it, that a refused scoped open truncates nothing, that creation under the owner-only rule is 0600 from birth, that a copy without memory keeps its destination, that a long non-ASCII name is written atomically, that opened files are close-on-exec, that a scope that follows links finds names under a linked directory, and that a subtree watch covers more directories than descriptors.
+
+Failure tip: each section names its finding. A run ended by SIGALRM hung in the call of its section; look in `fs/src/fs_scope.c`, `fs/src/fs.c`, `fs/src/fs_ops.c` and `fs/platform/proven_sys_fs_watch.c`; on Windows also `fs/platform/proven_sys_fs_win.c`.
 
 ### `tests/test_contract_protected_destination` - one rule, every door
 
@@ -3429,7 +3440,7 @@ Note: the list of doors is the point. This test exists because the rule was true
 
 Skipped as root (file modes refuse root nothing) and on a filesystem that does not honour a `0444` chmod, each with its reason printed.
 
-Failure tip: inspect `internal_refuse_if_protected` in `io/src/fs.c` and its call sites. Adding a public function that replaces a file means adding a door here.
+Failure tip: inspect `internal_refuse_if_protected` in `fs/src/fs.c` and its call sites. Adding a public function that replaces a file means adding a door here.
 
 ### `tests/test_regression_fs_backslash_parent` - a backslash in a POSIX filename is not a separator (RFC-0008 H-003)
 
@@ -3446,7 +3457,7 @@ Note: POSIX-only; compiles to a skip on Windows, where a backslash *is* a separa
 
 What it does not prove: the Windows path rules - drive roots, UNC shares, extended-length paths - have no result here. `proven_fs_is_absolute` is deliberately left accepting Windows spellings everywhere; it classifies a path that may have come from elsewhere rather than resolving one on this machine.
 
-Failure tip: inspect `internal_is_separator` and `internal_parent_dir` in `io/src/fs.c`.
+Failure tip: inspect `internal_is_separator` and `internal_parent_dir` in `fs/src/fs.c`.
 
 ### `tests/test_regression_job_seq_wrap` - queue sequence comparison at the sign boundary (RFC-0008 H-004)
 
@@ -3481,7 +3492,7 @@ Note: POSIX-only; compiles to a skip on Windows, whose confidentiality story is 
 
 What it does not prove: nothing here addresses a hostile writer in the directory, readers who already held the old file open, ACL preservation, or secure erasure.
 
-Failure tip: inspect `internal_write_file_atomic` and `proven_fs_copy` in `io/src/fs.c`, and the private-create flag in `platform/proven_sys_fs.c`.
+Failure tip: inspect `internal_write_file_atomic` and `proven_fs_copy` in `fs/src/fs.c`, and the private-create flag in `fs/platform/proven_sys_fs.c`.
 
 ### `tests/test_regression_fs_perms_and_types` - filesystem permissions and entry types
 
@@ -3497,7 +3508,7 @@ Sub-checks:
 
 Note: POSIX-only; compiles to a skip on Windows. The `close()`-failure defect from the same audit cannot be provoked without an `LD_PRELOAD`, so it is pinned by the `[[nodiscard]]` on `proven_fs_close` instead - the compiler now refuses to let a write path ignore it.
 
-Failure tip: inspect `proven_fs_copy` and `internal_write_file_atomic` in `io/src/fs.c`, the `is_regular` mapping in `platform/proven_sys_fs.c`, and `proven_mmap_sync`.
+Failure tip: inspect `proven_fs_copy` and `internal_write_file_atomic` in `fs/src/fs.c`, the `is_regular` mapping in `fs/platform/proven_sys_fs.c`, and `proven_mmap_sync`.
 
 ### `tests/test_contract_allocator_trait` - the trait means the same thing for every allocator
 
@@ -3559,7 +3570,7 @@ Sub-checks:
 - Verifies `proven_fs_read_all_bounded` reads a file of exactly `max_bytes`, refuses one byte more with `PROVEN_ERR_OUT_OF_BOUNDS` without allocating a buffer, reads an empty file under a bound of 0, and - on POSIX - refuses `/dev/zero` at a 4096-byte bound without the buffer growing past it and `/proc/self/status` under a 1-byte bound (RFC-0009 S-003).
 - Verifies an invalid allocator and a missing path are rejected as values.
 
-Failure tip: `proven_fs_size` reports 0 for anything that is not a regular file, so the reported size may only seed the read capacity - never bound the read. Inspect `internal_slurp_path` and `internal_read_to_eof` in `io/src/fs.c`.
+Failure tip: `proven_fs_size` reports 0 for anything that is not a regular file, so the reported size may only seed the read capacity - never bound the read. Inspect `internal_slurp_path` and `internal_read_to_eof` in `fs/src/fs.c`.
 
 ### `tests/test_regression_fs_staging_names` - random staging names
 
@@ -3573,7 +3584,7 @@ Sub-checks:
 - Afterwards exactly the 72 planted names have the staging shape: no write left its own.
 - A write into a missing directory is `PROVEN_ERR_NOT_FOUND` at once, not retried.
 
-Failure tip: inspect `internal_write_file_atomic` and `internal_tmp_bits` in `io/src/fs.c`. A failure past the planted names means the suffix is predictable again; a higher staging count means a rename or cleanup path lost its temp file.
+Failure tip: inspect `internal_write_file_atomic` and `internal_tmp_bits` in `fs/src/fs.c`. A failure past the planted names means the suffix is predictable again; a higher staging count means a rename or cleanup path lost its temp file.
 
 ### `tests/test_regression_fs_refusal_codes` - refusal codes for directory, mode, link and lock calls
 
@@ -3590,7 +3601,7 @@ Sub-checks:
 - `proven_fs_mkdir_all` creates four missing levels in one call, is `PROVEN_OK` when repeated, creates one level under an existing parent, accepts a trailing and a doubled separator and `.`, answers `PROVEN_ERR_EXISTS` for a file at the last name or in the middle of the path and leaves the file a file, and answers `PROVEN_ERR_INVALID_ARG` for the empty path.
 - `proven_fs_mkdir_all` with an absolute path creates two missing levels and is `PROVEN_OK` when repeated; the root (`/`, or the drive root on Windows) is `PROVEN_OK`. On Windows an extended-length `\\?\` path and a UNC path through the drive's administrative share are created too; the UNC case is skipped with a reason where that share cannot be reached.
 
-Failure tip: inspect `path_refusal` and the `*_checked` functions in `platform/proven_sys_fs.c`, then `internal_err_from_refusal` and `proven_fs_mkdir_all` in `io/src/fs.c`. `PROVEN_ERR_IO` where a reason is expected means the platform reason was dropped; `PROVEN_OK` over a file means `proven_fs_mkdir_all` stopped asking what is there.
+Failure tip: inspect `path_refusal` and the `*_checked` functions in `fs/platform/proven_sys_fs.c`, then `internal_err_from_refusal` and `proven_fs_mkdir_all` in `fs/src/fs.c`. `PROVEN_ERR_IO` where a reason is expected means the platform reason was dropped; `PROVEN_OK` over a file means `proven_fs_mkdir_all` stopped asking what is there.
 
 ### `tests/test_regression_platform_text` - platform text: environment values and directory names
 
@@ -3605,7 +3616,7 @@ Sub-checks:
 - `proven_fs_walk_next` reports the bad entry once, naming the directory it is in, and goes on.
 - The directory part is skipped, and says so, where the filesystem refuses such a name.
 
-Failure tip: inspect `platform/proven_sys_env.c`, `proven_env_get` in `src/proven/env.c`, `proven_sys_fs_dir_step`, and `internal_dir_step_text` and the walk in `io/src/fs.c`. A `U+FFFD` or raw bytes coming back as `PROVEN_OK` is the defect.
+Failure tip: inspect `platform/proven_sys_env.c`, `proven_env_get` in `src/proven/env.c`, `proven_sys_fs_dir_step`, and `internal_dir_step_text` and the walk in `fs/src/fs.c`. A `U+FFFD` or raw bytes coming back as `PROVEN_OK` is the defect.
 
 ### `tests/test_regression_scanner_rollback` - scanner rollback after a failed scan
 
@@ -3956,6 +3967,7 @@ a slot count drifts or a producer stalls.
 - `tests/test_contract_sort_alignment`
 - `tests/test_contract_allocator_trait`
 - `tests/test_regression_fs_walk_errors`
+- `tests/test_regression_fs_review_0090`
 - `tests/test_unit_random`
 - `tests/test_unit_rng`
 - `tests/test_unit_map_keyed`
@@ -3995,7 +4007,7 @@ Sub-checks:
 - Opens a file with append-plus-create, writes through the returned handle, and confirms POSIX append mode keeps write intent explicit.
 - Confirms append plus truncation is rejected as `PROVEN_ERR_INVALID_ARG`.
 
-Failure tip: inspect `src/proven/array.c`, `src/proven/map.c`, `io/src/fs.c`, and `platform/proven_sys_fs.c`. If a corrupted struct reaches an allocator callback or append behaves like read-only open, the public contract guard is missing.
+Failure tip: inspect `src/proven/array.c`, `src/proven/map.c`, `fs/src/fs.c`, and `fs/platform/proven_sys_fs.c`. If a corrupted struct reaches an allocator callback or append behaves like read-only open, the public contract guard is missing.
 
 ### 34a. `tests/test_contract_map_hardening` - map borrowed-key hardening
 

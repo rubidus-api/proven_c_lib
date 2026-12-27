@@ -137,6 +137,37 @@ static bool cb_pred(rxc_t *c, cbuild_t *b, int which, bool neg) {
     return neg ? cb_add(c, b, 128, 0x10FFFF) : true;
 }
 
+/* r[i] down to its place in the heap of the first n, largest `lo` on top. */
+static void range_sift(rx_range_t *r, proven_size_t i, proven_size_t n) {
+    const rx_range_t v = r[i];
+    for (proven_size_t k; (k = 2 * i + 1) < n; i = k) {
+        if (k + 1 < n && r[k + 1].lo > r[k].lo) ++k;
+        if (r[k].lo <= v.lo) break;
+        r[i] = r[k];
+    }
+    r[i] = v;
+}
+
+/* By lo. A short class by insertion; a long one, whose order the pattern's writer chooses, by heap. */
+static void range_sort(rx_range_t *r, proven_size_t n) {
+    if (n > 32) {
+        for (proven_size_t i = n / 2; i-- > 0;) range_sift(r, i, n);
+        for (proven_size_t end = n - 1; end > 0; --end) {
+            const rx_range_t t = r[0];
+            r[0] = r[end];
+            r[end] = t;
+            range_sift(r, 0, end);
+        }
+        return;
+    }
+    for (proven_size_t k = 1; k < n; ++k) {
+        const rx_range_t v = r[k];
+        proven_size_t j = k;
+        while (j > 0 && r[j - 1].lo > v.lo) { r[j] = r[j - 1]; --j; }
+        r[j] = v;
+    }
+}
+
 /* The class as built (ASCII letters folded when case is ignored), stored; its number in *out. */
 static bool cb_end(rxc_t *c, cbuild_t *b, bool negated, proven_u32 *out) {
     if (c->flags & PROVEN_REGEX_ICASE) {
@@ -149,12 +180,7 @@ static bool cb_end(rxc_t *c, cbuild_t *b, bool negated, proven_u32 *out) {
     }
     proven_size_t n = c->ntmp - b->base;
     rx_range_t   *r = n ? c->tmp + b->base : NULL;
-    for (proven_size_t k = 1; k < n; ++k) { /* insertion sort by lo; classes are short */
-        rx_range_t v = r[k];
-        proven_size_t j = k;
-        while (j > 0 && r[j - 1].lo > v.lo) { r[j] = r[j - 1]; --j; }
-        r[j] = v;
-    }
+    range_sort(r, n);
     proven_size_t m = 0;
     for (proven_size_t k = 0; k < n; ++k) {
         if (m > 0 && r[k].lo <= r[m - 1].hi + 1) {

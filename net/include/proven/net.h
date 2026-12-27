@@ -411,6 +411,8 @@ typedef struct {
             proven_u8 family;
             proven_u8 dscp;
         } dscp_flows[PROVEN_NET_UDP_DSCP_MAX];
+#else
+        proven_u8 dscp;
 #endif
     } internal;
 } proven_net_udp_t;
@@ -509,7 +511,8 @@ proven_err_t proven_net_udp_set_buffers(proven_net_udp_t *udp, proven_size_t sen
  * @brief Set the DSCP mark (0..63) for outgoing datagrams, preserving ECN bits on POSIX.
  *
  * On POSIX (`IP_TOS` / `IPV6_TCLASS`), `dest` is ignored and the mark applies to the socket;
- * `*got` receives `dscp`. On Windows, Winsock ignores `IP_TOS`, so the call uses qWAVE
+ * `*got` receives `dscp`. A datagram the library sends with an ECN mark (HTTP/3) carries both.
+ * On Windows, Winsock ignores `IP_TOS`, so the call uses qWAVE
  * (`qwave.dll`, loaded lazily at first use) per routable unicast destination `dest`. Without
  * elevated rights for an arbitrary mark, Windows falls back to the nearest traffic type
  * (0, 8, 40, or 56; the lower value on a tie) and reports the applied mark in `*got`. Up to

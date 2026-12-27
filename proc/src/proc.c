@@ -629,7 +629,8 @@ proven_err_t proven_proc_run(proven_allocator_t alloc, const proven_proc_spec_t 
     }
     if (res->stopped || res->timed_out || !exited || !streams_done) (void)proven_proc_kill_tree(p);
     if (in_open) (void)proven_proc_close_in(p);
-    e = fatal != PROVEN_OK ? fatal : proven_proc_wait(p, PROVEN_PROC_NO_DEADLINE, &res->status);
+    e = fatal != PROVEN_OK ? fatal : proven_sys_proc_settle(p->sys);
+    if (e == PROVEN_OK) e = proven_proc_wait(p, PROVEN_PROC_NO_DEADLINE, &res->status);
     if (lines.line && lines.line_n > 0 && opts->on_err_line) pp_line_emit(&lines);
     pp_free(alloc, lines.line);
     proven_proc_close(p);

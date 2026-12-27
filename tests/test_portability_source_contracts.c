@@ -106,29 +106,31 @@ static int require_header_dir_in_manifest(const char *dir_path) {
 
 int main(void) {
     char *fs = read_text_file("fs/platform/proven_sys_fs.c");
-    require(contains(fs, "if (!w) return (proven_sys_dir_handle_t){ .internal = NULL };"), "Windows directory open checks the wide path before CreateFileW");
-    require(contains(fs, "if (!wd)"), "Windows directory open checks win_dir allocation before dereference");
-    require(contains(fs, "q - 116444736000000000LL"), "Windows FILETIME conversion uses the Unix epoch delta");
-    require(contains(fs, "if (r < 0) { r += 10000000LL; s -= 1; }"), "Windows FILETIME conversion floors a pre-1970 time, nanoseconds kept positive");
+    char *fs_win = read_text_file("fs/platform/proven_sys_fs_win.c");
+    require(contains(fs_win, "if (!w) return (proven_sys_dir_handle_t){ .internal = NULL };"), "Windows directory open checks the wide path before CreateFileW");
+    require(contains(fs_win, "if (!wd)"), "Windows directory open checks win_dir allocation before dereference");
+    require(contains(fs_win, "q - 116444736000000000LL"), "Windows FILETIME conversion uses the Unix epoch delta");
+    require(contains(fs_win, "if (r < 0) { r += 10000000LL; s -= 1; }"), "Windows FILETIME conversion floors a pre-1970 time, nanoseconds kept positive");
     require(contains(fs, "off_t mmap_offset"), "POSIX mmap stores offset in an off_t temporary");
     require(contains(fs, "(size_t)mmap_offset != offset"), "POSIX mmap rejects size_t to off_t truncation");
-    require(contains(fs, "FILE_APPEND_DATA"), "Windows append opens with FILE_APPEND_DATA");
+    require(contains(fs_win, "FILE_APPEND_DATA"), "Windows append opens with FILE_APPEND_DATA");
     /* Found by the first native Windows run of the full suite (B-035, 2026-09-30). Linux never
      * compiles these branches, so their shape is pinned here. */
-    require(contains(fs, "success = RemoveDirectoryW(wpath) != 0;"),
+    require(contains(fs_win, "success = RemoveDirectoryW(wpath) != 0;"),
             "Windows remove deletes an empty directory, as POSIX remove() does");
-    require(contains(fs, "err == ERROR_BROKEN_PIPE"),
+    require(contains(fs_win, "err == ERROR_BROKEN_PIPE"),
             "Windows file read maps a closed pipe writer to EOF");
     /* readdir() returns NULL for BOTH "the directory ended" and "the read failed", and
      * only errno tells them apart - so it must be cleared first. A listing cut short by
      * a failing disk or a vanished NFS mount used to look exactly like a complete one,
      * which is how a backup silently skips files. There is no way to provoke a readdir
      * failure from a test on a healthy host, so the contract lives here, in the source. */
-    require(contains(fs, "int proven_sys_fs_dir_step"), "the PAL directory walk can report failure, not just end-of-directory");
+    require(contains(fs, "int proven_sys_fs_dir_step") && contains(fs_win, "int proven_sys_fs_dir_step"), "the PAL directory walk can report failure, not just end-of-directory");
     require(contains(fs, "errno = 0;"), "POSIX dir_step clears errno so a NULL readdir can be told apart from a failure");
     require(contains(fs, "return (errno != 0) ? -1 : 0;"), "POSIX dir_step reports a readdir failure as failure");
-    require(contains(fs, "ERROR_NO_MORE_FILES"), "Windows dir_step tells a finished directory apart from a failed one");
-    require(!contains(fs, "SetFilePointer(h, 0, NULL, FILE_END)"), "Windows append does not emulate O_APPEND with a one-time seek");
+    require(contains(fs_win, "ERROR_NO_MORE_FILES"), "Windows dir_step tells a finished directory apart from a failed one");
+    require(!contains(fs_win, "SetFilePointer(h, 0, NULL, FILE_END)"), "Windows append does not emulate O_APPEND with a one-time seek");
+    free(fs_win);
     free(fs);
 
     char *fs_c = read_text_file("fs/src/fs.c");
@@ -389,8 +391,8 @@ int main(void) {
      * compile for both Windows targets (./nob cross), and they say what they must say.
      * Neither is a runtime result and neither is offered as one.
      */
-    char *pal_fs = read_text_file("fs/platform/proven_sys_fs.c");
-    require(pal_fs != NULL, "fs/platform/proven_sys_fs.c must be readable");
+    char *pal_fs = read_text_file("fs/platform/proven_sys_fs_win.c");
+    require(pal_fs != NULL, "fs/platform/proven_sys_fs_win.c must be readable");
     require(!contains(pal_fs, "MoveFileW("),
             "H-005: the Windows rename must not use MoveFileW, which fails when the destination exists - so the second atomic write to any name failed");
     require(contains(pal_fs, "MoveFileExW(wsrc, wdest, MOVEFILE_REPLACE_EXISTING)"),

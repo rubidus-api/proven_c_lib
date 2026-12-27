@@ -28,6 +28,9 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -485,6 +488,51 @@ static void test_primitives(void) {
 #endif
 }
 
+#if defined(__linux__)
+static void pt_pid_line(void *ctx, proven_u8str_view_t line) {
+    long long v = 0;
+    for (proven_size_t i = 0; i < line.size && line.ptr[i] >= '0' && line.ptr[i] <= '9'; ++i) v = v * 10 + (line.ptr[i] - '0');
+    if (v > 0) *(long long *)ctx = v;
+}
+/* A child this process may not kill (a set-uid program that changed its user), played by refusing kill. */
+static bool g_no_kill;
+int kill(pid_t pid, int sig) {
+    if (g_no_kill) { errno = EPERM; return -1; }
+    return (int)syscall(SYS_kill, pid, sig);
+}
+
+static void test_not_ours_to_kill(void) {
+    PROVEN_TEST_SECTION("a child that may not be killed", "It is waited for 2 s and left: run answers TIMEOUT, close returns.",
+                        "Inspect proven_sys_proc_settle in proc/platform/proven_sys_proc.c.");
+    const char *sl[] = { "/bin/sh", "-c", "echo $$ >&2; exec sleep 60", NULL };
+    proven_proc_spec_t s = { .argv = sl, .err = PROVEN_PROC_STDIO_PIPE };
+    long long pid = 0;
+    proven_proc_run_result_t r;
+    const proven_proc_run_opts_t o = { .until = proven_proc_deadline_in(500), .err_cap = 100, .on_err_line = pt_pid_line, .line_ctx = &pid };
+    int status;
+    g_no_kill = true;
+    proven_time_t t0 = proven_time_monotonic_now();
+    proven_err_t e = proven_proc_run(g_heap, &s, &o, &r);
+    proven_time_t took = proven_time_monotonic_now() - t0;
+    g_no_kill = false;
+    PROVEN_TEST_ASSERT(pid > 0 && kill((pid_t)pid, SIGKILL) == 0 && waitpid((pid_t)pid, &status, 0) == (pid_t)pid, "it was left running", "");
+    PROVEN_TEST_ASSERT(e == PROVEN_ERR_TIMEOUT && took >= 2000 * 1000000LL && took < 20000 * 1000000LL, "run gives it up, once", "");
+
+    const char *q[] = { "/bin/sleep", "60", NULL };
+    proven_proc_spec_t s2 = { .argv = q };
+    proven_proc_t *p;
+    PROVEN_TEST_ASSERT(proven_proc_spawn(g_heap, &s2, &p) == PROVEN_OK, "spawn", "");
+    const pid_t id = (pid_t)proven_proc_id(p);
+    g_no_kill = true;
+    t0 = proven_time_monotonic_now();
+    proven_proc_close(p);
+    took = proven_time_monotonic_now() - t0;
+    g_no_kill = false;
+    PROVEN_TEST_ASSERT(kill(id, SIGKILL) == 0 && waitpid(id, &status, 0) == id, "close leaves it running", "");
+    PROVEN_TEST_ASSERT(took < 20000 * 1000000LL, "and returns", "");
+}
+#endif
+
 static void test_deadline_stop_tree(void) {
     PROVEN_TEST_SECTION("deadline, stop, the tree", "run's deadline and stop kill the tree; kill_tree reaches a grandchild; pipes held after the exit.",
                         "Inspect proven_proc_run and proven_sys_proc_kill.");
@@ -725,6 +773,9 @@ int main(int argc, char **argv) {
     test_streams();
     test_primitives();
     test_deadline_stop_tree();
+#if defined(__linux__)
+    test_not_ours_to_kill();
+#endif
     test_env_cwd_path();
     test_no_leaks();
 

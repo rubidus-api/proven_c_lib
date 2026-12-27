@@ -1060,9 +1060,11 @@ proven_err_t proven_net_udp_set_dscp(proven_net_udp_t *udp, proven_u8 dscp,
     return PROVEN_OK;
 #else
     (void)dest;
-    return internal_err_from_reason(
+    const proven_sys_net_result_t r =
         proven_sys_net_udp_set_dscp_posix((proven_sys_socket_t)udp->internal.handle,
-                                          internal_udp_sys_family(udp), dscp, got));
+                                          internal_udp_sys_family(udp), dscp, got);
+    if (r == PROVEN_SYS_NET_OK) udp->internal.dscp = dscp;      /* a marked send carries it: see send_marked_ */
+    return internal_err_from_reason(r);
 #endif
 }
 
@@ -1147,7 +1149,11 @@ proven_err_t proven_net_udp_send_marked_(proven_net_udp_t *udp, proven_net_addr_
     if (!udp->internal.open) return PROVEN_ERR_INVALID_STATE;
     proven_sys_net_addr_t sys;
     internal_addr_to_sys(&to, &sys);
-    const proven_sys_net_result_t r = proven_sys_net_send_segments((proven_sys_socket_t)udp->internal.handle, data.ptr, data.size, seg, &sys, ecn, sent);
+    proven_u8 tos = ecn & 3;
+#if !defined(_WIN32) && !defined(_WIN64)
+    if (tos) tos |= (proven_u8)(udp->internal.dscp << 2);       /* the control message replaces the whole byte */
+#endif
+    const proven_sys_net_result_t r = proven_sys_net_send_segments((proven_sys_socket_t)udp->internal.handle, data.ptr, data.size, seg, &sys, tos, sent);
     return r == PROVEN_SYS_NET_WOULD_BLOCK ? PROVEN_ERR_TIMEOUT : internal_err_from_reason(r);
 }
 

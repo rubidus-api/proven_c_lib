@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/fs.h"
-#include "../platform/proven_sys_fs.h"
+#include "fs_internal.h"
 #include "../../platform/proven_sys_io.h"
 #include "proven/array.h"
 #include "proven/algorithm.h"
@@ -26,23 +26,9 @@ static bool view_has_nul(proven_u8str_view_t view) {
 }
 
 static proven_internal_result_cstr_t internal_view_to_cstr(proven_allocator_t scratch, proven_u8str_view_t view) {
-    if (!proven_alloc_is_valid(scratch)) return (proven_internal_result_cstr_t){.err = PROVEN_ERR_INVALID_ARG};
-    if (view.size == 0) return (proven_internal_result_cstr_t){.err = PROVEN_ERR_INVALID_ARG};
-    if (view_has_nul(view)) return (proven_internal_result_cstr_t){.err = PROVEN_ERR_INVALID_ARG};
-    proven_size_t cap;
-    if (PROVEN_CKD_ADD(&cap, view.size, 1)) return (proven_internal_result_cstr_t){.err = PROVEN_ERR_OVERFLOW};
-    proven_result_mem_mut_t m_res = scratch.alloc_fn(scratch.ctx, cap, 1);
-    if (!proven_is_ok(m_res.err)) return (proven_internal_result_cstr_t){.err = m_res.err};
-    char *buf = (char *)m_res.value.ptr;
-    for (proven_size_t i = 0; i < view.size; ++i) buf[i] = (char)view.ptr[i];
-    buf[view.size] = '\0';
-    return (proven_internal_result_cstr_t){.err = PROVEN_OK, .value = buf};
-}
-
-static void internal_cstr_free(proven_allocator_t scratch, char *buf) {
-    if (buf && proven_alloc_is_valid(scratch)) {
-        scratch.free_fn(scratch.ctx, buf);
-    }
+    proven_internal_result_cstr_t r = {0};
+    r.err = fsi_cstr(scratch, view, &r.value);
+    return r;
 }
 
 /* The public PROVEN_FS_OWNER_ONLY (1 << 6) is the PAL's PROVEN_SYS_FS_OWNER_ONLY (1 << 7): bit 6 is the
@@ -72,18 +58,18 @@ static proven_result_file_t internal_fs_open_with(proven_allocator_t scratch, pr
     const int supported_flags = PROVEN_FS_READ | PROVEN_FS_WRITE | PROVEN_FS_APPEND | PROVEN_FS_CREATE | PROVEN_FS_TRUNC | PROVEN_FS_CREATE_NEW | PROVEN_FS_OWNER_ONLY;
     if ((pal_flags & ~supported_flags) ||
         ((pal_flags & PROVEN_FS_OWNER_ONLY) && !(pal_flags & (PROVEN_FS_CREATE | PROVEN_FS_CREATE_NEW)))) {
-        internal_cstr_free(scratch, path_buf);
+        fsi_cstr_free(scratch, path_buf);
         res.err = PROVEN_ERR_INVALID_ARG;
         return res;
     }
     pal_flags = internal_owner_only_flag(pal_flags);
     if ((pal_flags & PROVEN_FS_APPEND) && (pal_flags & PROVEN_FS_TRUNC)) {
-        internal_cstr_free(scratch, path_buf);
+        fsi_cstr_free(scratch, path_buf);
         res.err = PROVEN_ERR_INVALID_ARG;
         return res;
     }
     if ((pal_flags & PROVEN_FS_TRUNC) && !(pal_flags & (PROVEN_FS_WRITE | PROVEN_FS_APPEND))) {
-        internal_cstr_free(scratch, path_buf);
+        fsi_cstr_free(scratch, path_buf);
         res.err = PROVEN_ERR_INVALID_ARG;
         return res;
     }
@@ -94,7 +80,7 @@ static proven_result_file_t internal_fs_open_with(proven_allocator_t scratch, pr
 
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
     proven_sys_file_handle_t sh = proven_sys_fs_open_checked(path_buf, pal_flags | extra_pal_flags, &why);
-    internal_cstr_free(scratch, path_buf);
+    fsi_cstr_free(scratch, path_buf);
 
     /* "It went wrong" is not an answer a caller can act on. These four are: the name is not
      * there, the caller may not, something else holds it right now, or an exclusive create
@@ -353,13 +339,13 @@ static proven_err_t internal_rename_raw(proven_allocator_t scratch, proven_u8str
 
     proven_internal_result_cstr_t d_res = internal_view_to_cstr(scratch, dest);
     if (!proven_is_ok(d_res.err)) {
-        internal_cstr_free(scratch, s_res.value);
+        fsi_cstr_free(scratch, s_res.value);
         return d_res.err;
     }
 
     proven_sys_fs_rename_result_t kind = proven_sys_fs_rename_checked(s_res.value, d_res.value);
-    internal_cstr_free(scratch, s_res.value);
-    internal_cstr_free(scratch, d_res.value);
+    fsi_cstr_free(scratch, s_res.value);
+    fsi_cstr_free(scratch, d_res.value);
     /* "No" is not one answer. A caller who is told PROVEN_ERR_IO cannot tell a protected
      * destination from a broken disk, so it cannot ask the user about the first or retry
      * the second - and on Windows a read-only destination is a refusal a caller runs into
@@ -394,7 +380,7 @@ proven_err_t proven_fs_remove(proven_allocator_t scratch, proven_u8str_view_t pa
     if (!proven_is_ok(p_res.err)) return p_res.err;
 
     proven_sys_fs_open_result_t why = proven_sys_fs_remove_checked(p_res.value);
-    internal_cstr_free(scratch, p_res.value);
+    fsi_cstr_free(scratch, p_res.value);
 
     /*
      * Removing is NOT covered by the protected-destination rule above, and that is
@@ -440,7 +426,7 @@ proven_err_t proven_fs_mkdir(proven_allocator_t scratch, proven_u8str_view_t pat
     if (!proven_is_ok(p_res.err)) return p_res.err;
 
     proven_sys_fs_open_result_t why = proven_sys_fs_mkdir_checked(p_res.value);
-    internal_cstr_free(scratch, p_res.value);
+    fsi_cstr_free(scratch, p_res.value);
     return internal_err_from_refusal(why);
 }
 
@@ -499,7 +485,7 @@ proven_err_t proven_fs_rmdir(proven_allocator_t scratch, proven_u8str_view_t pat
     if (!proven_is_ok(p_res.err)) return p_res.err;
 
     proven_sys_fs_open_result_t why = proven_sys_fs_rmdir_checked(p_res.value);
-    internal_cstr_free(scratch, p_res.value);
+    fsi_cstr_free(scratch, p_res.value);
     return internal_err_from_refusal(why);
 }
 
@@ -562,13 +548,22 @@ proven_err_t proven_fs_copy(proven_allocator_t temp_alloc, proven_u8str_view_t s
      * are not something this library can revoke.
      */
     proven_fs_stat_t src_stat = {0};
-    bool have_src_perms = proven_is_ok(proven_fs_stat(temp_alloc, src, &src_stat)) &&
+    bool have_src_perms = proven_is_ok(proven_fs_fstat(r_res.value, &src_stat)) &&
                           src_stat.type == PROVEN_FS_TYPE_FILE;
+
+    /* The buffer first: after the open below, the destination's old bytes are gone. */
+    proven_size_t buf_size = 4096 * 16;
+    proven_result_mem_mut_t m_res = temp_alloc.alloc_fn(temp_alloc.ctx, buf_size, 8);
+    if (!proven_is_ok(m_res.err)) {
+        (void)proven_fs_close(r_res.value);
+        return m_res.err;
+    }
 
     proven_result_file_t w_res = internal_fs_open_with(temp_alloc, dest,
         (proven_fs_mode_t)(PROVEN_FS_WRITE | PROVEN_FS_CREATE | PROVEN_FS_TRUNC),
         have_src_perms ? PROVEN_SYS_FS_PRIVATE : 0);
     if (!proven_is_ok(w_res.err)) {
+        temp_alloc.free_fn(temp_alloc.ctx, m_res.value.ptr);
         (void)proven_fs_close(r_res.value);
         return w_res.err;
     }
@@ -583,24 +578,23 @@ proven_err_t proven_fs_copy(proven_allocator_t temp_alloc, proven_u8str_view_t s
      * 0600 and setting the real mode at the end means the contents are never visible under
      * a wider mode than the original had, not even briefly, AND the file stays writable
      * while we are writing it.
+     *
+     * Through the handle, and for a regular file only: the destination may be a device or a FIFO
+     * (/dev/null), whose mode is not this copy's to change.
      */
-    if (have_src_perms) {
+    proven_fs_stat_t dest_stat = {0};
+    const bool carry_mode = have_src_perms && proven_is_ok(proven_fs_fstat(w_res.value, &dest_stat)) &&
+                            dest_stat.type == PROVEN_FS_TYPE_FILE;
+    if (carry_mode) {
         /* An EXISTING destination was not created by the open above, so it still carries
          * its old mode and still needs narrowing here. */
-        proven_err_t merr = proven_fs_chmod(temp_alloc, dest, (proven_fs_perms_t)0600u);
+        proven_err_t merr = proven_fs_fchmod(w_res.value, (proven_fs_perms_t)0600u);
         if (!proven_is_ok(merr) && merr != PROVEN_ERR_UNSUPPORTED) {
+            temp_alloc.free_fn(temp_alloc.ctx, m_res.value.ptr);
             (void)proven_fs_close(r_res.value);
             (void)proven_fs_close(w_res.value);
             return merr;
         }
-    }
-
-    proven_size_t buf_size = 4096 * 16;
-    proven_result_mem_mut_t m_res = temp_alloc.alloc_fn(temp_alloc.ctx, buf_size, 8);
-    if (!proven_is_ok(m_res.err)) {
-        (void)proven_fs_close(r_res.value);
-        (void)proven_fs_close(w_res.value);
-        return m_res.err;
     }
 
     proven_err_t final_err = PROVEN_OK;
@@ -623,6 +617,12 @@ proven_err_t proven_fs_copy(proven_allocator_t temp_alloc, proven_u8str_view_t s
 
     temp_alloc.free_fn(temp_alloc.ctx, m_res.value.ptr);
     (void)proven_fs_close(r_res.value);   /* a read close cannot lose data */
+
+    /* The real mode goes on now that the bytes are all in. */
+    if (proven_is_ok(final_err) && carry_mode) {
+        proven_err_t merr = proven_fs_fchmod(w_res.value, src_stat.perms);
+        if (!proven_is_ok(merr) && merr != PROVEN_ERR_UNSUPPORTED) final_err = merr;
+    }
     {
         /* The destination close CAN: on NFS or over quota this is where the failure
          * appears, and a copy that reports success with a truncated destination is
@@ -631,11 +631,6 @@ proven_err_t proven_fs_copy(proven_allocator_t temp_alloc, proven_u8str_view_t s
         if (proven_is_ok(final_err) && !proven_is_ok(cerr)) final_err = cerr;
     }
 
-    /* The real mode goes on now that the bytes are all in and the fd is closed. */
-    if (proven_is_ok(final_err) && have_src_perms) {
-        proven_err_t merr = proven_fs_chmod(temp_alloc, dest, src_stat.perms);
-        if (!proven_is_ok(merr) && merr != PROVEN_ERR_UNSUPPORTED) final_err = merr;
-    }
     return final_err;
 }
 
@@ -687,11 +682,12 @@ proven_result_array_t proven_fs_list(proven_allocator_t alloc, proven_u8str_view
         return res;
     }
 
-    proven_sys_dir_handle_t dh = proven_sys_fs_dir_open(p_res.value);
-    internal_cstr_free(alloc, p_res.value);
+    proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_ERROR;
+    proven_sys_dir_handle_t dh = proven_sys_fs_dir_open(p_res.value, &why);
+    fsi_cstr_free(alloc, p_res.value);
 
     if (!dh.internal) {
-        res.err = PROVEN_ERR_IO;
+        res.err = fsi_err(why);
         return res;
     }
 
@@ -1196,7 +1192,8 @@ static proven_err_t internal_write_file_atomic(proven_allocator_t scratch, prove
     }
     proven_size_t name_len = path.size - name_start;
     if (name_len + INTERNAL_TMP_SUFFIX_LEN > INTERNAL_NAME_MAX) {
-        stem = name_start + (INTERNAL_NAME_MAX - INTERNAL_TMP_SUFFIX_LEN);
+        stem = name_start + fsi_cut_utf8((proven_u8str_view_t){ .ptr = path.ptr + name_start, .size = name_len },
+                                         INTERNAL_NAME_MAX - INTERNAL_TMP_SUFFIX_LEN);
     }
 
     proven_size_t tmp_cap;
@@ -1398,11 +1395,12 @@ proven_result_dir_t proven_fs_dir_open(proven_allocator_t scratch, proven_u8str_
         return res;
     }
 
-    proven_sys_dir_handle_t dh = proven_sys_fs_dir_open(p_res.value);
-    internal_cstr_free(scratch, p_res.value);
+    proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_ERROR;
+    proven_sys_dir_handle_t dh = proven_sys_fs_dir_open(p_res.value, &why);
+    fsi_cstr_free(scratch, p_res.value);
 
     if (!dh.internal) {
-        res.err = PROVEN_ERR_NOT_FOUND;
+        res.err = fsi_err(why);
         return res;
     }
     res.err = PROVEN_OK;
@@ -1456,7 +1454,7 @@ proven_err_t proven_fs_chmod(proven_allocator_t scratch, proven_u8str_view_t pat
     if (!proven_is_ok(p_res.err)) return p_res.err;
 
     proven_sys_fs_open_result_t why = proven_sys_fs_chmod_checked(p_res.value, (unsigned int)perms);
-    internal_cstr_free(scratch, p_res.value);
+    fsi_cstr_free(scratch, p_res.value);
     return internal_err_from_refusal(why);
 }
 
@@ -1499,7 +1497,7 @@ static proven_err_t internal_stat_impl(proven_allocator_t scratch, proven_u8str_
 
     proven_sys_fs_stat_t se = {0};
     proven_sys_fs_stat_result_t kind = proven_sys_fs_stat_checked(p_res.value, &se);
-    internal_cstr_free(scratch, p_res.value);
+    fsi_cstr_free(scratch, p_res.value);
 
     if (kind == PROVEN_SYS_FS_STAT_NOT_FOUND) {
         if (out_missing) { *out_missing = true; return PROVEN_OK; }
@@ -1551,13 +1549,13 @@ proven_err_t proven_fs_symlink(proven_allocator_t scratch, proven_u8str_view_t t
 
     proven_internal_result_cstr_t l_res = internal_view_to_cstr(scratch, linkpath);
     if (!proven_is_ok(l_res.err)) {
-        internal_cstr_free(scratch, t_res.value);
+        fsi_cstr_free(scratch, t_res.value);
         return l_res.err;
     }
 
     proven_sys_fs_open_result_t why = proven_sys_fs_symlink_checked(t_res.value, l_res.value);
-    internal_cstr_free(scratch, t_res.value);
-    internal_cstr_free(scratch, l_res.value);
+    fsi_cstr_free(scratch, t_res.value);
+    fsi_cstr_free(scratch, l_res.value);
     switch (why) {
         case PROVEN_SYS_FS_OPEN_OK:        return PROVEN_OK;
         case PROVEN_SYS_FS_OPEN_NOT_FOUND: return PROVEN_ERR_NOT_FOUND;   /* the link's directory */
@@ -1572,13 +1570,13 @@ proven_err_t proven_fs_link(proven_allocator_t scratch, proven_u8str_view_t oldp
 
     proven_internal_result_cstr_t n_res = internal_view_to_cstr(scratch, newpath);
     if (!proven_is_ok(n_res.err)) {
-        internal_cstr_free(scratch, o_res.value);
+        fsi_cstr_free(scratch, o_res.value);
         return n_res.err;
     }
 
     proven_sys_fs_open_result_t why = proven_sys_fs_link_checked(o_res.value, n_res.value);
-    internal_cstr_free(scratch, o_res.value);
-    internal_cstr_free(scratch, n_res.value);
+    fsi_cstr_free(scratch, o_res.value);
+    fsi_cstr_free(scratch, n_res.value);
     return internal_err_from_refusal(why);
 }
 
@@ -1668,10 +1666,11 @@ static proven_err_t walk_push_name(proven_fs_walk_state_t *s, proven_u8str_view_
     if (PROVEN_CKD_ADD(&need, s->path_len, name.size) || PROVEN_CKD_ADD(&need, need, 1u)) {
         return PROVEN_ERR_OVERFLOW;   /* '/' */
     }
+    const bool ends_in_sep = s->path_len > 0 && internal_is_separator(s->path[s->path_len - 1]);   /* the root "/" */
     proven_err_t e = walk_reserve(s, need);
     if (!proven_is_ok(e)) return e;
 
-    s->path[s->path_len++] = (proven_byte_t)'/';
+    if (!ends_in_sep) s->path[s->path_len++] = (proven_byte_t)'/';
     for (proven_size_t i = 0; i < name.size; ++i) s->path[s->path_len + i] = name.ptr[i];
     s->path_len += name.size;
     return PROVEN_OK;
@@ -2053,7 +2052,7 @@ proven_result_file_t proven_fs_temp_unnamed(proven_allocator_t scratch, proven_u
     proven_sys_file_handle_t h = { 0 };
     if (proven_is_ok(c.err)) {
         h = proven_sys_fs_open_nameless(c.value, &why, &unknown);
-        internal_cstr_free(scratch, c.value);
+        fsi_cstr_free(scratch, c.value);
     }
     if (proven_is_ok(c.err) && unknown) {
         why = PROVEN_SYS_FS_OPEN_EXISTS;
@@ -2062,7 +2061,7 @@ proven_result_file_t proven_fs_temp_unnamed(proven_allocator_t scratch, proven_u
             c = internal_view_to_cstr(scratch, proven_u8str_as_view(&path));
             if (!proven_is_ok(c.err)) break;
             h = proven_sys_fs_open_vanishing(c.value, &why);
-            internal_cstr_free(scratch, c.value);
+            fsi_cstr_free(scratch, c.value);
         }
     }
     proven_u8str_destroy(scratch, &path);
@@ -2116,7 +2115,7 @@ proven_result_u8str_t proven_fs_temp_dir_create(proven_allocator_t alloc, proven
         r.err = c.err;
         if (!proven_is_ok(c.err)) break;
         r.err = internal_err_from_refusal(proven_sys_fs_mkdir_private(c.value));
-        internal_cstr_free(alloc, c.value);
+        fsi_cstr_free(alloc, c.value);
     }
     if (!proven_is_ok(r.err)) {
         proven_u8str_destroy(alloc, &r.value);
@@ -2140,28 +2139,6 @@ proven_result_u8str_t proven_fs_temp_dir(proven_allocator_t alloc) {
 // A directory handle, and one name at a time under it (RFC-0070 P1)
 // -------------------------------------------------------------
 
-#if defined(_WIN32) || defined(_WIN64)
-#define DIRH_SYS(d) ((proven_sys_dirh_t){ .handle = (d).internal.ptr })
-#define DIRH_OK(d) ((d).internal.ptr != NULL)
-#define FILE_SYS(f) ((proven_sys_file_handle_t){ .handle = (f).internal.ptr })
-#else
-#define DIRH_SYS(d) ((proven_sys_dirh_t){ .fd = (d).internal.fd })
-/* A zeroed proven_fs_dirh_t is fd 0, so a handle the platform layer makes is never fd 0 (it moves one
- * that would be): "none" and a real handle cannot be mistaken for each other. */
-#define DIRH_OK(d) ((d).internal.fd > 0)
-#define FILE_SYS(f) ((proven_sys_file_handle_t){ .fd = (f).internal.fd })
-#endif
-
-static proven_fs_dirh_t internal_dirh_from_sys(proven_sys_dirh_t h) {
-    proven_fs_dirh_t d = {0};
-#if defined(_WIN32) || defined(_WIN64)
-    d.internal.ptr = h.handle;
-#else
-    d.internal.fd = h.fd;
-#endif
-    return d;
-}
-
 /* One name, checked by THE NAME RULE (fs.h) and copied to `buf` with its NUL. */
 static proven_err_t internal_name(proven_u8str_view_t name, char buf[PROVEN_FS_NAME_MAX + 1]) {
     if (name.size == 0 || !name.ptr) return PROVEN_ERR_INVALID_ARG;
@@ -2180,43 +2157,11 @@ static proven_err_t internal_name(proven_u8str_view_t name, char buf[PROVEN_FS_N
 #if defined(_WIN32) || defined(_WIN64)
     const proven_u8 last = name.ptr[name.size - 1];
     if (last == '.' || last == ' ') return PROVEN_ERR_INVALID_ARG;
-    /* The device names, with or without an extension, in any case: CON, PRN, AUX, NUL, COM1-9, LPT1-9. */
-    proven_size_t stem = 0;
-    while (stem < name.size && name.ptr[stem] != '.') ++stem;
-    while (stem > 0 && name.ptr[stem - 1] == ' ') --stem;
-    if (stem == 3 || stem == 4) {
-        char u[4];
-        for (proven_size_t i = 0; i < stem; ++i) {
-            proven_u8 c = name.ptr[i];
-            u[i] = (char)((c >= 'a' && c <= 'z') ? c - 32 : c);
-        }
-        bool dev = false;
-        if (stem == 3) {
-            dev = (u[0] == 'C' && u[1] == 'O' && u[2] == 'N') || (u[0] == 'P' && u[1] == 'R' && u[2] == 'N') ||
-                  (u[0] == 'A' && u[1] == 'U' && u[2] == 'X') || (u[0] == 'N' && u[1] == 'U' && u[2] == 'L');
-        } else {
-            dev = ((u[0] == 'C' && u[1] == 'O' && u[2] == 'M') || (u[0] == 'L' && u[1] == 'P' && u[2] == 'T')) &&
-                  u[3] >= '1' && u[3] <= '9';
-        }
-        if (dev) return PROVEN_ERR_INVALID_ARG;
-    }
+    if (proven_internal_path_dos_reserved(name)) return PROVEN_ERR_INVALID_ARG;
 #endif
     for (proven_size_t i = 0; i < name.size; ++i) buf[i] = (char)name.ptr[i];
     buf[name.size] = '\0';
     return PROVEN_OK;
-}
-
-/* The refusals of the calls under a handle: the shared table, and the three only they give. */
-static proven_err_t internal_err_at(proven_sys_fs_open_result_t why) {
-    switch (why) {
-        case PROVEN_SYS_FS_OPEN_IS_LINK:          return PROVEN_ERR_IS_LINK;
-        case PROVEN_SYS_FS_OPEN_IS_DIR:           return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_NOT_DIR:          return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_NOT_LINK:         return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_UNSUPPORTED:      return PROVEN_ERR_UNSUPPORTED;
-        case PROVEN_SYS_FS_OPEN_INVALID_ENCODING: return PROVEN_ERR_INVALID_ENCODING;
-        default:                                  return internal_err_from_refusal(why);
-    }
 }
 
 proven_result_dirh_t proven_fs_dirh_open(proven_allocator_t scratch, proven_u8str_view_t path) {
@@ -2225,33 +2170,33 @@ proven_result_dirh_t proven_fs_dirh_open(proven_allocator_t scratch, proven_u8st
     if (!proven_is_ok(p.err)) { res.err = p.err; return res; }
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_ERROR;
     proven_sys_dirh_t h = proven_sys_fs_dirh_open(p.value, &why);
-    internal_cstr_free(scratch, p.value);
-    if (!proven_sys_fs_dirh_valid(h)) { res.err = internal_err_at(why); return res; }
-    res.value = internal_dirh_from_sys(h);
+    fsi_cstr_free(scratch, p.value);
+    if (!proven_sys_fs_dirh_valid(h)) { res.err = fsi_err(why); return res; }
+    res.value = fsi_dirh(h);
     return res;
 }
 
 proven_result_dirh_t proven_fs_dirh_open_at(proven_fs_dirh_t dir, proven_u8str_view_t name) {
     proven_result_dirh_t res = {0};
     char nb[PROVEN_FS_NAME_MAX + 1];
-    if (!DIRH_OK(dir)) { res.err = PROVEN_ERR_INVALID_ARG; return res; }
+    if (!FSI_DIRH_OK(dir)) { res.err = PROVEN_ERR_INVALID_ARG; return res; }
     res.err = internal_name(name, nb);
     if (!proven_is_ok(res.err)) return res;
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_ERROR;
-    proven_sys_dirh_t h = proven_sys_fs_dirh_open_at(DIRH_SYS(dir), nb, &why);
-    if (!proven_sys_fs_dirh_valid(h)) { res.err = internal_err_at(why); return res; }
-    res.value = internal_dirh_from_sys(h);
+    proven_sys_dirh_t h = proven_sys_fs_dirh_open_at(FSI_DIRH_SYS(dir), nb, &why);
+    if (!proven_sys_fs_dirh_valid(h)) { res.err = fsi_err(why); return res; }
+    res.value = fsi_dirh(h);
     return res;
 }
 
 void proven_fs_dirh_close(proven_fs_dirh_t dir) {
-    if (DIRH_OK(dir)) proven_sys_fs_dirh_close(DIRH_SYS(dir));
+    if (FSI_DIRH_OK(dir)) proven_sys_fs_dirh_close(FSI_DIRH_SYS(dir));
 }
 
 proven_result_file_t proven_fs_open_at(proven_fs_dirh_t dir, proven_u8str_view_t name, proven_fs_mode_t mode) {
     proven_result_file_t res = {0};
     char nb[PROVEN_FS_NAME_MAX + 1];
-    if (!DIRH_OK(dir)) { res.err = PROVEN_ERR_INVALID_ARG; return res; }
+    if (!FSI_DIRH_OK(dir)) { res.err = PROVEN_ERR_INVALID_ARG; return res; }
     int flags = (int)mode;
     const int supported = PROVEN_FS_READ | PROVEN_FS_WRITE | PROVEN_FS_APPEND | PROVEN_FS_CREATE | PROVEN_FS_TRUNC | PROVEN_FS_CREATE_NEW | PROVEN_FS_OWNER_ONLY;
     /* The same mode rules as proven_fs_open. */
@@ -2266,8 +2211,8 @@ proven_result_file_t proven_fs_open_at(proven_fs_dirh_t dir, proven_u8str_view_t
     res.err = internal_name(name, nb);
     if (!proven_is_ok(res.err)) return res;
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_ERROR;
-    proven_sys_file_handle_t h = proven_sys_fs_open_at(DIRH_SYS(dir), nb, flags, &why);
-    if (why != PROVEN_SYS_FS_OPEN_OK) { res.err = internal_err_at(why); return res; }
+    proven_sys_file_handle_t h = proven_sys_fs_open_at(FSI_DIRH_SYS(dir), nb, flags, &why);
+    if (why != PROVEN_SYS_FS_OPEN_OK) { res.err = fsi_err(why); return res; }
 #if defined(_WIN32) || defined(_WIN64)
     res.value.internal.ptr = h.handle;
 #else
@@ -2278,10 +2223,10 @@ proven_result_file_t proven_fs_open_at(proven_fs_dirh_t dir, proven_u8str_view_t
 
 proven_err_t proven_fs_mkdir_at(proven_fs_dirh_t dir, proven_u8str_view_t name) {
     char nb[PROVEN_FS_NAME_MAX + 1];
-    if (!DIRH_OK(dir)) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir)) return PROVEN_ERR_INVALID_ARG;
     proven_err_t err = internal_name(name, nb);
     if (!proven_is_ok(err)) return err;
-    return internal_err_at(proven_sys_fs_mkdir_at(DIRH_SYS(dir), nb, false));
+    return fsi_err(proven_sys_fs_mkdir_at(FSI_DIRH_SYS(dir), nb, false));
 }
 
 /* ---- Owner-only files and directories (RFC-0070 P2) ---- */
@@ -2290,23 +2235,23 @@ proven_err_t proven_fs_mkdir_owner_only(proven_allocator_t scratch, proven_u8str
     proven_internal_result_cstr_t p = internal_view_to_cstr(scratch, path);
     if (!proven_is_ok(p.err)) return p.err;
     proven_sys_fs_open_result_t why = proven_sys_fs_mkdir_owner_only(p.value);
-    internal_cstr_free(scratch, p.value);
+    fsi_cstr_free(scratch, p.value);
     return internal_err_from_refusal(why);
 }
 
 proven_err_t proven_fs_mkdir_owner_only_at(proven_fs_dirh_t dir, proven_u8str_view_t name) {
     char nb[PROVEN_FS_NAME_MAX + 1];
-    if (!DIRH_OK(dir)) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir)) return PROVEN_ERR_INVALID_ARG;
     proven_err_t err = internal_name(name, nb);
     if (!proven_is_ok(err)) return err;
-    return internal_err_at(proven_sys_fs_mkdir_at(DIRH_SYS(dir), nb, true));
+    return fsi_err(proven_sys_fs_mkdir_at(FSI_DIRH_SYS(dir), nb, true));
 }
 
 proven_err_t proven_fs_make_owner_only(proven_allocator_t scratch, proven_u8str_view_t path) {
     proven_internal_result_cstr_t p = internal_view_to_cstr(scratch, path);
     if (!proven_is_ok(p.err)) return p.err;
     proven_sys_fs_open_result_t why = proven_sys_fs_make_owner_only(p.value);
-    internal_cstr_free(scratch, p.value);
+    fsi_cstr_free(scratch, p.value);
     return internal_err_from_refusal(why);
 }
 
@@ -2329,22 +2274,22 @@ proven_err_t proven_fs_path_is_owner_only(proven_allocator_t scratch, proven_u8s
     proven_internal_result_cstr_t p = internal_view_to_cstr(scratch, path);
     if (!proven_is_ok(p.err)) return p.err;
     proven_sys_fs_open_result_t why = proven_sys_fs_path_is_owner_only(p.value, out);
-    internal_cstr_free(scratch, p.value);
+    fsi_cstr_free(scratch, p.value);
     return internal_err_from_refusal(why);
 }
 
 proven_err_t proven_fs_remove_at(proven_fs_dirh_t dir, proven_u8str_view_t name, proven_fs_type_t kind) {
     char nb[PROVEN_FS_NAME_MAX + 1];
-    if (!DIRH_OK(dir) || (kind != PROVEN_FS_TYPE_FILE && kind != PROVEN_FS_TYPE_DIR)) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir) || (kind != PROVEN_FS_TYPE_FILE && kind != PROVEN_FS_TYPE_DIR)) return PROVEN_ERR_INVALID_ARG;
     proven_err_t err = internal_name(name, nb);
     if (!proven_is_ok(err)) return err;
-    return internal_err_at(proven_sys_fs_remove_at(DIRH_SYS(dir), nb, kind == PROVEN_FS_TYPE_DIR));
+    return fsi_err(proven_sys_fs_remove_at(FSI_DIRH_SYS(dir), nb, kind == PROVEN_FS_TYPE_DIR));
 }
 
 proven_err_t proven_fs_rename_at(proven_fs_dirh_t from, proven_u8str_view_t from_name,
                                  proven_fs_dirh_t to, proven_u8str_view_t to_name, bool replace) {
     char fb[PROVEN_FS_NAME_MAX + 1], tb[PROVEN_FS_NAME_MAX + 1];
-    if (!DIRH_OK(from) || !DIRH_OK(to)) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(from) || !FSI_DIRH_OK(to)) return PROVEN_ERR_INVALID_ARG;
     proven_err_t err = internal_name(from_name, fb);
     if (proven_is_ok(err)) err = internal_name(to_name, tb);
     if (!proven_is_ok(err)) return err;
@@ -2352,21 +2297,21 @@ proven_err_t proven_fs_rename_at(proven_fs_dirh_t from, proven_u8str_view_t from
         /* ONE RULE FOR ALL THREE WHOLE-FILE REPLACEMENTS (above): proven_fs_rename keeps it, and so
          * does this - otherwise it is the hole through it. Read before, acted on after, as there. */
         proven_sys_fs_stat_t st = {0};
-        proven_sys_fs_stat_result_t k = proven_sys_fs_stat_at(DIRH_SYS(to), tb, &st);
+        proven_sys_fs_stat_result_t k = proven_sys_fs_stat_at(FSI_DIRH_SYS(to), tb, &st);
         if (k == PROVEN_SYS_FS_STAT_ERROR) return PROVEN_ERR_IO;
         if (k == PROVEN_SYS_FS_STAT_OK && st.is_regular && !st.is_link && (st.mode & 0200u) == 0u)
             return PROVEN_ERR_PERMISSION;
     }
-    return internal_err_at(proven_sys_fs_rename_at(DIRH_SYS(from), fb, DIRH_SYS(to), tb, replace));
+    return fsi_err(proven_sys_fs_rename_at(FSI_DIRH_SYS(from), fb, FSI_DIRH_SYS(to), tb, replace));
 }
 
 proven_err_t proven_fs_stat_at(proven_fs_dirh_t dir, proven_u8str_view_t name, proven_fs_stat_t *out) {
     char nb[PROVEN_FS_NAME_MAX + 1];
-    if (!DIRH_OK(dir) || !out) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir) || !out) return PROVEN_ERR_INVALID_ARG;
     proven_err_t err = internal_name(name, nb);
     if (!proven_is_ok(err)) return err;
     proven_sys_fs_stat_t se = {0};
-    proven_sys_fs_stat_result_t k = proven_sys_fs_stat_at(DIRH_SYS(dir), nb, &se);
+    proven_sys_fs_stat_result_t k = proven_sys_fs_stat_at(FSI_DIRH_SYS(dir), nb, &se);
     if (k == PROVEN_SYS_FS_STAT_NOT_FOUND) return PROVEN_ERR_NOT_FOUND;
     if (k != PROVEN_SYS_FS_STAT_OK) return PROVEN_ERR_IO;
     internal_stat_from_sys(&se, out);
@@ -2377,15 +2322,15 @@ proven_err_t proven_fs_stat_at(proven_fs_dirh_t dir, proven_u8str_view_t name, p
 proven_err_t proven_fs_fstat(proven_file_t file, proven_fs_stat_t *out) {
     if (!internal_file_is_valid(file) || !out) return PROVEN_ERR_INVALID_ARG;
     proven_sys_fs_stat_t se = {0};
-    if (!proven_sys_fs_fstat(FILE_SYS(file), &se)) return PROVEN_ERR_IO;
+    if (!proven_sys_fs_fstat(FSI_FILE_SYS(file), &se)) return PROVEN_ERR_IO;
     internal_stat_from_sys(&se, out);
     return PROVEN_OK;
 }
 
 proven_err_t proven_fs_dirh_stat(proven_fs_dirh_t dir, proven_fs_stat_t *out) {
-    if (!DIRH_OK(dir) || !out) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir) || !out) return PROVEN_ERR_INVALID_ARG;
     proven_sys_fs_stat_t se = {0};
-    if (!proven_sys_fs_dirh_stat(DIRH_SYS(dir), &se)) return PROVEN_ERR_IO;
+    if (!proven_sys_fs_dirh_stat(FSI_DIRH_SYS(dir), &se)) return PROVEN_ERR_IO;
     internal_stat_from_sys(&se, out);
     return PROVEN_OK;
 }
@@ -2395,22 +2340,22 @@ static bool internal_ns_ok(proven_u32 ns) { return ns <= 999999999u || ns == PRO
 proven_err_t proven_fs_set_times(proven_file_t file, proven_i64 atime, proven_u32 atime_ns,
                                  proven_i64 mtime, proven_u32 mtime_ns) {
     if (!internal_file_is_valid(file) || !internal_ns_ok(atime_ns) || !internal_ns_ok(mtime_ns)) return PROVEN_ERR_INVALID_ARG;
-    return internal_err_at(proven_sys_fs_set_times(FILE_SYS(file), atime, atime_ns, mtime, mtime_ns));
+    return fsi_err(proven_sys_fs_set_times(FSI_FILE_SYS(file), atime, atime_ns, mtime, mtime_ns));
 }
 
 proven_err_t proven_fs_set_times_at(proven_fs_dirh_t dir, proven_u8str_view_t name, proven_i64 atime,
                                     proven_u32 atime_ns, proven_i64 mtime, proven_u32 mtime_ns) {
     char nb[PROVEN_FS_NAME_MAX + 1];
-    if (!DIRH_OK(dir) || !internal_ns_ok(atime_ns) || !internal_ns_ok(mtime_ns)) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir) || !internal_ns_ok(atime_ns) || !internal_ns_ok(mtime_ns)) return PROVEN_ERR_INVALID_ARG;
     proven_err_t err = internal_name(name, nb);
     if (!proven_is_ok(err)) return err;
-    return internal_err_at(proven_sys_fs_set_times_at(DIRH_SYS(dir), nb, atime, atime_ns, mtime, mtime_ns));
+    return fsi_err(proven_sys_fs_set_times_at(FSI_DIRH_SYS(dir), nb, atime, atime_ns, mtime, mtime_ns));
 }
 
 proven_result_dir_t proven_fs_dir_open_dirh(proven_fs_dirh_t dir) {
     proven_result_dir_t res = {0};
-    if (!DIRH_OK(dir)) { res.err = PROVEN_ERR_INVALID_ARG; return res; }
-    proven_sys_dir_handle_t dh = proven_sys_fs_dir_open_dirh(DIRH_SYS(dir));
+    if (!FSI_DIRH_OK(dir)) { res.err = PROVEN_ERR_INVALID_ARG; return res; }
+    proven_sys_dir_handle_t dh = proven_sys_fs_dir_open_dirh(FSI_DIRH_SYS(dir));
     if (!dh.internal) { res.err = PROVEN_ERR_IO; return res; }
     res.value.internal = dh.internal;
     return res;
@@ -2421,13 +2366,13 @@ proven_result_u8str_t proven_fs_final_name(proven_allocator_t alloc, proven_file
     if (!proven_alloc_is_valid(alloc) || !internal_file_is_valid(file)) { res.err = PROVEN_ERR_INVALID_ARG; return res; }
     bool unsupported = false;
     char small[1];
-    size_t need = proven_sys_fs_final_name(FILE_SYS(file), small, 0, &unsupported);
+    size_t need = proven_sys_fs_final_name(FSI_FILE_SYS(file), small, 0, &unsupported);
     if (need == 0) { res.err = unsupported ? PROVEN_ERR_UNSUPPORTED : PROVEN_ERR_IO; return res; }
     /* The name can change between the two asks (a rename): ask again with the new length, a few times. */
     for (int tries = 0; tries < 4; ++tries) {
         proven_result_u8str_t s = proven_u8str_create(alloc, need);
         if (!proven_is_ok(s.err)) return s;
-        size_t got = proven_sys_fs_final_name(FILE_SYS(file), (char *)s.value.internal.ptr, need, &unsupported);
+        size_t got = proven_sys_fs_final_name(FSI_FILE_SYS(file), (char *)s.value.internal.ptr, need, &unsupported);
         if (got == 0) { proven_u8str_destroy(alloc, &s.value); res.err = PROVEN_ERR_IO; return res; }
         if (got <= need) {
             s.value.internal.len = got;
@@ -2450,15 +2395,15 @@ static bool internal_perms_ok(proven_fs_perms_t perms) {
 
 proven_err_t proven_fs_fchmod(proven_file_t file, proven_fs_perms_t perms) {
     if (!internal_file_is_valid(file) || !internal_perms_ok(perms)) return PROVEN_ERR_INVALID_ARG;
-    return internal_err_at(proven_sys_fs_fchmod_checked(FILE_SYS(file), (unsigned int)perms));
+    return fsi_err(proven_sys_fs_fchmod_checked(FSI_FILE_SYS(file), (unsigned int)perms));
 }
 
 proven_err_t proven_fs_chmod_at(proven_fs_dirh_t dir, proven_u8str_view_t name, proven_fs_perms_t perms) {
     char nb[PROVEN_FS_NAME_MAX + 1];
-    if (!DIRH_OK(dir) || !internal_perms_ok(perms)) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir) || !internal_perms_ok(perms)) return PROVEN_ERR_INVALID_ARG;
     proven_err_t err = internal_name(name, nb);
     if (!proven_is_ok(err)) return err;
-    return internal_err_at(proven_sys_fs_chmod_at(DIRH_SYS(dir), nb, (unsigned int)perms));
+    return fsi_err(proven_sys_fs_chmod_at(FSI_DIRH_SYS(dir), nb, (unsigned int)perms));
 }
 
 static proven_result_u8str_t internal_readlink_loop(proven_allocator_t alloc, bool is_at,
@@ -2469,7 +2414,7 @@ static proven_result_u8str_t internal_readlink_loop(proven_allocator_t alloc, bo
     size_t need = is_at ? proven_sys_fs_readlink_at(dir, target, small, 0, &why)
                         : proven_sys_fs_readlink(target, small, 0, &why);
     if (why != PROVEN_SYS_FS_OPEN_OK) {
-        res.err = internal_err_at(why);
+        res.err = fsi_err(why);
         return res;
     }
     if (need == 0) {
@@ -2483,7 +2428,7 @@ static proven_result_u8str_t internal_readlink_loop(proven_allocator_t alloc, bo
                            : proven_sys_fs_readlink(target, (char *)s.value.internal.ptr, need, &why);
         if (why != PROVEN_SYS_FS_OPEN_OK) {
             proven_u8str_destroy(alloc, &s.value);
-            res.err = internal_err_at(why);
+            res.err = fsi_err(why);
             return res;
         }
         if (got == 0) {
@@ -2505,10 +2450,10 @@ proven_result_u8str_t proven_fs_readlink_at(proven_allocator_t alloc, proven_fs_
                                             proven_u8str_view_t name) {
     proven_result_u8str_t res = {0};
     char nb[PROVEN_FS_NAME_MAX + 1];
-    if (!proven_alloc_is_valid(alloc) || !DIRH_OK(dir)) { res.err = PROVEN_ERR_INVALID_ARG; return res; }
+    if (!proven_alloc_is_valid(alloc) || !FSI_DIRH_OK(dir)) { res.err = PROVEN_ERR_INVALID_ARG; return res; }
     proven_err_t err = internal_name(name, nb);
     if (!proven_is_ok(err)) { res.err = err; return res; }
-    return internal_readlink_loop(alloc, true, DIRH_SYS(dir), nb);
+    return internal_readlink_loop(alloc, true, FSI_DIRH_SYS(dir), nb);
 }
 
 proven_result_u8str_t proven_fs_readlink(proven_allocator_t alloc, proven_u8str_view_t path) {
@@ -2517,22 +2462,22 @@ proven_result_u8str_t proven_fs_readlink(proven_allocator_t alloc, proven_u8str_
     proven_internal_result_cstr_t p = internal_view_to_cstr(alloc, path);
     if (!proven_is_ok(p.err)) { res.err = p.err; return res; }
     res = internal_readlink_loop(alloc, false, (proven_sys_dirh_t){0}, p.value);
-    internal_cstr_free(alloc, p.value);
+    fsi_cstr_free(alloc, p.value);
     return res;
 }
 
 proven_err_t proven_fs_set_attrs(proven_file_t file, proven_u32 mask, proven_u32 values) {
     if (!internal_file_is_valid(file) || (mask & ~PROVEN_SYS_FS_ATTR_ALL) != 0u) return PROVEN_ERR_INVALID_ARG;
-    return internal_err_at(proven_sys_fs_set_attrs(FILE_SYS(file), mask, values));
+    return fsi_err(proven_sys_fs_set_attrs(FSI_FILE_SYS(file), mask, values));
 }
 
 proven_err_t proven_fs_set_attrs_at(proven_fs_dirh_t dir, proven_u8str_view_t name,
                                     proven_u32 mask, proven_u32 values) {
     char nb[PROVEN_FS_NAME_MAX + 1];
-    if (!DIRH_OK(dir) || (mask & ~PROVEN_SYS_FS_ATTR_ALL) != 0u) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir) || (mask & ~PROVEN_SYS_FS_ATTR_ALL) != 0u) return PROVEN_ERR_INVALID_ARG;
     proven_err_t err = internal_name(name, nb);
     if (!proven_is_ok(err)) return err;
-    return internal_err_at(proven_sys_fs_set_attrs_at(DIRH_SYS(dir), nb, mask, values));
+    return fsi_err(proven_sys_fs_set_attrs_at(FSI_DIRH_SYS(dir), nb, mask, values));
 }
 
 static void internal_statfs_from_sys(const proven_sys_fs_statfs_t *src, proven_fs_statfs_t *dst) {
@@ -2545,10 +2490,10 @@ static void internal_statfs_from_sys(const proven_sys_fs_statfs_t *src, proven_f
 }
 
 proven_err_t proven_fs_statfs_dirh(proven_fs_dirh_t dir, proven_fs_statfs_t *out) {
-    if (!DIRH_OK(dir) || !out) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir) || !out) return PROVEN_ERR_INVALID_ARG;
     proven_sys_fs_statfs_t s = {0};
-    proven_sys_fs_open_result_t why = proven_sys_fs_statfs_dirh(DIRH_SYS(dir), &s);
-    if (why != PROVEN_SYS_FS_OPEN_OK) return internal_err_at(why);
+    proven_sys_fs_open_result_t why = proven_sys_fs_statfs_dirh(FSI_DIRH_SYS(dir), &s);
+    if (why != PROVEN_SYS_FS_OPEN_OK) return fsi_err(why);
     internal_statfs_from_sys(&s, out);
     return PROVEN_OK;
 }
@@ -2556,8 +2501,8 @@ proven_err_t proven_fs_statfs_dirh(proven_fs_dirh_t dir, proven_fs_statfs_t *out
 proven_err_t proven_fs_statfs_file(proven_file_t file, proven_fs_statfs_t *out) {
     if (!internal_file_is_valid(file) || !out) return PROVEN_ERR_INVALID_ARG;
     proven_sys_fs_statfs_t s = {0};
-    proven_sys_fs_open_result_t why = proven_sys_fs_statfs_file(FILE_SYS(file), &s);
-    if (why != PROVEN_SYS_FS_OPEN_OK) return internal_err_at(why);
+    proven_sys_fs_open_result_t why = proven_sys_fs_statfs_file(FSI_FILE_SYS(file), &s);
+    if (why != PROVEN_SYS_FS_OPEN_OK) return fsi_err(why);
     internal_statfs_from_sys(&s, out);
     return PROVEN_OK;
 }
@@ -2568,26 +2513,26 @@ proven_err_t proven_fs_statfs(proven_allocator_t scratch, proven_u8str_view_t pa
     if (!proven_is_ok(p.err)) return p.err;
     proven_sys_fs_statfs_t s = {0};
     proven_sys_fs_open_result_t why = proven_sys_fs_statfs(p.value, &s);
-    internal_cstr_free(scratch, p.value);
-    if (why != PROVEN_SYS_FS_OPEN_OK) return internal_err_at(why);
+    fsi_cstr_free(scratch, p.value);
+    if (why != PROVEN_SYS_FS_OPEN_OK) return fsi_err(why);
     internal_statfs_from_sys(&s, out);
     return PROVEN_OK;
 }
 
 proven_err_t proven_fs_make_owner_only_at(proven_fs_dirh_t dir, proven_u8str_view_t name) {
     char nb[PROVEN_FS_NAME_MAX + 1];
-    if (!DIRH_OK(dir)) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir)) return PROVEN_ERR_INVALID_ARG;
     proven_err_t err = internal_name(name, nb);
     if (!proven_is_ok(err)) return err;
-    return internal_err_at(proven_sys_fs_make_owner_only_at(DIRH_SYS(dir), nb));
+    return fsi_err(proven_sys_fs_make_owner_only_at(FSI_DIRH_SYS(dir), nb));
 }
 
 proven_err_t proven_fs_is_owner_only_at(proven_fs_dirh_t dir, proven_u8str_view_t name, bool *out) {
     char nb[PROVEN_FS_NAME_MAX + 1];
     if (!out) return PROVEN_ERR_INVALID_ARG;
     *out = false;
-    if (!DIRH_OK(dir)) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir)) return PROVEN_ERR_INVALID_ARG;
     proven_err_t err = internal_name(name, nb);
     if (!proven_is_ok(err)) return err;
-    return internal_err_at(proven_sys_fs_is_owner_only_at(DIRH_SYS(dir), nb, out));
+    return fsi_err(proven_sys_fs_is_owner_only_at(FSI_DIRH_SYS(dir), nb, out));
 }

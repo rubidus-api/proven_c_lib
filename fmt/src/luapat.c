@@ -241,20 +241,31 @@ static int lp_check_capture(const lp_state_t *ms, int l) {
     return idx;
 }
 
-static const proven_byte_t *lp_match_balance(const lp_state_t *ms, const proven_byte_t *s, const proven_byte_t *p) {
-    if (s >= ms->src_end || p + 1 >= ms->p_end) return NULL;
+/* Bytes read in one go cost a step for every 16, so that `max_steps` bounds the whole work. */
+static bool lp_charge(lp_state_t *ms, proven_size_t bytes) {
+    const proven_u64 cost = (proven_u64)(bytes / 16u);
+    if (cost > ms->max_steps - ms->steps) return false;
+    ms->steps += cost;
+    return true;
+}
+
+static lp_res_t lp_match_balance(lp_state_t *ms, const proven_byte_t *s, const proven_byte_t *p) {
+    if (s >= ms->src_end || p + 1 >= ms->p_end) return (lp_res_t){ NULL, PROVEN_OK };
     proven_byte_t b = p[0];
     proven_byte_t e = p[1];
-    if (*s != b) return NULL;
-    int cont = 1;
+    if (*s != b) return (lp_res_t){ NULL, PROVEN_OK };
+    const proven_byte_t *const from = s;
+    const proven_byte_t *res = NULL;
+    proven_size_t cont = 1;
     while (++s < ms->src_end) {
         if (*s == e) {
-            if (--cont == 0) return s + 1;
+            if (--cont == 0) { res = ++s; break; }
         } else if (*s == b) {
             ++cont;
         }
     }
-    return NULL;
+    if (!lp_charge(ms, (proven_size_t)(s - from))) return (lp_res_t){ NULL, PROVEN_ERR_LIMIT };
+    return (lp_res_t){ res, PROVEN_OK };
 }
 
 static lp_res_t lp_max_expand(lp_state_t *ms, const proven_byte_t *s,
@@ -313,17 +324,15 @@ static lp_res_t lp_end_capture(lp_state_t *ms, const proven_byte_t *s, const pro
     return r;
 }
 
-static const proven_byte_t *lp_match_capture(const lp_state_t *ms, const proven_byte_t *s, int l) {
+static lp_res_t lp_match_capture(lp_state_t *ms, const proven_byte_t *s, int l) {
     int idx = lp_check_capture(ms, l);
-    if (idx < 0) return NULL;
-    if (ms->cap[idx].len == LP_CAP_POSITION) return NULL;
+    if (idx < 0 || ms->cap[idx].len == LP_CAP_POSITION) return (lp_res_t){ NULL, PROVEN_OK };
     proven_size_t len = (proven_size_t)ms->cap[idx].len;
-    if ((proven_size_t)(ms->src_end - s) >= len &&
-        (len == 0 || proven_u8str_view_eq((proven_u8str_view_t){ ms->cap[idx].init, len },
-                                          (proven_u8str_view_t){ s, len }))) {
-        return s + len;
-    }
-    return NULL;
+    if ((proven_size_t)(ms->src_end - s) < len) return (lp_res_t){ NULL, PROVEN_OK };
+    if (len == 0) return (lp_res_t){ s, PROVEN_OK };
+    if (!lp_charge(ms, len)) return (lp_res_t){ NULL, PROVEN_ERR_LIMIT };
+    const bool same = proven_u8str_view_eq((proven_u8str_view_t){ ms->cap[idx].init, len }, (proven_u8str_view_t){ s, len });
+    return (lp_res_t){ same ? s + len : NULL, PROVEN_OK };
 }
 
 static lp_res_t lp_match(lp_state_t *ms, const proven_byte_t *s, const proven_byte_t *p) {
@@ -366,11 +375,12 @@ init:
                 }
                 switch (p[1]) {
                     case 'b': {
-                        s = lp_match_balance(ms, s, p + 2);
-                        if (s == NULL) {
-                            out.res = NULL;
+                        const lp_res_t m = lp_match_balance(ms, s, p + 2);
+                        if (m.err != PROVEN_OK || m.res == NULL) {
+                            out = m;
                             goto exit_depth;
                         }
+                        s = m.res;
                         p += 4;
                         goto init;
                     }
@@ -389,12 +399,12 @@ init:
                     }
                     case '0': case '1': case '2': case '3': case '4':
                     case '5': case '6': case '7': case '8': case '9': {
-                        const proven_byte_t *m = lp_match_capture(ms, s, p[1]);
-                        if (m == NULL) {
-                            out.res = NULL;
+                        const lp_res_t m = lp_match_capture(ms, s, p[1]);
+                        if (m.err != PROVEN_OK || m.res == NULL) {
+                            out = m;
                             goto exit_depth;
                         }
-                        s = m;
+                        s = m.res;
                         p += 2;
                         goto init;
                     }
@@ -513,7 +523,7 @@ static proven_err_t lp_find_core(
     proven_u8str_view_t unanchored = { p, (proven_size_t)(p_end - p) };
     bool use_prefix = !anchor && lp_fixed_first_byte(unanchored, &first_b);
 
-    do {
+    for (;;) {
         if (use_prefix) {
             while (s1 < ms.src_end && *s1 != first_b) ++s1;
             if (s1 >= ms.src_end) break;
@@ -528,7 +538,9 @@ static proven_err_t lp_find_core(
             lp_fill_caps(&ms, caps, ncaps);
             return PROVEN_OK;
         }
-    } while (s1++ < ms.src_end && !anchor);
+        if (anchor || s1 == ms.src_end) break;
+        ++s1;
+    }
 
     return PROVEN_OK;
 }
@@ -611,7 +623,7 @@ proven_err_t proven_luapat_iter_next(
 
     /* Lua 5.4 gmatch treats leading '^' as a literal character (not an anchor). */
     const proven_byte_t *src = it->s.ptr + it->pos;
-    for (; src <= ms.src_end; ++src) {
+    for (;; ++src) {
         ms.level = 0;
         lp_res_t r = lp_match(&ms, src, it->pat.ptr);
         if (r.err != PROVEN_OK) {
@@ -633,6 +645,7 @@ proven_err_t proven_luapat_iter_next(
             }
             /* Skip empty match ending at previous match end and advance one byte. */
         }
+        if (src == ms.src_end) break;
     }
 
     it->done = true;

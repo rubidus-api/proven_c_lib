@@ -3,6 +3,9 @@
 #if (defined(__linux__) || defined(__APPLE__)) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE   /* pipe2, posix_spawn_file_actions_addchdir_np and _addclosefrom_np */
 #endif
+#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ < 8 && !defined(_FILE_OFFSET_BITS)
+#define _FILE_OFFSET_BITS 64           /* off_t of 64 bits on 32-bit systems too */
+#endif
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif
@@ -77,11 +80,15 @@ struct proven_sys_proc {
     int code;
 };
 
-static wchar_t *sp_wide(proven_allocator_t a, const char *s) {
+static wchar_t *sp_wide(proven_allocator_t a, const char *s, proven_err_t *err) {
+    *err = PROVEN_ERR_INVALID_ARG;
     const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0);
     if (n <= 0) return NULL;
     wchar_t *w = sp_alloc(a, (size_t)n * sizeof(wchar_t));
-    if (!w) return NULL;
+    if (!w) {
+        *err = PROVEN_ERR_NOMEM;
+        return NULL;
+    }
     if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, n) <= 0) {
         sp_free(a, w);
         return NULL;
@@ -243,12 +250,13 @@ proven_err_t proven_sys_proc_spawn(proven_allocator_t alloc, const proven_sys_pr
         goto fail;
     }
 
-    app = sp_wide(alloc, st->program);
-    line = sp_wide(alloc, st->command_line);
-    if (!app || !line) { e = PROVEN_ERR_INVALID_ARG; goto fail; }
+    app = sp_wide(alloc, st->program, &e);
+    if (!app) goto fail;
+    line = sp_wide(alloc, st->command_line, &e);
+    if (!line) goto fail;
     if (st->cwd) {
-        cwd = sp_wide(alloc, st->cwd);
-        if (!cwd) { e = PROVEN_ERR_INVALID_ARG; goto fail; }
+        cwd = sp_wide(alloc, st->cwd, &e);
+        if (!cwd) goto fail;
     }
     if (st->envp) {
         envb = sp_env_block(alloc, st->envp, st->env_count);
@@ -471,6 +479,12 @@ proven_err_t proven_sys_proc_kill(proven_sys_proc_t *p, bool tree) {
     return WaitForSingleObject(p->process, 0) == WAIT_OBJECT_0 ? PROVEN_OK : PROVEN_ERR_IO;
 }
 
+proven_err_t proven_sys_proc_settle(proven_sys_proc_t *p) {
+    int how, code;
+    if (!p->ended) TerminateProcess(p->process, 1);          /* refused when it is ending already */
+    return proven_sys_proc_wait(p, SP_NO_DEADLINE, &how, &code);
+}
+
 proven_i64 proven_sys_proc_id(const proven_sys_proc_t *p) { return (proven_i64)p->pid; }
 
 void proven_sys_proc_destroy(proven_allocator_t alloc, proven_sys_proc_t *p) {
@@ -535,8 +549,9 @@ void proven_sys_proc_env_free(proven_allocator_t alloc, proven_sys_proc_env_t *e
 }
 
 proven_err_t proven_sys_proc_check_file(proven_allocator_t alloc, const char *path) {
-    wchar_t *w = sp_wide(alloc, path);
-    if (!w) return PROVEN_ERR_NOT_FOUND;
+    proven_err_t e = PROVEN_OK;
+    wchar_t *w = sp_wide(alloc, path, &e);
+    if (!w) return e == PROVEN_ERR_NOMEM ? e : PROVEN_ERR_NOT_FOUND;
     const DWORD at = GetFileAttributesW(w);
     sp_free(alloc, w);
     if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_DIRECTORY)) return PROVEN_ERR_NOT_FOUND;
@@ -589,6 +604,7 @@ struct proven_sys_proc {
     pid_t pid;
     int in_w, out_r, err_r;
     bool new_group, ended, lost;
+    bool left;                                        /* it cannot be killed, and was given up */
     int how, code;
 };
 
@@ -641,7 +657,9 @@ static void sp_nonblock(int fd) {
 }
 
 /* `program` made absolute against this process's folder (the child's chdir must not move it). */
-static char *sp_absolute(proven_allocator_t a, const char *program) {
+/* NULL and *err: out of memory, or the current directory cannot be named. */
+static char *sp_absolute(proven_allocator_t a, const char *program, proven_err_t *err) {
+    *err = PROVEN_ERR_NOMEM;
     const size_t pl = strlen(program);
     if (program[0] == '/') {
         char *c = sp_alloc(a, pl + 1);
@@ -658,8 +676,12 @@ static char *sp_absolute(proven_allocator_t a, const char *program) {
             memcpy(buf + dl + 1, program, pl + 1);
             return buf;
         }
+        const int e = errno;                          /* the caller's allocator may change it */
         sp_free(a, buf);
-        if (errno != ERANGE || cap > (1u << 20)) return NULL;
+        if (e != ERANGE || cap > (1u << 20)) {
+            *err = e == ENOENT ? PROVEN_ERR_NOT_FOUND : e == EACCES ? PROVEN_ERR_PERMISSION : PROVEN_ERR_IO;
+            return NULL;
+        }
         cap *= 2;
     }
 }
@@ -675,10 +697,11 @@ proven_err_t proven_sys_proc_spawn(proven_allocator_t alloc, const proven_sys_pr
     p->in_w = p->out_r = p->err_r = -1;
     p->new_group = st->new_group;
     int in[2] = { -1, -1 }, outp[2] = { -1, -1 }, errp[2] = { -1, -1 };
-    char *program = sp_absolute(alloc, st->program);
+    proven_err_t abs_err = PROVEN_OK;
+    char *program = sp_absolute(alloc, st->program, &abs_err);
     if (!program) {
         sp_free(alloc, p);
-        return PROVEN_ERR_NOMEM;
+        return abs_err;
     }
     posix_spawn_file_actions_t fa;
     posix_spawnattr_t at;
@@ -916,6 +939,17 @@ proven_err_t proven_sys_proc_kill(proven_sys_proc_t *p, bool tree) {
     return sp_errno(errno);
 }
 
+proven_err_t proven_sys_proc_settle(proven_sys_proc_t *p) {
+    if (p->left) return PROVEN_ERR_TIMEOUT;
+    if (!sp_check(p)) return PROVEN_ERR_INVALID_STATE;
+    proven_time_t until = SP_NO_DEADLINE;
+    if (!p->ended && kill(p->pid, SIGKILL) != 0 && errno != ESRCH) until = proven_time_monotonic_now() + 2 * (proven_time_t)1000000000;
+    int how, code;
+    const proven_err_t e = proven_sys_proc_wait(p, until, &how, &code);
+    if (e == PROVEN_ERR_TIMEOUT) p->left = true;
+    return e;
+}
+
 proven_i64 proven_sys_proc_id(const proven_sys_proc_t *p) { return (proven_i64)p->pid; }
 
 void proven_sys_proc_destroy(proven_allocator_t alloc, proven_sys_proc_t *p) {
@@ -926,9 +960,8 @@ void proven_sys_proc_destroy(proven_allocator_t alloc, proven_sys_proc_t *p) {
     if (sp_check(p)) {
         /* With a group the zombie still holds its id, so this reaches what it left behind. */
         if (p->new_group) (void)kill(-p->pid, SIGKILL);
-        if (!p->ended) (void)kill(p->pid, SIGKILL);
         int status;
-        while (waitpid(p->pid, &status, 0) < 0 && errno == EINTR) {}
+        if (proven_sys_proc_settle(p) == PROVEN_OK) while (waitpid(p->pid, &status, 0) < 0 && errno == EINTR) {}
     }
     sp_free(alloc, p);
 }

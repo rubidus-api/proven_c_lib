@@ -326,6 +326,19 @@ int main(void) {
             "opening a directory that does not exist must fail",
             "Silently iterating zero entries would look exactly like an empty directory.");
 
+        PROVEN_TEST_ASSERT(missing.err == PROVEN_ERR_NOT_FOUND && proven_fs_list(heap, PROVEN_LIT("test_fs_dir_nope")).err == PROVEN_ERR_NOT_FOUND,
+            "and says that it is not there", "Inspect dir_refusal in fs/platform/proven_sys_fs.c.");
+        PROVEN_TEST_ASSERT(proven_fs_dir_open(heap, files[0]).err == PROVEN_ERR_INVALID_STATE && proven_fs_list(heap, files[0]).err == PROVEN_ERR_INVALID_STATE,
+            "a file is not a directory: another answer", "");
+#if !defined(_WIN32) && !defined(_WIN64)
+        if (geteuid() != 0) {
+            PROVEN_TEST_ASSERT(proven_fs_chmod(heap, dir, (proven_fs_perms_t)0) == PROVEN_OK, "no permission left", "");
+            const proven_err_t oe = proven_fs_dir_open(heap, dir).err, le = proven_fs_list(heap, dir).err;
+            PROVEN_TEST_ASSERT(proven_fs_chmod(heap, dir, PROVEN_FS_PERM_DEFAULT | PROVEN_FS_PERM_OWNER_X) == PROVEN_OK, "given back", "");
+            PROVEN_TEST_ASSERT(oe == PROVEN_ERR_PERMISSION && le == PROVEN_ERR_PERMISSION, "one that may not be read: another", "");
+        }
+#endif
+
         for (int i = 0; i < 3; ++i) (void)proven_fs_remove(heap, files[i]);
         (void)proven_fs_rmdir(heap, dir);
     }

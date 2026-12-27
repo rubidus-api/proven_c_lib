@@ -324,7 +324,8 @@ void proven_http_stream_compress(proven_http_stream_t *stream);
  * Must be <= the server's configured `max_body_bytes` (returns PROVEN_ERR_INVALID_ARG otherwise).
  * If the request already declared a Content-Length or delivered bytes above `max_body_bytes`,
  * suppresses `100 Continue` and returns PROVEN_ERR_OUT_OF_BOUNDS; if the handler sends no
- * response before returning, the server answers 413 and ends the stream.
+ * response before returning, the server answers 413 and ends the stream. Call it in `on_request` or
+ * `on_body`: anywhere else the error is only returned, and answering is the caller's part.
  *
  * For unannounced/chunked bodies, the tighter limit is enforced as bytes arrive.
  */

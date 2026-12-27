@@ -1354,6 +1354,34 @@ static void threads(void) {
     }
 }
 
+/* A class of many single characters, every other one from U+AC00, written in three orders: what is in
+ * it does not depend on the order (cb_end sorts them). */
+static void long_classes(proven_regex_scratch_t *s) {
+    enum { N = 1500 };
+    static char pat[N * 3 + 3];
+    for (int order = 0; order < 3; ++order) {
+        size_t n = 0;
+        pat[n++] = '[';
+        for (unsigned i = 0; i < N; ++i) {
+            const unsigned k = order == 0 ? i : order == 1 ? N - 1 - i : (i * 7u) % N;
+            const unsigned cp = 0xAC00u + 2u * k;
+            pat[n++] = (char)(0xE0u | (cp >> 12));
+            pat[n++] = (char)(0x80u | ((cp >> 6) & 63u));
+            pat[n++] = (char)(0x80u | (cp & 63u));
+        }
+        pat[n++] = ']';
+        proven_regex_t *re = NULL;
+        PROVEN_TEST_ASSERT(PROVEN_IS_OK(proven_regex_compile(g_heap, (proven_u8str_view_t){ (const proven_byte_t *)pat, n }, 0, &re, NULL)), "it compiles", "");
+        for (unsigned k = 0; k < 2u * N; ++k) {
+            const unsigned cp = 0xAC00u + k;
+            const proven_byte_t t[3] = { (proven_byte_t)(0xE0u | (cp >> 12)), (proven_byte_t)(0x80u | ((cp >> 6) & 63u)), (proven_byte_t)(0x80u | (cp & 63u)) };
+            bool found = false;
+            PROVEN_TEST_ASSERT(PROVEN_IS_OK(proven_regex_find(re, s, (proven_u8str_view_t){ t, 3 }, 0, 0, &found, NULL, 0)) && found == (k % 2 == 0), "every other one is in it", "");
+        }
+        proven_regex_destroy(re);
+    }
+}
+
 int main(void) {
     PROVEN_TEST_SUITE("regex", "RFC-0075 phases 1 and 2: the Pike VM and bounded backtracker against spec vectors, reference matchers, character rules and edges.",
                       "Inspect regex/src/regex_compile.c, regex/src/regex_pike.c and regex/src/regex_back.c.");
@@ -1365,6 +1393,8 @@ int main(void) {
     spec_vectors(s);
     PROVEN_TEST_SECTION("errors and limits", "Malformed patterns, every limit, arguments.", "The pattern is printed.");
     errors_and_limits(s);
+    PROVEN_TEST_SECTION("long classes", "1,500 characters in rising, falling and mixed order.", "Inspect range_sort.");
+    long_classes(s);
     PROVEN_TEST_SECTION("next", "Walking all matches, empty ones included.", "The walk is printed.");
     iteration(s);
     PROVEN_TEST_SECTION("reference matcher", "Random patterns against references and between Pike VM and backtracker.", "The pattern, text and both answers are printed.");

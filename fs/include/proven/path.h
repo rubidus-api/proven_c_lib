@@ -123,6 +123,9 @@ bool proven_path_same_lexical(proven_u8str_view_t a, proven_u8str_view_t b, prov
  * Already-verbatim `\\?\` / `\\?\UNC\` paths are copied verbatim because Windows object
  * lookup skips normalization on them; use `proven_path_win_to_extended` when upgrading a
  * standard DOS/UNC path into a normalized `\\?\` path.
+ *
+ * Under WINDOWS style a relative path stays relative: where dropping `.` or `x/..` would leave a name
+ * that reads as a drive in front (`./C:/y`), `./` is kept.
  */
 [[nodiscard]]
 proven_err_t proven_path_normalize(
@@ -175,8 +178,8 @@ bool proven_path_name_ok(proven_u8str_view_t name, proven_path_style_t style);
  * @brief Sanitize a filename (or path basename) into a portable safe filename in `out`.
  *
  * Replaces disallowed characters, strips leading spaces and trailing dots/spaces, avoids
- * DOS device names, and truncates safely on UTF-8 boundaries while preserving an extension
- * up to 16 bytes. Never NUL-terminates (per RFC-0077); writes byte length to `*out_len`.
+ * DOS device names (`CONIN$`, `CONOUT$` and `COM`/`LPT` with a superscript digit among them),
+ * and truncates safely on UTF-8 boundaries while preserving an extension up to 16 bytes. Never NUL-terminates (per RFC-0077); writes byte length to `*out_len`.
  */
 [[nodiscard]]
 proven_err_t proven_path_safe_name(

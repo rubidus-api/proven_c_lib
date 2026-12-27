@@ -25,6 +25,28 @@ static proven_result_u64_t scan_u64_as(proven_scan_t *scan, bool hex) {
     return hex ? proven_scan_u64_hex(scan) : proven_scan_u64(scan);
 }
 
+/* One integer within [lo, hi] into *out. On any failure the cursor is where it was. `dest` is only
+ * looked at for NULL. */
+static proven_err_t scan_signed(proven_scan_t *scan, bool hex, const void *dest, proven_i64 lo, proven_i64 hi, proven_i64 *out) {
+    if (!dest) return PROVEN_ERR_INVALID_ARG;
+    const proven_size_t start = scan->cursor;
+    const proven_result_i64_t r = scan_i64_as(scan, hex);
+    const proven_err_t e = r.err != PROVEN_OK ? r.err : r.val < lo || r.val > hi ? PROVEN_ERR_OVERFLOW : PROVEN_OK;
+    if (e != PROVEN_OK) scan->cursor = start;
+    else *out = r.val;
+    return e;
+}
+
+static proven_err_t scan_unsigned(proven_scan_t *scan, bool hex, const void *dest, proven_u64 hi, proven_u64 *out) {
+    if (!dest) return PROVEN_ERR_INVALID_ARG;
+    const proven_size_t start = scan->cursor;
+    const proven_result_u64_t r = scan_u64_as(scan, hex);
+    const proven_err_t e = r.err != PROVEN_OK ? r.err : r.val > hi ? PROVEN_ERR_OVERFLOW : PROVEN_OK;
+    if (e != PROVEN_OK) scan->cursor = start;
+    else *out = r.val;
+    return e;
+}
+
 static proven_err_t proven_scan_fmt_count_placeholders(const char *fmt, proven_size_t *out_count) {
     proven_size_t count = 0;
 
@@ -81,215 +103,70 @@ proven_err_t proven_scan_fmt_v2_internal(proven_scan_t *scan, const char *fmt, c
                 /* A float letter names a double. */
                 if (letter == 'g' && arg->type != PROVEN_SCAN_ARG_TYPE_F64) return PROVEN_ERR_INVALID_FORMAT;
 
+                proven_err_t err;
+                proven_i64 sv = 0;
+                proven_u64 uv = 0;
                 switch (arg->type) {
-                    case PROVEN_SCAN_ARG_TYPE_I32: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.i32) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_i64_t res = scan_i64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        if (res.val < -2147483648ll || res.val > 2147483647ll) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_OVERFLOW;
-                        }
-                        *arg->ptr.i32 = (proven_i32)res.val;
+                    case PROVEN_SCAN_ARG_TYPE_I32:
+                        err = scan_signed(scan, hex, arg->ptr.i32, INT32_MIN, INT32_MAX, &sv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.i32 = (proven_i32)sv;
                         break;
-                    }
-                    case PROVEN_SCAN_ARG_TYPE_U32: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.u32) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_u64_t res = scan_u64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        if (res.val > 0xFFFFFFFFull) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_OVERFLOW;
-                        }
-                        *arg->ptr.u32 = (proven_u32)res.val;
+                    case PROVEN_SCAN_ARG_TYPE_U32:
+                        err = scan_unsigned(scan, hex, arg->ptr.u32, UINT32_MAX, &uv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.u32 = (proven_u32)uv;
                         break;
-                    }
-                    case PROVEN_SCAN_ARG_TYPE_I64: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.i64) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_i64_t res = scan_i64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        *arg->ptr.i64 = res.val;
+                    case PROVEN_SCAN_ARG_TYPE_I64:
+                        err = scan_signed(scan, hex, arg->ptr.i64, INT64_MIN, INT64_MAX, &sv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.i64 = (proven_i64)sv;
                         break;
-                    }
-                    case PROVEN_SCAN_ARG_TYPE_U64: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.u64) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_u64_t res = scan_u64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        *arg->ptr.u64 = res.val;
+                    case PROVEN_SCAN_ARG_TYPE_U64:
+                        err = scan_unsigned(scan, hex, arg->ptr.u64, UINT64_MAX, &uv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.u64 = (proven_u64)uv;
                         break;
-                    }
-                    case PROVEN_SCAN_ARG_TYPE_SHORT: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.s) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_i64_t res = scan_i64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        if (res.val < SHRT_MIN || res.val > SHRT_MAX) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_OVERFLOW;
-                        }
-                        *arg->ptr.s = (short)res.val;
+                    case PROVEN_SCAN_ARG_TYPE_SHORT:
+                        err = scan_signed(scan, hex, arg->ptr.s, SHRT_MIN, SHRT_MAX, &sv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.s = (short)sv;
                         break;
-                    }
-                    case PROVEN_SCAN_ARG_TYPE_USHORT: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.us) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_u64_t res = scan_u64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        if (res.val > USHRT_MAX) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_OVERFLOW;
-                        }
-                        *arg->ptr.us = (unsigned short)res.val;
+                    case PROVEN_SCAN_ARG_TYPE_USHORT:
+                        err = scan_unsigned(scan, hex, arg->ptr.us, USHRT_MAX, &uv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.us = (unsigned short)uv;
                         break;
-                    }
-                    case PROVEN_SCAN_ARG_TYPE_INT: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.i) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_i64_t res = scan_i64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        if (res.val < INT_MIN || res.val > INT_MAX) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_OVERFLOW;
-                        }
-                        *arg->ptr.i = (int)res.val;
+                    case PROVEN_SCAN_ARG_TYPE_INT:
+                        err = scan_signed(scan, hex, arg->ptr.i, INT_MIN, INT_MAX, &sv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.i = (int)sv;
                         break;
-                    }
-                    case PROVEN_SCAN_ARG_TYPE_UINT: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.ui) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_u64_t res = scan_u64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        if (res.val > UINT_MAX) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_OVERFLOW;
-                        }
-                        *arg->ptr.ui = (unsigned int)res.val;
+                    case PROVEN_SCAN_ARG_TYPE_UINT:
+                        err = scan_unsigned(scan, hex, arg->ptr.ui, UINT_MAX, &uv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.ui = (unsigned int)uv;
                         break;
-                    }
-                    case PROVEN_SCAN_ARG_TYPE_LONG: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.l) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_i64_t res = scan_i64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        if (res.val < LONG_MIN || res.val > LONG_MAX) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_OVERFLOW;
-                        }
-                        *arg->ptr.l = (long)res.val;
+                    case PROVEN_SCAN_ARG_TYPE_LONG:
+                        err = scan_signed(scan, hex, arg->ptr.l, LONG_MIN, LONG_MAX, &sv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.l = (long)sv;
                         break;
-                    }
-                    case PROVEN_SCAN_ARG_TYPE_ULONG: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.ul) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_u64_t res = scan_u64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        if (res.val > ULONG_MAX) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_OVERFLOW;
-                        }
-                        *arg->ptr.ul = (unsigned long)res.val;
+                    case PROVEN_SCAN_ARG_TYPE_ULONG:
+                        err = scan_unsigned(scan, hex, arg->ptr.ul, ULONG_MAX, &uv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.ul = (unsigned long)uv;
                         break;
-                    }
-                    case PROVEN_SCAN_ARG_TYPE_LLONG: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.ll) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_i64_t res = scan_i64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        if (res.val < LLONG_MIN || res.val > LLONG_MAX) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_OVERFLOW;
-                        }
-                        *arg->ptr.ll = (long long)res.val;
+                    case PROVEN_SCAN_ARG_TYPE_LLONG:
+                        err = scan_signed(scan, hex, arg->ptr.ll, LLONG_MIN, LLONG_MAX, &sv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.ll = (long long)sv;
                         break;
-                    }
-                    case PROVEN_SCAN_ARG_TYPE_ULLONG: {
-                        proven_size_t arg_start = scan->cursor;
-                        if (!arg->ptr.ull) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_INVALID_ARG;
-                        }
-                        proven_result_u64_t res = scan_u64_as(scan, hex);
-                        if (res.err != PROVEN_OK) {
-                            scan->cursor = arg_start;
-                            return res.err;
-                        }
-                        if (res.val > ULLONG_MAX) {
-                            scan->cursor = arg_start;
-                            return PROVEN_ERR_OVERFLOW;
-                        }
-                        *arg->ptr.ull = (unsigned long long)res.val;
+                    case PROVEN_SCAN_ARG_TYPE_ULLONG:
+                        err = scan_unsigned(scan, hex, arg->ptr.ull, ULLONG_MAX, &uv);
+                        if (err != PROVEN_OK) return err;
+                        *arg->ptr.ull = (unsigned long long)uv;
                         break;
-                    }
                     case PROVEN_SCAN_ARG_TYPE_F64: {
                         proven_size_t arg_start = scan->cursor;
                         if (!arg->ptr.f64.dest || !arg->ptr.f64.parse) {

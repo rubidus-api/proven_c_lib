@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #if !defined(_WIN32) && !defined(_WIN64)
+#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ < 8 && !defined(_FILE_OFFSET_BITS)
+#define _FILE_OFFSET_BITS 64           /* off_t of 64 bits on 32-bit systems too */
+#endif
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif

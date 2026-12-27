@@ -18,6 +18,61 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.152.0] - 2026-12-27
+
+A review of the whole library (its hand-written code, in parts) and the repair of what it found.
+
+### Changed
+
+- A file opened with `proven_fs_open` is close-on-exec on POSIX: a child process no longer inherits it, as it never
+  did on Windows. A program that hands an open file to a child by its descriptor must clear the flag itself.
+- `proven_fs_copy_file` and the tree copies and moves between volumes answer `PROVEN_ERR_INVALID_STATE` for a FIFO or
+  another source that is no regular file, where opening a FIFO used to wait for a writer.
+- `proven_path_normalize` under Windows rules keeps `./` in front of a relative path whose next name would read as a
+  drive: `x/../C:/y` is now `./C:/y`, not `C:/y`.
+- `proven_fs_dir_open` tells why it failed: `PROVEN_ERR_NOT_FOUND`, `PROVEN_ERR_PERMISSION`, `PROVEN_ERR_INVALID_STATE` when
+  it is not a directory, `PROVEN_ERR_IO` otherwise; it used to be NOT_FOUND whatever the reason. `proven_fs_list`, which used
+  to say IO, and the start of `proven_fs_walk_open` say the same.
+- A child that this process may not kill (a set-uid program that changed its user) is waited for 2 seconds at most, where
+  `proven_proc_close` and `proven_proc_run` used to wait until it ended by itself. It is left running, and `proven_proc_run`
+  answers `PROVEN_ERR_TIMEOUT`.
+- An HTTP/3 datagram with an ECN mark also carries the DSCP set with `proven_net_udp_set_dscp` on POSIX; it went out as 0.
+- `max_steps` of the Lua patterns (`luapat.h`) counts the bytes that `%b` and a back reference read, one step for 16.
+- The platform layer has two more source files: `fs/platform/proven_sys_fs_win.c`, the Windows half of
+  `proven_sys_fs.c`, and `net/platform/proven_sys_net_port.c`, the completion ports of `proven_sys_net.c`. A build that
+  lists its source files needs both; one that uses wildcards does not change.
+
+### Fixed
+
+- `proven_fs_scope_open_file` with TRUNC emptied a file that the owner-only rule then refused. With CREATE under that
+  rule it made the file with the umask's mode, refused it and left it there; it is now made owner-only.
+- `proven_fs_scope_stat`, `proven_fs_canonical` and the sandbox calls waited for ever on a FIFO without a writer.
+- `proven_fs_copy` set the permission bits of whatever it wrote to: run as root with `/dev/null` as `dest`, it changed
+  the device's. It also emptied `dest` before it had its buffer, and so lost it when memory was short.
+- `proven_path_relative` from `.` answered one `..` too many. `proven_path_safe_name` cut a name over 512 bytes inside
+  a UTF-8 character and lost its extension, and let a cut end in a space or make a device name; `CONIN$`, `CONOUT$`
+  and `COM`/`LPT` with a superscript digit now count as device names.
+- An atomic write whose name is long and not ASCII failed on Windows: its staging name was cut inside a character.
+- A subtree watch on Linux held one descriptor for each directory of a level, and past the limit left the rest out
+  without a word. It now holds one at a time. Out of memory in a rename under it is reported as an overflow.
+- Windows: a deep directory could not be watched; a directory link opened under a handle with links followed was the link itself;
+  a sandbox deny rule did not know a file by its identity when the file could not be opened for reading.
+- On 32-bit systems whose C library has a 32-bit `off_t`, positions past 2 GiB in a file named another place. The library
+  asks for the 64-bit one, and refuses a position it cannot hold.
+- A regular expression with very many characters in one class compiled in quadratic time: 21,800 took 163 milliseconds and take
+  2.2. `(.*)%1x` as a Lua pattern on 128 KiB of one letter took 16.6 seconds to reach the default step limit and takes 0.1.
+- Formatting a string view with a null pointer, a size and a precision read through the pointer; it is
+  `PROVEN_ERR_INVALID_ARG`, as without a precision.
+- The event loop on io_uring: a wake-up or a cancel that found the submission queue full was lost, and is tried again.
+  A directory watch the loop could not arm again now makes one more `ready` call, so that reading it tells the error.
+- `proven_proc_spawn` tells an out-of-memory from a bad argument or an unusable current directory. `proven_time_sleep`
+  no longer repeats for ever when the system refuses the sleep. Two very long HTTP/3 client timeouts no longer add up to a short one.
+
+### Security
+
+- `proven_fs_sandbox_deny` did nothing for a path that was not there yet when the path was relative or went through a
+  linked directory: once made, the file was allowed. Such a path is now resolved as a candidate is.
+
 ## [0.151.1] - 2026-12-27
 
 ### Changed

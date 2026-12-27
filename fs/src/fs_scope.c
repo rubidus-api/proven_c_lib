@@ -1,51 +1,17 @@
 /* SPDX-License-Identifier: MIT */
 #include "proven/fs_scope.h"
 #include "fs_scope_internal.h"
-#include "../platform/proven_sys_fs.h"
+#include "fs_internal.h"
 #include "proven/utf.h"
 #include "proven/memory.h"
 #include <stdatomic.h>
 
 #define SCOPE_DEPTH_LIMIT 128u
 
-#if defined(_WIN32) || defined(_WIN64)
-#define SCOPE_DIRH_OK(d) ((d).internal.ptr != NULL)
-#define SCOPE_DIRH_SYS(d) ((proven_sys_dirh_t){ .handle = (d).internal.ptr })
-#define SCOPE_FILE_OK(f) ((f).internal.ptr != NULL)
-#define SCOPE_FILE_SYS(f) ((proven_sys_file_handle_t){ .handle = (f).internal.ptr })
-#define SCOPE_PATH_STYLE PROVEN_PATH_STYLE_WINDOWS
-#else
-#define SCOPE_DIRH_OK(d) ((d).internal.fd > 0)
-#define SCOPE_DIRH_SYS(d) ((proven_sys_dirh_t){ .fd = (d).internal.fd })
-#define SCOPE_FILE_OK(f) ((f).internal.fd >= 0)
-#define SCOPE_FILE_SYS(f) ((proven_sys_file_handle_t){ .fd = (f).internal.fd })
-#define SCOPE_PATH_STYLE PROVEN_PATH_STYLE_POSIX
-#endif
-
 static void set_deny(proven_fs_deny_reason_t *deny, proven_fs_deny_kind_t kind, proven_err_t err) {
     if (deny) {
         deny->kind = kind;
         deny->err = err;
-    }
-}
-
-static proven_err_t err_from_sys(proven_sys_fs_open_result_t why) {
-    switch (why) {
-        case PROVEN_SYS_FS_OPEN_OK:               return PROVEN_OK;
-        case PROVEN_SYS_FS_OPEN_NOT_FOUND:        return PROVEN_ERR_NOT_FOUND;
-        case PROVEN_SYS_FS_OPEN_DENIED:           return PROVEN_ERR_PERMISSION;
-        case PROVEN_SYS_FS_OPEN_BUSY:             return PROVEN_ERR_BUSY;
-        case PROVEN_SYS_FS_OPEN_EXISTS:           return PROVEN_ERR_EXISTS;
-        case PROVEN_SYS_FS_OPEN_NOT_EMPTY:        return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_CROSS_DEVICE:     return PROVEN_ERR_UNSUPPORTED;
-        case PROVEN_SYS_FS_OPEN_IS_LINK:          return PROVEN_ERR_IS_LINK;
-        case PROVEN_SYS_FS_OPEN_IS_DIR:           return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_NOT_DIR:          return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_NOT_LINK:         return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_UNSUPPORTED:      return PROVEN_ERR_UNSUPPORTED;
-        case PROVEN_SYS_FS_OPEN_NO_SPACE:         return PROVEN_ERR_NO_SPACE;
-        case PROVEN_SYS_FS_OPEN_INVALID_ENCODING: return PROVEN_ERR_INVALID_ENCODING;
-        default:                                  return PROVEN_ERR_IO;
     }
 }
 
@@ -57,65 +23,24 @@ static void obj_id_from_sys(const proven_sys_fs_obj_id_t *s, proven_fs_obj_id_t 
     out->reliable = s->reliable;
 }
 
-static proven_err_t view_to_cstr(proven_allocator_t alloc, proven_u8str_view_t v, char **out_cstr) {
-    *out_cstr = NULL;
-    if (!proven_alloc_is_valid(alloc) || v.size == 0 || !v.ptr) return PROVEN_ERR_INVALID_ARG;
-    for (proven_size_t i = 0; i < v.size; ++i) {
-        if (v.ptr[i] == 0) return PROVEN_ERR_INVALID_ARG;
-    }
-    proven_size_t cap;
-    if (PROVEN_CKD_ADD(&cap, v.size, 1u)) return PROVEN_ERR_OVERFLOW;
-    proven_result_mem_mut_t m = alloc.alloc_fn(alloc.ctx, cap, 1u);
-    if (!proven_is_ok(m.err)) return m.err;
-    char *buf = (char *)m.value.ptr;
-    for (proven_size_t i = 0; i < v.size; ++i) buf[i] = (char)v.ptr[i];
-    buf[v.size] = '\0';
-    *out_cstr = buf;
-    return PROVEN_OK;
-}
-
-static void free_cstr(proven_allocator_t alloc, char *buf) {
-    if (buf && proven_alloc_is_valid(alloc)) alloc.free_fn(alloc.ctx, buf);
-}
-
-static proven_fs_dirh_t dirh_from_sys(proven_sys_dirh_t h) {
-    proven_fs_dirh_t d = {0};
-#if defined(_WIN32) || defined(_WIN64)
-    d.internal.ptr = h.handle;
-#else
-    d.internal.fd = h.fd;
-#endif
-    return d;
-}
-
-static proven_file_t file_from_sys(proven_sys_file_handle_t h) {
-    proven_file_t f = {0};
-#if defined(_WIN32) || defined(_WIN64)
-    f.internal.ptr = h.handle;
-#else
-    f.internal.fd = h.fd;
-#endif
-    return f;
-}
-
 /* --- Object identity & canonical paths ------------------------------------ */
 
 proven_err_t proven_fs_obj_id_file(proven_file_t file, proven_fs_obj_id_t *out) {
-    if (!SCOPE_FILE_OK(file) || !out) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_FILE_OK(file) || !out) return PROVEN_ERR_INVALID_ARG;
     *out = (proven_fs_obj_id_t){0};
     proven_sys_fs_obj_id_t s = {0};
-    proven_sys_fs_open_result_t why = proven_sys_fs_obj_id_file(SCOPE_FILE_SYS(file), &s);
-    if (why != PROVEN_SYS_FS_OPEN_OK) return err_from_sys(why);
+    proven_sys_fs_open_result_t why = proven_sys_fs_obj_id_file(FSI_FILE_SYS(file), &s);
+    if (why != PROVEN_SYS_FS_OPEN_OK) return fsi_err(why);
     obj_id_from_sys(&s, out);
     return PROVEN_OK;
 }
 
 proven_err_t proven_fs_obj_id_dirh(proven_fs_dirh_t dir, proven_fs_obj_id_t *out) {
-    if (!SCOPE_DIRH_OK(dir) || !out) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_DIRH_OK(dir) || !out) return PROVEN_ERR_INVALID_ARG;
     *out = (proven_fs_obj_id_t){0};
     proven_sys_fs_obj_id_t s = {0};
-    proven_sys_fs_open_result_t why = proven_sys_fs_obj_id_dirh(SCOPE_DIRH_SYS(dir), &s);
-    if (why != PROVEN_SYS_FS_OPEN_OK) return err_from_sys(why);
+    proven_sys_fs_open_result_t why = proven_sys_fs_obj_id_dirh(FSI_DIRH_SYS(dir), &s);
+    if (why != PROVEN_SYS_FS_OPEN_OK) return fsi_err(why);
     obj_id_from_sys(&s, out);
     return PROVEN_OK;
 }
@@ -124,12 +49,12 @@ proven_err_t proven_fs_obj_id_path(proven_allocator_t scratch, proven_u8str_view
     if (!out) return PROVEN_ERR_INVALID_ARG;
     *out = (proven_fs_obj_id_t){0};
     char *cpath = NULL;
-    proven_err_t e = view_to_cstr(scratch, path, &cpath);
+    proven_err_t e = fsi_cstr(scratch, path, &cpath);
     if (!proven_is_ok(e)) return e;
     proven_sys_fs_obj_id_t s = {0};
     proven_sys_fs_open_result_t why = proven_sys_fs_obj_id_path(cpath, &s);
-    free_cstr(scratch, cpath);
-    if (why != PROVEN_SYS_FS_OPEN_OK) return err_from_sys(why);
+    fsi_cstr_free(scratch, cpath);
+    if (why != PROVEN_SYS_FS_OPEN_OK) return fsi_err(why);
     obj_id_from_sys(&s, out);
     return PROVEN_OK;
 }
@@ -143,13 +68,13 @@ bool proven_fs_obj_id_eq(proven_fs_obj_id_t a, proven_fs_obj_id_t b) {
 
 proven_result_u8str_t proven_fs_dirh_final_name(proven_allocator_t alloc, proven_fs_dirh_t dir) {
     proven_result_u8str_t res = {0};
-    if (!proven_alloc_is_valid(alloc) || !SCOPE_DIRH_OK(dir)) {
+    if (!proven_alloc_is_valid(alloc) || !FSI_DIRH_OK(dir)) {
         res.err = PROVEN_ERR_INVALID_ARG;
         return res;
     }
     bool unsupported = false;
     char small[1];
-    size_t need = proven_sys_fs_dirh_final_name(SCOPE_DIRH_SYS(dir), small, 0, &unsupported);
+    size_t need = proven_sys_fs_dirh_final_name(FSI_DIRH_SYS(dir), small, 0, &unsupported);
     if (need == 0) {
         res.err = unsupported ? PROVEN_ERR_UNSUPPORTED : PROVEN_ERR_IO;
         return res;
@@ -157,7 +82,7 @@ proven_result_u8str_t proven_fs_dirh_final_name(proven_allocator_t alloc, proven
     for (int tries = 0; tries < 4; ++tries) {
         proven_result_u8str_t s = proven_u8str_create(alloc, need);
         if (!proven_is_ok(s.err)) return s;
-        size_t got = proven_sys_fs_dirh_final_name(SCOPE_DIRH_SYS(dir), (char *)s.value.internal.ptr, need, &unsupported);
+        size_t got = proven_sys_fs_dirh_final_name(FSI_DIRH_SYS(dir), (char *)s.value.internal.ptr, need, &unsupported);
         if (got == 0) {
             proven_u8str_destroy(alloc, &s.value);
             res.err = PROVEN_ERR_IO;
@@ -177,7 +102,7 @@ proven_result_u8str_t proven_fs_dirh_final_name(proven_allocator_t alloc, proven
 proven_err_t proven_fs_same_object(proven_allocator_t scratch, proven_file_t a, proven_file_t b, bool *out) {
     if (!out) return PROVEN_ERR_INVALID_ARG;
     *out = false;
-    if (!SCOPE_FILE_OK(a) || !SCOPE_FILE_OK(b)) return PROVEN_ERR_INVALID_ARG;
+    if (!FSI_FILE_OK(a) || !FSI_FILE_OK(b)) return PROVEN_ERR_INVALID_ARG;
 
     proven_fs_obj_id_t ida = {0}, idb = {0};
     proven_err_t ea = proven_fs_obj_id_file(a, &ida);
@@ -198,7 +123,7 @@ proven_err_t proven_fs_same_object(proven_allocator_t scratch, proven_file_t a, 
         proven_u8str_destroy(scratch, &fa.value);
         return fb.err;
     }
-    *out = proven_path_same_lexical(proven_u8str_as_view(&fa.value), proven_u8str_as_view(&fb.value), SCOPE_PATH_STYLE);
+    *out = proven_path_same_lexical(proven_u8str_as_view(&fa.value), proven_u8str_as_view(&fb.value), FSI_PATH_STYLE);
     proven_u8str_destroy(scratch, &fa.value);
     proven_u8str_destroy(scratch, &fb.value);
     return PROVEN_OK;
@@ -211,25 +136,25 @@ proven_err_t proven_fs_same_path_object(proven_allocator_t scratch, proven_u8str
     if (!proven_alloc_is_valid(scratch) || a.size == 0 || b.size == 0) return PROVEN_ERR_INVALID_ARG;
 
     char *ca = NULL, *cb = NULL;
-    proven_err_t e = view_to_cstr(scratch, a, &ca);
+    proven_err_t e = fsi_cstr(scratch, a, &ca);
     if (!proven_is_ok(e)) return e;
-    e = view_to_cstr(scratch, b, &cb);
-    if (!proven_is_ok(e)) { free_cstr(scratch, ca); return e; }
+    e = fsi_cstr(scratch, b, &cb);
+    if (!proven_is_ok(e)) { fsi_cstr_free(scratch, ca); return e; }
 
     proven_sys_fs_obj_id_t ia = {0}, ib = {0};
     proven_sys_fs_open_result_t wa = proven_sys_fs_obj_id_path(ca, &ia);
     proven_sys_fs_open_result_t wb = (wa == PROVEN_SYS_FS_OPEN_OK)
         ? proven_sys_fs_obj_id_path(cb, &ib) : PROVEN_SYS_FS_OPEN_OK;
     if (wa == PROVEN_SYS_FS_OPEN_OK && wb == PROVEN_SYS_FS_OPEN_OK && ia.reliable && ib.reliable) {
-        free_cstr(scratch, ca);
-        free_cstr(scratch, cb);
+        fsi_cstr_free(scratch, ca);
+        fsi_cstr_free(scratch, cb);
         *out = ia.volume_id == ib.volume_id && ia.file_id_lo == ib.file_id_lo && ia.file_id_hi == ib.file_id_hi;
         return PROVEN_OK;
     }
-    free_cstr(scratch, ca);
-    free_cstr(scratch, cb);
-    if (wa != PROVEN_SYS_FS_OPEN_OK) return err_from_sys(wa);
-    if (wb != PROVEN_SYS_FS_OPEN_OK) return err_from_sys(wb);
+    fsi_cstr_free(scratch, ca);
+    fsi_cstr_free(scratch, cb);
+    if (wa != PROVEN_SYS_FS_OPEN_OK) return fsi_err(wa);
+    if (wb != PROVEN_SYS_FS_OPEN_OK) return fsi_err(wb);
 
     proven_result_u8str_t pcanon_a = proven_fs_canonical(scratch, NULL, a);
     if (!proven_is_ok(pcanon_a.err)) return pcanon_a.err;
@@ -239,42 +164,13 @@ proven_err_t proven_fs_same_path_object(proven_allocator_t scratch, proven_u8str
         return pcanon_b.err;
     }
     *out = proven_path_same_lexical(proven_u8str_as_view(&pcanon_a.value),
-                                    proven_u8str_as_view(&pcanon_b.value), SCOPE_PATH_STYLE);
+                                    proven_u8str_as_view(&pcanon_b.value), FSI_PATH_STYLE);
     proven_u8str_destroy(scratch, &pcanon_a.value);
     proven_u8str_destroy(scratch, &pcanon_b.value);
     return PROVEN_OK;
 }
 
 /* --- Scope policy & descent engine ---------------------------------------- */
-
-static proven_byte_t ascii_upper(proven_byte_t c) {
-    return (c >= 'a' && c <= 'z') ? (proven_byte_t)(c - 32u) : c;
-}
-
-static bool seg_is_dos_reserved(proven_u8str_view_t seg) {
-    proven_size_t end = 0;
-    while (end < seg.size && seg.ptr[end] != '.') ++end;
-    while (end > 0 && seg.ptr[end - 1] == ' ') --end;
-    if (end == 3) {
-        const proven_byte_t c0 = ascii_upper(seg.ptr[0]);
-        const proven_byte_t c1 = ascii_upper(seg.ptr[1]);
-        const proven_byte_t c2 = ascii_upper(seg.ptr[2]);
-        if (c0 == 'C' && c1 == 'O' && c2 == 'N') return true;
-        if (c0 == 'P' && c1 == 'R' && c2 == 'N') return true;
-        if (c0 == 'A' && c1 == 'U' && c2 == 'X') return true;
-        if (c0 == 'N' && c1 == 'U' && c2 == 'L') return true;
-    } else if (end == 4) {
-        const proven_byte_t c0 = ascii_upper(seg.ptr[0]);
-        const proven_byte_t c1 = ascii_upper(seg.ptr[1]);
-        const proven_byte_t c2 = ascii_upper(seg.ptr[2]);
-        const proven_byte_t c3 = seg.ptr[3];
-        if (c3 >= '1' && c3 <= '9') {
-            if (c0 == 'C' && c1 == 'O' && c2 == 'M') return true;
-            if (c0 == 'L' && c1 == 'P' && c2 == 'T') return true;
-        }
-    }
-    return false;
-}
 
 static bool seg_validate_component(proven_u8str_view_t seg, proven_u32 rules,
                                    proven_fs_deny_reason_t *deny) {
@@ -305,20 +201,35 @@ static bool seg_validate_component(proven_u8str_view_t seg, proven_u32 rules,
         }
 #endif
     }
-    if ((rules & PROVEN_FS_RULE_NO_RESERVED_DOS) && seg_is_dos_reserved(seg)) {
+    if ((rules & PROVEN_FS_RULE_NO_RESERVED_DOS) && proven_internal_path_dos_reserved(seg)) {
         set_deny(deny, PROVEN_FS_DENY_RESERVED_DOS, PROVEN_ERR_INVALID_ARG);
         return false;
     }
     return true;
 }
 
+/* One name of a relative path, NUL-terminated for the platform. A path's names are kept as views of
+ * the caller's text (scope_names_t) and copied here one at a time: 128 of these are 33 KiB of stack. */
 typedef struct {
     char c[PROVEN_FS_NAME_MAX + 1];
     proven_size_t len;
 } scope_seg_t;
 
+typedef struct {
+    proven_u8str_view_t name[SCOPE_DEPTH_LIMIT];
+} scope_names_t;
+
+static scope_seg_t seg_at(const scope_names_t *names, proven_size_t i) {
+    scope_seg_t s;
+    const proven_u8str_view_t v = names->name[i];
+    for (proven_size_t k = 0; k < v.size; ++k) s.c[k] = (char)v.ptr[k];
+    s.c[v.size] = '\0';
+    s.len = v.size;
+    return s;
+}
+
 static proven_err_t parse_rel_segments(proven_u8str_view_t rel, proven_u32 rules,
-                                       scope_seg_t *segs, proven_size_t *out_count,
+                                       scope_names_t *segs, proven_size_t *out_count,
                                        proven_fs_deny_reason_t *deny) {
     *out_count = 0;
     if (!rel.ptr && rel.size > 0) {
@@ -337,7 +248,7 @@ static proven_err_t parse_rel_segments(proven_u8str_view_t rel, proven_u32 rules
         return PROVEN_ERR_INVALID_ENCODING;
     }
 
-    const proven_path_parts_t parts = proven_path_classify(rel, SCOPE_PATH_STYLE);
+    const proven_path_parts_t parts = proven_path_classify(rel, FSI_PATH_STYLE);
     if (parts.kind != PROVEN_PATH_KIND_RELATIVE) {
         if (parts.kind == PROVEN_PATH_KIND_WIN_UNC || parts.kind == PROVEN_PATH_KIND_WIN_EXTENDED_UNC) {
             set_deny(deny, (rules & PROVEN_FS_RULE_NO_UNC_REMOTE) ? PROVEN_FS_DENY_UNC_OR_REMOTE : PROVEN_FS_DENY_ESCAPE_OR_DOTDOT,
@@ -363,10 +274,10 @@ static proven_err_t parse_rel_segments(proven_u8str_view_t rel, proven_u32 rules
 
     proven_size_t depth = 0, pos = 0;
     while (pos < rel.size) {
-        while (pos < rel.size && proven_path_is_sep(rel.ptr[pos], SCOPE_PATH_STYLE)) ++pos;
+        while (pos < rel.size && proven_path_is_sep(rel.ptr[pos], FSI_PATH_STYLE)) ++pos;
         if (pos >= rel.size) break;
         proven_size_t start = pos;
-        while (pos < rel.size && !proven_path_is_sep(rel.ptr[pos], SCOPE_PATH_STYLE)) ++pos;
+        while (pos < rel.size && !proven_path_is_sep(rel.ptr[pos], FSI_PATH_STYLE)) ++pos;
         const proven_u8str_view_t s = { rel.ptr + start, pos - start };
         if (s.size == 1 && s.ptr[0] == '.') {
             continue;
@@ -390,10 +301,7 @@ static proven_err_t parse_rel_segments(proven_u8str_view_t rel, proven_u32 rules
             set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_LIMIT);
             return PROVEN_ERR_LIMIT;
         }
-        for (proven_size_t k = 0; k < s.size; ++k) segs[depth].c[k] = (char)s.ptr[k];
-        segs[depth].c[s.size] = '\0';
-        segs[depth].len = s.size;
-        ++depth;
+        segs->name[depth++] = s;
     }
     *out_count = depth;
     return PROVEN_OK;
@@ -409,7 +317,7 @@ static bool scope_allow_non_link_reparse(proven_u32 rules) {
 }
 
 static proven_err_t map_pal_open_deny(proven_sys_fs_open_result_t why, proven_fs_deny_reason_t *deny) {
-    proven_err_t e = err_from_sys(why);
+    proven_err_t e = fsi_err(why);
     if (why == PROVEN_SYS_FS_OPEN_IS_LINK) {
         set_deny(deny, PROVEN_FS_DENY_SYMLINK_OR_REPARSE, e);
     } else if (why == PROVEN_SYS_FS_OPEN_CROSS_DEVICE) {
@@ -420,30 +328,18 @@ static proven_err_t map_pal_open_deny(proven_sys_fs_open_result_t why, proven_fs
     return e;
 }
 
-static bool verify_dirh_final_component(proven_sys_dirh_t d, const char *expected, proven_size_t len) {
+/* Whether the object's name on the disk ends in exactly `expected`: `*d` or, with d NULL, `*f`. A name
+ * that cannot be read, or has no room here, is refused; one the system does not tell at all is not
+ * a failure (such systems have neither 8.3 names nor a second spelling to find). */
+static bool final_name_is(const proven_sys_dirh_t *d, const proven_sys_file_handle_t *f, const scope_seg_t *expected) {
     char buf[4096];
     bool unsup = false;
-    size_t got = proven_sys_fs_dirh_final_name(d, buf, sizeof buf, &unsup);
-    if (unsup || got == 0 || got > sizeof buf) return true;
-    proven_u8str_view_t base = proven_path_basename((proven_u8str_view_t){ (const proven_byte_t *)buf, got }, SCOPE_PATH_STYLE);
-    if (base.size != len) return false;
-    for (proven_size_t i = 0; i < len; ++i) {
-        if ((char)base.ptr[i] != expected[i]) return false;
-    }
-    return true;
-}
-
-static bool verify_file_final_component(proven_sys_file_handle_t f, const char *expected, proven_size_t len) {
-    char buf[4096];
-    bool unsup = false;
-    size_t got = proven_sys_fs_final_name(f, buf, sizeof buf, &unsup);
-    if (unsup || got == 0 || got > sizeof buf) return true;
-    proven_u8str_view_t base = proven_path_basename((proven_u8str_view_t){ (const proven_byte_t *)buf, got }, SCOPE_PATH_STYLE);
-    if (base.size != len) return false;
-    for (proven_size_t i = 0; i < len; ++i) {
-        if ((char)base.ptr[i] != expected[i]) return false;
-    }
-    return true;
+    const size_t got = d ? proven_sys_fs_dirh_final_name(*d, buf, sizeof buf, &unsup)
+                         : proven_sys_fs_final_name(*f, buf, sizeof buf, &unsup);
+    if (unsup) return true;
+    if (got == 0 || got > sizeof buf) return false;
+    const proven_u8str_view_t base = proven_path_basename((proven_u8str_view_t){ (const proven_byte_t *)buf, got }, FSI_PATH_STYLE);
+    return proven_u8str_view_eq(base, (proven_u8str_view_t){ (const proven_byte_t *)expected->c, expected->len });
 }
 
 static proven_err_t check_dirh_rules(const proven_fs_scope_t *scope, proven_sys_dirh_t d,
@@ -459,7 +355,7 @@ static proven_err_t check_dirh_rules(const proven_fs_scope_t *scope, proven_sys_
         }
     }
     if (seg_or_null && (rules & (PROVEN_FS_RULE_NO_SHORT_8_3 | PROVEN_FS_RULE_EXACT_CASE))) {
-        if (!verify_dirh_final_component(d, seg_or_null->c, seg_or_null->len)) {
+        if (!final_name_is(&d, NULL, seg_or_null)) {
             set_deny(deny, PROVEN_FS_DENY_SHORT_8_3_OR_CASE, PROVEN_ERR_PERMISSION);
             return PROVEN_ERR_PERMISSION;
         }
@@ -476,7 +372,7 @@ static proven_err_t check_dirh_rules(const proven_fs_scope_t *scope, proven_sys_
     return PROVEN_OK;
 }
 
-static proven_err_t descend_to_parent(const proven_fs_scope_t *scope, const scope_seg_t *segs,
+static proven_err_t descend_to_parent(const proven_fs_scope_t *scope, const scope_names_t *segs,
                                       proven_size_t dir_count, proven_sys_dirh_t *out_parent,
                                       proven_fs_deny_reason_t *deny) {
     if (dir_count > 0 && !(scope->policy.allow_caps & PROVEN_FS_ALLOW_TRAVERSE)) {
@@ -484,18 +380,19 @@ static proven_err_t descend_to_parent(const proven_fs_scope_t *scope, const scop
         return PROVEN_ERR_PERMISSION;
     }
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
-    proven_sys_dirh_t cur = proven_sys_fs_dirh_dup(SCOPE_DIRH_SYS(scope->root), &why);
+    proven_sys_dirh_t cur = proven_sys_fs_dirh_dup(FSI_DIRH_SYS(scope->root), &why);
     if (!proven_sys_fs_dirh_valid(cur)) return map_pal_open_deny(why, deny);
 
     const bool follow = scope_follow_symlinks(scope->policy.rules);
     const bool allow_nlr = scope_allow_non_link_reparse(scope->policy.rules);
     for (proven_size_t i = 0; i < dir_count; ++i) {
         why = PROVEN_SYS_FS_OPEN_OK;
-        proven_sys_dirh_t next = proven_sys_fs_dirh_open_at_ex(cur, segs[i].c, follow, allow_nlr, &why);
+        const scope_seg_t seg = seg_at(segs, i);
+        proven_sys_dirh_t next = proven_sys_fs_dirh_open_at_ex(cur, seg.c, follow, allow_nlr, &why);
         proven_sys_fs_dirh_close(cur);
         if (!proven_sys_fs_dirh_valid(next)) return map_pal_open_deny(why, deny);
         cur = next;
-        proven_err_t ce = check_dirh_rules(scope, cur, &segs[i], deny);
+        proven_err_t ce = check_dirh_rules(scope, cur, &seg, deny);
         if (!proven_is_ok(ce)) {
             proven_sys_fs_dirh_close(cur);
             return ce;
@@ -546,17 +443,17 @@ proven_result_scope_t proven_fs_scope_open(proven_allocator_t scratch, proven_u8
 
 proven_result_scope_t proven_fs_scope_from_dirh(proven_fs_dirh_t root, proven_fs_policy_t policy) {
     proven_result_scope_t res = {0};
-    if (!SCOPE_DIRH_OK(root)) {
+    if (!FSI_DIRH_OK(root)) {
         res.err = PROVEN_ERR_INVALID_ARG;
         return res;
     }
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
-    proven_sys_dirh_t dup = proven_sys_fs_dirh_dup(SCOPE_DIRH_SYS(root), &why);
+    proven_sys_dirh_t dup = proven_sys_fs_dirh_dup(FSI_DIRH_SYS(root), &why);
     if (!proven_sys_fs_dirh_valid(dup)) {
-        res.err = err_from_sys(why);
+        res.err = fsi_err(why);
         return res;
     }
-    proven_fs_dirh_t pub = dirh_from_sys(dup);
+    proven_fs_dirh_t pub = fsi_dirh(dup);
     proven_fs_obj_id_t rid = {0};
     proven_err_t e = proven_fs_obj_id_dirh(pub, &rid);
     if (!proven_is_ok(e)) {
@@ -572,7 +469,7 @@ proven_result_scope_t proven_fs_scope_from_dirh(proven_fs_dirh_t root, proven_fs
 
 void proven_fs_scope_close(proven_fs_scope_t *scope) {
     if (!scope) return;
-    if (SCOPE_DIRH_OK(scope->root)) proven_fs_dirh_close(scope->root);
+    if (FSI_DIRH_OK(scope->root)) proven_fs_dirh_close(scope->root);
     *scope = (proven_fs_scope_t){0};
 }
 
@@ -644,7 +541,7 @@ proven_result_file_t proven_fs_scope_open_file(const proven_fs_scope_t *scope, p
     set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_OK);
     proven_u32 need_caps = 0u;
     int sys_flags = translate_open_flags(mode, &need_caps);
-    if (!scope || !SCOPE_DIRH_OK(scope->root) || sys_flags < 0) {
+    if (!scope || !FSI_DIRH_OK(scope->root) || sys_flags < 0) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
         res.err = PROVEN_ERR_INVALID_ARG;
         return res;
@@ -655,9 +552,9 @@ proven_result_file_t proven_fs_scope_open_file(const proven_fs_scope_t *scope, p
         return res;
     }
 
-    scope_seg_t segs[SCOPE_DEPTH_LIMIT];
+    scope_names_t segs;
     proven_size_t nseg = 0;
-    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, segs, &nseg, deny);
+    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, &segs, &nseg, deny);
     if (!proven_is_ok(e)) { res.err = e; return res; }
     if (nseg == 0) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
@@ -666,10 +563,10 @@ proven_result_file_t proven_fs_scope_open_file(const proven_fs_scope_t *scope, p
     }
 
     proven_sys_dirh_t parent = {0};
-    e = descend_to_parent(scope, segs, nseg - 1u, &parent, deny);
+    e = descend_to_parent(scope, &segs, nseg - 1u, &parent, deny);
     if (!proven_is_ok(e)) { res.err = e; return res; }
 
-    const scope_seg_t *leaf = &segs[nseg - 1u];
+    const scope_seg_t leaf_name = seg_at(&segs, nseg - 1u), *leaf = &leaf_name;
     const bool follow = scope_follow_symlinks(scope->policy.rules);
     const bool allow_nlr = scope_allow_non_link_reparse(scope->policy.rules);
 
@@ -682,6 +579,16 @@ proven_result_file_t proven_fs_scope_open_file(const proven_fs_scope_t *scope, p
             return res;
         }
     }
+
+    /* Truncated through the handle once every rule has passed: a file the scope refuses keeps its bytes. */
+    const bool trunc = (sys_flags & PROVEN_SYS_FS_TRUNC) != 0;
+    if (trunc) {
+        sys_flags &= ~PROVEN_SYS_FS_TRUNC;
+        if (!(sys_flags & PROVEN_SYS_FS_APPEND)) sys_flags |= PROVEN_SYS_FS_WRITE;
+    }
+    /* A file made under the owner-only rule is made so; otherwise the rule below would refuse it, and leave it. */
+    if ((scope->policy.rules & PROVEN_FS_RULE_REQUIRE_OWNER_ONLY) && (mode & (PROVEN_FS_CREATE | PROVEN_FS_CREATE_NEW)))
+        sys_flags |= PROVEN_SYS_FS_OWNER_ONLY;
 
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
     proven_sys_file_handle_t fh = proven_sys_fs_open_at_ex(parent, leaf->c, sys_flags, follow, allow_nlr, &why);
@@ -715,7 +622,7 @@ proven_result_file_t proven_fs_scope_open_file(const proven_fs_scope_t *scope, p
         }
     }
     if (rules & (PROVEN_FS_RULE_NO_SHORT_8_3 | PROVEN_FS_RULE_EXACT_CASE)) {
-        if (!verify_file_final_component(fh, leaf->c, leaf->len)) {
+        if (!final_name_is(NULL, &fh, leaf)) {
             (void)proven_sys_fs_close(fh);
             set_deny(deny, PROVEN_FS_DENY_SHORT_8_3_OR_CASE, PROVEN_ERR_PERMISSION);
             res.err = PROVEN_ERR_PERMISSION;
@@ -738,7 +645,18 @@ proven_result_file_t proven_fs_scope_open_file(const proven_fs_scope_t *scope, p
         }
     }
 
-    res.value = file_from_sys(fh);
+    if (trunc) {
+        proven_sys_fs_stat_t fst = {0};
+        if (!proven_sys_fs_fstat(fh, &fst)) e = PROVEN_ERR_IO;
+        else if (fst.is_regular && fst.size > 0) e = proven_fs_truncate(fsi_file(fh), 0);   /* a device or a FIFO has no length */
+        if (!proven_is_ok(e)) {
+            (void)proven_sys_fs_close(fh);
+            set_deny(deny, PROVEN_FS_DENY_NONE, e);
+            res.err = e;
+            return res;
+        }
+    }
+    res.value = fsi_file(fh);
     return res;
 }
 
@@ -746,7 +664,7 @@ proven_result_dirh_t proven_fs_scope_open_dir(const proven_fs_scope_t *scope, pr
                                               proven_fs_deny_reason_t *deny) {
     proven_result_dirh_t res = {0};
     set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_OK);
-    if (!scope || !SCOPE_DIRH_OK(scope->root)) {
+    if (!scope || !FSI_DIRH_OK(scope->root)) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
         res.err = PROVEN_ERR_INVALID_ARG;
         return res;
@@ -756,13 +674,13 @@ proven_result_dirh_t proven_fs_scope_open_dir(const proven_fs_scope_t *scope, pr
         res.err = PROVEN_ERR_PERMISSION;
         return res;
     }
-    scope_seg_t segs[SCOPE_DEPTH_LIMIT];
+    scope_names_t segs;
     proven_size_t nseg = 0;
-    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, segs, &nseg, deny);
+    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, &segs, &nseg, deny);
     if (!proven_is_ok(e)) { res.err = e; return res; }
 
     proven_sys_dirh_t d = {0};
-    e = descend_to_parent(scope, segs, nseg, &d, deny);
+    e = descend_to_parent(scope, &segs, nseg, &d, deny);
     if (!proven_is_ok(e)) { res.err = e; return res; }
     if (nseg == 0) {
         e = check_dirh_rules(scope, d, NULL, deny);
@@ -772,14 +690,14 @@ proven_result_dirh_t proven_fs_scope_open_dir(const proven_fs_scope_t *scope, pr
             return res;
         }
     }
-    res.value = dirh_from_sys(d);
+    res.value = fsi_dirh(d);
     return res;
 }
 
 proven_err_t proven_fs_scope_stat(const proven_fs_scope_t *scope, proven_u8str_view_t rel_path,
                                   proven_fs_stat_t *out, proven_fs_deny_reason_t *deny) {
     set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_OK);
-    if (!scope || !SCOPE_DIRH_OK(scope->root) || !out) {
+    if (!scope || !FSI_DIRH_OK(scope->root) || !out) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
         return PROVEN_ERR_INVALID_ARG;
     }
@@ -787,9 +705,9 @@ proven_err_t proven_fs_scope_stat(const proven_fs_scope_t *scope, proven_u8str_v
         set_deny(deny, PROVEN_FS_DENY_CAPABILITY, PROVEN_ERR_PERMISSION);
         return PROVEN_ERR_PERMISSION;
     }
-    scope_seg_t segs[SCOPE_DEPTH_LIMIT];
+    scope_names_t segs;
     proven_size_t nseg = 0;
-    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, segs, &nseg, deny);
+    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, &segs, &nseg, deny);
     if (!proven_is_ok(e)) return e;
     if (nseg == 0) {
         proven_err_t se = proven_fs_dirh_stat(scope->root, out);
@@ -798,10 +716,10 @@ proven_err_t proven_fs_scope_stat(const proven_fs_scope_t *scope, proven_u8str_v
     }
 
     proven_sys_dirh_t parent = {0};
-    e = descend_to_parent(scope, segs, nseg - 1u, &parent, deny);
+    e = descend_to_parent(scope, &segs, nseg - 1u, &parent, deny);
     if (!proven_is_ok(e)) return e;
 
-    const scope_seg_t *leaf = &segs[nseg - 1u];
+    const scope_seg_t leaf_name = seg_at(&segs, nseg - 1u), *leaf = &leaf_name;
     const proven_u32 rules = scope->policy.rules;
     proven_sys_fs_stat_t sse = {0};
     proven_sys_fs_stat_result_t sk = proven_sys_fs_stat_at(parent, leaf->c, &sse);
@@ -848,7 +766,7 @@ proven_err_t proven_fs_scope_stat(const proven_fs_scope_t *scope, proven_u8str_v
             proven_sys_fs_open_result_t dw = PROVEN_SYS_FS_OPEN_OK;
             proven_sys_dirh_t d = proven_sys_fs_dirh_open_at_ex(parent, leaf->c, false, scope_allow_non_link_reparse(rules), &dw);
             if (proven_sys_fs_dirh_valid(d)) {
-                bool ok = verify_dirh_final_component(d, leaf->c, leaf->len);
+                bool ok = final_name_is(&d, NULL, leaf);
                 proven_sys_fs_dirh_close(d);
                 if (!ok) {
                     proven_sys_fs_dirh_close(parent);
@@ -858,9 +776,9 @@ proven_err_t proven_fs_scope_stat(const proven_fs_scope_t *scope, proven_u8str_v
             }
         } else {
             proven_sys_fs_open_result_t fw = PROVEN_SYS_FS_OPEN_OK;
-            proven_sys_file_handle_t f = proven_sys_fs_open_at_ex(parent, leaf->c, PROVEN_SYS_FS_READ, false, scope_allow_non_link_reparse(rules), &fw);
+            proven_sys_file_handle_t f = proven_sys_fs_open_at_ex(parent, leaf->c, PROVEN_SYS_FS_PROBE, false, scope_allow_non_link_reparse(rules), &fw);
             if (fw == PROVEN_SYS_FS_OPEN_OK) {
-                bool ok = verify_file_final_component(f, leaf->c, leaf->len);
+                bool ok = final_name_is(NULL, &f, leaf);
                 (void)proven_sys_fs_close(f);
                 if (!ok) {
                     proven_sys_fs_dirh_close(parent);
@@ -871,7 +789,7 @@ proven_err_t proven_fs_scope_stat(const proven_fs_scope_t *scope, proven_u8str_v
         }
     }
 
-    proven_err_t r = proven_fs_stat_at(dirh_from_sys(parent), (proven_u8str_view_t){ (const proven_byte_t *)leaf->c, leaf->len }, out);
+    proven_err_t r = proven_fs_stat_at(fsi_dirh(parent), (proven_u8str_view_t){ (const proven_byte_t *)leaf->c, leaf->len }, out);
     proven_sys_fs_dirh_close(parent);
     if (!proven_is_ok(r)) set_deny(deny, PROVEN_FS_DENY_NONE, r);
     return r;
@@ -880,7 +798,7 @@ proven_err_t proven_fs_scope_stat(const proven_fs_scope_t *scope, proven_u8str_v
 proven_err_t proven_fs_scope_mkdir(const proven_fs_scope_t *scope, proven_u8str_view_t rel_path,
                                    bool recursive, proven_fs_deny_reason_t *deny) {
     set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_OK);
-    if (!scope || !SCOPE_DIRH_OK(scope->root)) {
+    if (!scope || !FSI_DIRH_OK(scope->root)) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
         return PROVEN_ERR_INVALID_ARG;
     }
@@ -888,9 +806,9 @@ proven_err_t proven_fs_scope_mkdir(const proven_fs_scope_t *scope, proven_u8str_
         set_deny(deny, PROVEN_FS_DENY_CAPABILITY, PROVEN_ERR_PERMISSION);
         return PROVEN_ERR_PERMISSION;
     }
-    scope_seg_t segs[SCOPE_DEPTH_LIMIT];
+    scope_names_t segs;
     proven_size_t nseg = 0;
-    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, segs, &nseg, deny);
+    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, &segs, &nseg, deny);
     if (!proven_is_ok(e)) return e;
     if (nseg == 0) {
         if (recursive) return PROVEN_OK;
@@ -901,9 +819,9 @@ proven_err_t proven_fs_scope_mkdir(const proven_fs_scope_t *scope, proven_u8str_
     const bool owner_only = (scope->policy.rules & PROVEN_FS_RULE_REQUIRE_OWNER_ONLY) != 0u;
     if (!recursive) {
         proven_sys_dirh_t parent = {0};
-        e = descend_to_parent(scope, segs, nseg - 1u, &parent, deny);
+        e = descend_to_parent(scope, &segs, nseg - 1u, &parent, deny);
         if (!proven_is_ok(e)) return e;
-        proven_sys_fs_open_result_t why = proven_sys_fs_mkdir_at(parent, segs[nseg - 1u].c, owner_only);
+        proven_sys_fs_open_result_t why = proven_sys_fs_mkdir_at(parent, seg_at(&segs, nseg - 1u).c, owner_only);
         proven_sys_fs_dirh_close(parent);
         if (why != PROVEN_SYS_FS_OPEN_OK) return map_pal_open_deny(why, deny);
         return PROVEN_OK;
@@ -914,22 +832,23 @@ proven_err_t proven_fs_scope_mkdir(const proven_fs_scope_t *scope, proven_u8str_
         return PROVEN_ERR_PERMISSION;
     }
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
-    proven_sys_dirh_t cur = proven_sys_fs_dirh_dup(SCOPE_DIRH_SYS(scope->root), &why);
+    proven_sys_dirh_t cur = proven_sys_fs_dirh_dup(FSI_DIRH_SYS(scope->root), &why);
     if (!proven_sys_fs_dirh_valid(cur)) return map_pal_open_deny(why, deny);
 
     const bool follow = scope_follow_symlinks(scope->policy.rules);
     const bool allow_nlr = scope_allow_non_link_reparse(scope->policy.rules);
     for (proven_size_t i = 0; i < nseg; ++i) {
-        proven_sys_fs_open_result_t mw = proven_sys_fs_mkdir_at(cur, segs[i].c, owner_only);
+        const scope_seg_t seg = seg_at(&segs, i);
+        proven_sys_fs_open_result_t mw = proven_sys_fs_mkdir_at(cur, seg.c, owner_only);
         if (mw != PROVEN_SYS_FS_OPEN_OK && mw != PROVEN_SYS_FS_OPEN_EXISTS) {
             proven_sys_fs_dirh_close(cur);
             return map_pal_open_deny(mw, deny);
         }
-        proven_sys_dirh_t next = proven_sys_fs_dirh_open_at_ex(cur, segs[i].c, follow, allow_nlr, &why);
+        proven_sys_dirh_t next = proven_sys_fs_dirh_open_at_ex(cur, seg.c, follow, allow_nlr, &why);
         proven_sys_fs_dirh_close(cur);
         if (!proven_sys_fs_dirh_valid(next)) return map_pal_open_deny(why, deny);
         cur = next;
-        e = check_dirh_rules(scope, cur, &segs[i], deny);
+        e = check_dirh_rules(scope, cur, &seg, deny);
         if (!proven_is_ok(e)) {
             proven_sys_fs_dirh_close(cur);
             return e;
@@ -942,7 +861,7 @@ proven_err_t proven_fs_scope_mkdir(const proven_fs_scope_t *scope, proven_u8str_
 proven_err_t proven_fs_scope_remove(const proven_fs_scope_t *scope, proven_u8str_view_t rel_path,
                                     proven_fs_type_t kind, proven_fs_deny_reason_t *deny) {
     set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_OK);
-    if (!scope || !SCOPE_DIRH_OK(scope->root) ||
+    if (!scope || !FSI_DIRH_OK(scope->root) ||
         (kind != PROVEN_FS_TYPE_FILE && kind != PROVEN_FS_TYPE_DIR)) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
         return PROVEN_ERR_INVALID_ARG;
@@ -951,9 +870,9 @@ proven_err_t proven_fs_scope_remove(const proven_fs_scope_t *scope, proven_u8str
         set_deny(deny, PROVEN_FS_DENY_CAPABILITY, PROVEN_ERR_PERMISSION);
         return PROVEN_ERR_PERMISSION;
     }
-    scope_seg_t segs[SCOPE_DEPTH_LIMIT];
+    scope_names_t segs;
     proven_size_t nseg = 0;
-    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, segs, &nseg, deny);
+    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, &segs, &nseg, deny);
     if (!proven_is_ok(e)) return e;
     if (nseg == 0) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
@@ -961,10 +880,10 @@ proven_err_t proven_fs_scope_remove(const proven_fs_scope_t *scope, proven_u8str
     }
 
     proven_sys_dirh_t parent = {0};
-    e = descend_to_parent(scope, segs, nseg - 1u, &parent, deny);
+    e = descend_to_parent(scope, &segs, nseg - 1u, &parent, deny);
     if (!proven_is_ok(e)) return e;
 
-    const scope_seg_t *leaf = &segs[nseg - 1u];
+    const scope_seg_t leaf_name = seg_at(&segs, nseg - 1u), *leaf = &leaf_name;
     const proven_u32 rules = scope->policy.rules;
     proven_sys_fs_stat_t sse = {0};
     proven_sys_fs_stat_result_t sk = proven_sys_fs_stat_at(parent, leaf->c, &sse);
@@ -1004,7 +923,7 @@ proven_err_t proven_fs_scope_rename(const proven_fs_scope_t *scope, proven_u8str
                                     proven_u8str_view_t to_rel, bool replace,
                                     proven_fs_deny_reason_t *deny) {
     set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_OK);
-    if (!scope || !SCOPE_DIRH_OK(scope->root)) {
+    if (!scope || !FSI_DIRH_OK(scope->root)) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
         return PROVEN_ERR_INVALID_ARG;
     }
@@ -1012,11 +931,11 @@ proven_err_t proven_fs_scope_rename(const proven_fs_scope_t *scope, proven_u8str
         set_deny(deny, PROVEN_FS_DENY_CAPABILITY, PROVEN_ERR_PERMISSION);
         return PROVEN_ERR_PERMISSION;
     }
-    scope_seg_t fsegs[SCOPE_DEPTH_LIMIT], tsegs[SCOPE_DEPTH_LIMIT];
+    scope_names_t fsegs, tsegs;
     proven_size_t fn = 0, tn = 0;
-    proven_err_t e = parse_rel_segments(from_rel, scope->policy.rules, fsegs, &fn, deny);
+    proven_err_t e = parse_rel_segments(from_rel, scope->policy.rules, &fsegs, &fn, deny);
     if (!proven_is_ok(e)) return e;
-    e = parse_rel_segments(to_rel, scope->policy.rules, tsegs, &tn, deny);
+    e = parse_rel_segments(to_rel, scope->policy.rules, &tsegs, &tn, deny);
     if (!proven_is_ok(e)) return e;
     if (fn == 0 || tn == 0) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
@@ -1024,24 +943,24 @@ proven_err_t proven_fs_scope_rename(const proven_fs_scope_t *scope, proven_u8str
     }
 
     proven_sys_dirh_t fdir = {0}, tdir = {0};
-    e = descend_to_parent(scope, fsegs, fn - 1u, &fdir, deny);
+    e = descend_to_parent(scope, &fsegs, fn - 1u, &fdir, deny);
     if (!proven_is_ok(e)) return e;
-    e = descend_to_parent(scope, tsegs, tn - 1u, &tdir, deny);
+    e = descend_to_parent(scope, &tsegs, tn - 1u, &tdir, deny);
     if (!proven_is_ok(e)) {
         proven_sys_fs_dirh_close(fdir);
         return e;
     }
 
-    const scope_seg_t *fleaf = &fsegs[fn - 1u];
-    const scope_seg_t *tleaf = &tsegs[tn - 1u];
+    const scope_seg_t fleaf_name = seg_at(&fsegs, fn - 1u), *fleaf = &fleaf_name;
+    const scope_seg_t tleaf_name = seg_at(&tsegs, tn - 1u), *tleaf = &tleaf_name;
     proven_err_t r = precheck_leaf_stat(scope, fdir, fleaf, false, deny);
     if (proven_is_ok(r) && replace) {
         r = precheck_leaf_stat(scope, tdir, tleaf, false, deny);
     }
     if (proven_is_ok(r)) {
-        r = proven_fs_rename_at(dirh_from_sys(fdir),
+        r = proven_fs_rename_at(fsi_dirh(fdir),
                                 (proven_u8str_view_t){ (const proven_byte_t *)fleaf->c, fleaf->len },
-                                dirh_from_sys(tdir),
+                                fsi_dirh(tdir),
                                 (proven_u8str_view_t){ (const proven_byte_t *)tleaf->c, tleaf->len },
                                 replace);
         if (!proven_is_ok(r)) {
@@ -1056,7 +975,7 @@ proven_err_t proven_fs_scope_rename(const proven_fs_scope_t *scope, proven_u8str
 proven_err_t proven_fs_scope_chmod(const proven_fs_scope_t *scope, proven_u8str_view_t rel_path,
                                    proven_fs_perms_t perms, proven_fs_deny_reason_t *deny) {
     set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_OK);
-    if (!scope || !SCOPE_DIRH_OK(scope->root)) {
+    if (!scope || !FSI_DIRH_OK(scope->root)) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
         return PROVEN_ERR_INVALID_ARG;
     }
@@ -1064,9 +983,9 @@ proven_err_t proven_fs_scope_chmod(const proven_fs_scope_t *scope, proven_u8str_
         set_deny(deny, PROVEN_FS_DENY_CAPABILITY, PROVEN_ERR_PERMISSION);
         return PROVEN_ERR_PERMISSION;
     }
-    scope_seg_t segs[SCOPE_DEPTH_LIMIT];
+    scope_names_t segs;
     proven_size_t nseg = 0;
-    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, segs, &nseg, deny);
+    proven_err_t e = parse_rel_segments(rel_path, scope->policy.rules, &segs, &nseg, deny);
     if (!proven_is_ok(e)) return e;
     if (nseg == 0) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
@@ -1074,13 +993,13 @@ proven_err_t proven_fs_scope_chmod(const proven_fs_scope_t *scope, proven_u8str_
     }
 
     proven_sys_dirh_t parent = {0};
-    e = descend_to_parent(scope, segs, nseg - 1u, &parent, deny);
+    e = descend_to_parent(scope, &segs, nseg - 1u, &parent, deny);
     if (!proven_is_ok(e)) return e;
 
-    const scope_seg_t *leaf = &segs[nseg - 1u];
+    const scope_seg_t leaf_name = seg_at(&segs, nseg - 1u), *leaf = &leaf_name;
     e = precheck_leaf_stat(scope, parent, leaf, true, deny);
     if (proven_is_ok(e)) {
-        e = proven_fs_chmod_at(dirh_from_sys(parent),
+        e = proven_fs_chmod_at(fsi_dirh(parent),
                                (proven_u8str_view_t){ (const proven_byte_t *)leaf->c, leaf->len },
                                perms);
         if (!proven_is_ok(e)) {
@@ -1099,13 +1018,13 @@ proven_result_u8str_t proven_fs_canonical(proven_allocator_t alloc, const proven
         return res;
     }
     if (scope_or_null) {
-        if (!SCOPE_DIRH_OK(scope_or_null->root)) {
+        if (!FSI_DIRH_OK(scope_or_null->root)) {
             res.err = PROVEN_ERR_INVALID_ARG;
             return res;
         }
-        scope_seg_t segs[SCOPE_DEPTH_LIMIT];
+        scope_names_t segs;
         proven_size_t nseg = 0;
-        proven_err_t e = parse_rel_segments(path, scope_or_null->policy.rules, segs, &nseg, NULL);
+        proven_err_t e = parse_rel_segments(path, scope_or_null->policy.rules, &segs, &nseg, NULL);
         if (!proven_is_ok(e)) { res.err = e; return res; }
         if (nseg == 0) return proven_fs_dirh_final_name(alloc, scope_or_null->root);
 
@@ -1113,9 +1032,9 @@ proven_result_u8str_t proven_fs_canonical(proven_allocator_t alloc, const proven
         probe.policy.allow_caps |= PROVEN_FS_ALLOW_READ | PROVEN_FS_ALLOW_TRAVERSE;
 
         proven_sys_dirh_t parent = {0};
-        e = descend_to_parent(&probe, segs, nseg - 1u, &parent, NULL);
+        e = descend_to_parent(&probe, &segs, nseg - 1u, &parent, NULL);
         if (!proven_is_ok(e)) { res.err = e; return res; }
-        const scope_seg_t *leaf = &segs[nseg - 1u];
+        const scope_seg_t leaf_name = seg_at(&segs, nseg - 1u), *leaf = &leaf_name;
         const bool follow = scope_follow_symlinks(probe.policy.rules);
         const bool allow_nlr = scope_allow_non_link_reparse(probe.policy.rules);
 
@@ -1129,55 +1048,55 @@ proven_result_u8str_t proven_fs_canonical(proven_allocator_t alloc, const proven
                 res.err = e;
                 return res;
             }
-            res = proven_fs_dirh_final_name(alloc, dirh_from_sys(dh));
+            res = proven_fs_dirh_final_name(alloc, fsi_dirh(dh));
             proven_sys_fs_dirh_close(dh);
             return res;
         }
         if (why != PROVEN_SYS_FS_OPEN_NOT_DIR) {
             proven_sys_fs_dirh_close(parent);
-            res.err = err_from_sys(why);
+            res.err = fsi_err(why);
             return res;
         }
-        proven_sys_file_handle_t fh = proven_sys_fs_open_at_ex(parent, leaf->c, PROVEN_SYS_FS_READ, follow, allow_nlr, &why);
+        proven_sys_file_handle_t fh = proven_sys_fs_open_at_ex(parent, leaf->c, PROVEN_SYS_FS_PROBE, follow, allow_nlr, &why);
         proven_sys_fs_dirh_close(parent);
         if (why != PROVEN_SYS_FS_OPEN_OK) {
-            res.err = err_from_sys(why);
+            res.err = fsi_err(why);
             return res;
         }
         if ((probe.policy.rules & (PROVEN_FS_RULE_NO_SHORT_8_3 | PROVEN_FS_RULE_EXACT_CASE)) &&
-            !verify_file_final_component(fh, leaf->c, leaf->len)) {
+            !final_name_is(NULL, &fh, leaf)) {
             (void)proven_sys_fs_close(fh);
             res.err = PROVEN_ERR_PERMISSION;
             return res;
         }
-        res = proven_fs_final_name(alloc, file_from_sys(fh));
+        res = proven_fs_final_name(alloc, fsi_file(fh));
         (void)proven_sys_fs_close(fh);
         return res;
     }
 
     char *cpath = NULL;
-    proven_err_t e = view_to_cstr(alloc, path, &cpath);
+    proven_err_t e = fsi_cstr(alloc, path, &cpath);
     if (!proven_is_ok(e)) { res.err = e; return res; }
     proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
     proven_sys_dirh_t dh = proven_sys_fs_dirh_open(cpath, &why);
     if (proven_sys_fs_dirh_valid(dh)) {
-        free_cstr(alloc, cpath);
-        res = proven_fs_dirh_final_name(alloc, dirh_from_sys(dh));
+        fsi_cstr_free(alloc, cpath);
+        res = proven_fs_dirh_final_name(alloc, fsi_dirh(dh));
         proven_sys_fs_dirh_close(dh);
         return res;
     }
     if (why != PROVEN_SYS_FS_OPEN_NOT_DIR) {
-        free_cstr(alloc, cpath);
-        res.err = err_from_sys(why);
+        fsi_cstr_free(alloc, cpath);
+        res.err = fsi_err(why);
         return res;
     }
-    proven_sys_file_handle_t fh = proven_sys_fs_open_checked(cpath, PROVEN_SYS_FS_READ, &why);
-    free_cstr(alloc, cpath);
+    proven_sys_file_handle_t fh = proven_sys_fs_open_checked(cpath, PROVEN_SYS_FS_PROBE, &why);
+    fsi_cstr_free(alloc, cpath);
     if (why != PROVEN_SYS_FS_OPEN_OK) {
-        res.err = err_from_sys(why);
+        res.err = fsi_err(why);
         return res;
     }
-    res = proven_fs_final_name(alloc, file_from_sys(fh));
+    res = proven_fs_final_name(alloc, fsi_file(fh));
     (void)proven_sys_fs_close(fh);
     return res;
 }
@@ -1279,6 +1198,61 @@ proven_err_t proven_fs_sandbox_allow(proven_fs_sandbox_t *sb, proven_u8str_view_
     return PROVEN_OK;
 }
 
+/* Where `cand` leads, absolute: the real name of what is there, and for what is not, of its nearest
+ * directory that is, with the rest behind it. */
+static proven_err_t sb_resolve_candidate_abs(proven_allocator_t alloc, proven_u8str_view_t cand,
+                                             proven_u8str_t *out_abs) {
+    *out_abs = (proven_u8str_t){0};
+    proven_result_u8str_t c = proven_fs_canonical(alloc, NULL, cand);
+    if (proven_is_ok(c.err)) {
+        *out_abs = c.value;
+        return PROVEN_OK;
+    }
+    if (c.err != PROVEN_ERR_NOT_FOUND) return c.err;
+
+    /* Walk up lexical parents until an existing ancestor yields its canonical path. */
+    proven_u8str_t norm = {0};
+    proven_err_t e = proven_path_normalize(alloc, cand, FSI_PATH_STYLE, PROVEN_PATH_NORM_REJECT_ESCAPE, &norm);
+    if (!proven_is_ok(e)) return e;
+    proven_u8str_view_t cur = proven_u8str_as_view(&norm);
+    proven_u8str_view_t parent = cur;
+    proven_u8str_t base_canon = {0};
+    while (parent.size > 0) {
+        parent = proven_path_dirname(parent, FSI_PATH_STYLE);
+        if (parent.size == 0) break;
+        proven_result_u8str_t pc = proven_fs_canonical(alloc, NULL, parent);
+        if (proven_is_ok(pc.err)) {
+            base_canon = pc.value;
+            break;
+        }
+        if (pc.err != PROVEN_ERR_NOT_FOUND) {
+            proven_u8str_destroy(alloc, &norm);
+            return pc.err;
+        }
+    }
+    if (base_canon.internal.len == 0) {
+        if (proven_path_classify(cur, FSI_PATH_STYLE).kind != PROVEN_PATH_KIND_RELATIVE) {
+            *out_abs = norm;
+            return PROVEN_OK;
+        }
+        /* No name of a relative path is there: it is under the current directory. */
+        const proven_result_u8str_t here = proven_fs_canonical(alloc, NULL, PROVEN_LIT("."));
+        if (!proven_is_ok(here.err)) {
+            proven_u8str_destroy(alloc, &norm);
+            return here.err;
+        }
+        base_canon = here.value;
+        parent = (proven_u8str_view_t){ cur.ptr, 0 };
+    }
+    proven_size_t off = parent.size;
+    while (off < cur.size && proven_path_is_sep(cur.ptr[off], FSI_PATH_STYLE)) ++off;
+    proven_u8str_view_t tail = { cur.ptr + off, cur.size - off };
+    e = proven_path_join(alloc, proven_u8str_as_view(&base_canon), tail, FSI_PATH_STYLE, out_abs);
+    proven_u8str_destroy(alloc, &base_canon);
+    proven_u8str_destroy(alloc, &norm);
+    return e;
+}
+
 proven_err_t proven_fs_sandbox_deny(proven_fs_sandbox_t *sb, proven_u8str_view_t deny_path) {
     if (!sb || !sb->internal || !proven_alloc_is_valid(sb->alloc) || deny_path.size == 0) {
         return PROVEN_ERR_INVALID_ARG;
@@ -1297,7 +1271,8 @@ proven_err_t proven_fs_sandbox_deny(proven_fs_sandbox_t *sb, proven_u8str_view_t
             entry.has_id = true;
         }
     } else if (dc.err == PROVEN_ERR_NOT_FOUND) {
-        e = proven_path_normalize(sb->alloc, deny_path, SCOPE_PATH_STYLE, PROVEN_PATH_NORM_DEFAULT, &entry.path_canon);
+        /* Not there yet: kept as a candidate would be resolved, or the two would never meet. */
+        e = sb_resolve_candidate_abs(sb->alloc, deny_path, &entry.path_canon);
         if (!proven_is_ok(e)) return e;
     } else {
         return dc.err;
@@ -1316,22 +1291,22 @@ const proven_fs_scope_t *proven_fs_sandbox_scope(const proven_fs_sandbox_t *sb, 
 
 static bool path_is_prefix_or_eq(proven_u8str_view_t root, proven_u8str_view_t cand, proven_u8str_view_t *out_rel) {
     proven_size_t rlen = root.size;
-    while (rlen > 1u && proven_path_is_sep(root.ptr[rlen - 1u], SCOPE_PATH_STYLE)) --rlen;
+    while (rlen > 1u && proven_path_is_sep(root.ptr[rlen - 1u], FSI_PATH_STYLE)) --rlen;
     if (cand.size < rlen) return false;
     const proven_u8str_view_t rslice = { root.ptr, rlen };
     const proven_u8str_view_t cslice = { cand.ptr, rlen };
-    if (!proven_path_same_lexical(rslice, cslice, SCOPE_PATH_STYLE)) return false;
+    if (!proven_path_same_lexical(rslice, cslice, FSI_PATH_STYLE)) return false;
     if (cand.size == rlen) {
         if (out_rel) *out_rel = (proven_u8str_view_t){ cand.ptr, 0 };
         return true;
     }
-    if (rlen == 1u && proven_path_is_sep(root.ptr[0], SCOPE_PATH_STYLE)) {
+    if (rlen == 1u && proven_path_is_sep(root.ptr[0], FSI_PATH_STYLE)) {
         if (out_rel) *out_rel = (proven_u8str_view_t){ cand.ptr + 1u, cand.size - 1u };
         return true;
     }
-    if (!proven_path_is_sep(cand.ptr[rlen], SCOPE_PATH_STYLE)) return false;
+    if (!proven_path_is_sep(cand.ptr[rlen], FSI_PATH_STYLE)) return false;
     proven_size_t off = rlen + 1u;
-    while (off < cand.size && proven_path_is_sep(cand.ptr[off], SCOPE_PATH_STYLE)) ++off;
+    while (off < cand.size && proven_path_is_sep(cand.ptr[off], FSI_PATH_STYLE)) ++off;
     if (out_rel) *out_rel = (proven_u8str_view_t){ cand.ptr + off, cand.size - off };
     return true;
 }
@@ -1341,49 +1316,6 @@ static bool obj_id_hits_deny(const sb_state_t *st, proven_fs_obj_id_t id) {
         if (st->denies[i].has_id && proven_fs_obj_id_eq(id, st->denies[i].obj_id)) return true;
     }
     return false;
-}
-
-static proven_err_t sb_resolve_candidate_abs(proven_allocator_t alloc, proven_u8str_view_t cand,
-                                             proven_u8str_t *out_abs) {
-    *out_abs = (proven_u8str_t){0};
-    proven_result_u8str_t c = proven_fs_canonical(alloc, NULL, cand);
-    if (proven_is_ok(c.err)) {
-        *out_abs = c.value;
-        return PROVEN_OK;
-    }
-    if (c.err != PROVEN_ERR_NOT_FOUND) return c.err;
-
-    /* Walk up lexical parents until an existing ancestor yields its canonical path. */
-    proven_u8str_t norm = {0};
-    proven_err_t e = proven_path_normalize(alloc, cand, SCOPE_PATH_STYLE, PROVEN_PATH_NORM_REJECT_ESCAPE, &norm);
-    if (!proven_is_ok(e)) return e;
-    proven_u8str_view_t cur = proven_u8str_as_view(&norm);
-    proven_u8str_view_t parent = cur;
-    proven_u8str_t base_canon = {0};
-    while (parent.size > 0) {
-        parent = proven_path_dirname(parent, SCOPE_PATH_STYLE);
-        if (parent.size == 0) break;
-        proven_result_u8str_t pc = proven_fs_canonical(alloc, NULL, parent);
-        if (proven_is_ok(pc.err)) {
-            base_canon = pc.value;
-            break;
-        }
-        if (pc.err != PROVEN_ERR_NOT_FOUND) {
-            proven_u8str_destroy(alloc, &norm);
-            return pc.err;
-        }
-    }
-    if (base_canon.internal.len == 0) {
-        *out_abs = norm;
-        return PROVEN_OK;
-    }
-    proven_size_t off = parent.size;
-    while (off < cur.size && proven_path_is_sep(cur.ptr[off], SCOPE_PATH_STYLE)) ++off;
-    proven_u8str_view_t tail = { cur.ptr + off, cur.size - off };
-    e = proven_path_join(alloc, proven_u8str_as_view(&base_canon), tail, SCOPE_PATH_STYLE, out_abs);
-    proven_u8str_destroy(alloc, &base_canon);
-    proven_u8str_destroy(alloc, &norm);
-    return e;
 }
 
 proven_err_t proven_fs_sandbox_resolve(const proven_fs_sandbox_t *sb, proven_u8str_view_t candidate_path,
@@ -1396,7 +1328,7 @@ proven_err_t proven_fs_sandbox_resolve(const proven_fs_sandbox_t *sb, proven_u8s
     }
     const sb_state_t *st = (const sb_state_t *)sb->internal;
 
-    const proven_path_parts_t parts = proven_path_classify(candidate_path, SCOPE_PATH_STYLE);
+    const proven_path_parts_t parts = proven_path_classify(candidate_path, FSI_PATH_STYLE);
     if (parts.kind == PROVEN_PATH_KIND_WIN_DEVICE || parts.kind == PROVEN_PATH_KIND_WIN_EXTENDED) {
         set_deny(deny, PROVEN_FS_DENY_DEVICE_NAMESPACE, PROVEN_ERR_PERMISSION);
         return PROVEN_ERR_PERMISSION;
@@ -1456,9 +1388,9 @@ proven_err_t proven_fs_sandbox_resolve(const proven_fs_sandbox_t *sb, proven_u8s
         return PROVEN_ERR_PERMISSION;
     }
 
-    scope_seg_t segs[SCOPE_DEPTH_LIMIT];
+    scope_names_t segs;
     proven_size_t nseg = 0;
-    e = parse_rel_segments(best_rel, scope->policy.rules, segs, &nseg, deny);
+    e = parse_rel_segments(best_rel, scope->policy.rules, &segs, &nseg, deny);
     if (!proven_is_ok(e)) {
         proven_u8str_destroy(sb->alloc, &resolved);
         return e;
@@ -1467,7 +1399,7 @@ proven_err_t proven_fs_sandbox_resolve(const proven_fs_sandbox_t *sb, proven_u8s
     /* Check intermediate directories and existing leaf object IDs against the deny list. */
     if (nseg > 0) {
         proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_OK;
-        proven_sys_dirh_t cur = proven_sys_fs_dirh_dup(SCOPE_DIRH_SYS(scope->root), &why);
+        proven_sys_dirh_t cur = proven_sys_fs_dirh_dup(FSI_DIRH_SYS(scope->root), &why);
         if (!proven_sys_fs_dirh_valid(cur)) {
             proven_u8str_destroy(sb->alloc, &resolved);
             return map_pal_open_deny(why, deny);
@@ -1475,18 +1407,19 @@ proven_err_t proven_fs_sandbox_resolve(const proven_fs_sandbox_t *sb, proven_u8s
         const bool follow = scope_follow_symlinks(scope->policy.rules);
         const bool allow_nlr = scope_allow_non_link_reparse(scope->policy.rules);
         for (proven_size_t k = 0; k < nseg; ++k) {
-            proven_sys_dirh_t next = proven_sys_fs_dirh_open_at_ex(cur, segs[k].c, follow, allow_nlr, &why);
+            const scope_seg_t seg = seg_at(&segs, k);
+            proven_sys_dirh_t next = proven_sys_fs_dirh_open_at_ex(cur, seg.c, follow, allow_nlr, &why);
             if (proven_sys_fs_dirh_valid(next)) {
                 proven_sys_fs_dirh_close(cur);
                 cur = next;
-                e = check_dirh_rules(scope, cur, &segs[k], deny);
+                e = check_dirh_rules(scope, cur, &seg, deny);
                 if (!proven_is_ok(e)) {
                     proven_sys_fs_dirh_close(cur);
                     proven_u8str_destroy(sb->alloc, &resolved);
                     return e;
                 }
                 proven_fs_obj_id_t oid = {0};
-                if (proven_fs_obj_id_dirh(dirh_from_sys(cur), &oid) == PROVEN_OK && obj_id_hits_deny(st, oid)) {
+                if (proven_fs_obj_id_dirh(fsi_dirh(cur), &oid) == PROVEN_OK && obj_id_hits_deny(st, oid)) {
                     proven_sys_fs_dirh_close(cur);
                     proven_u8str_destroy(sb->alloc, &resolved);
                     set_deny(deny, PROVEN_FS_DENY_DENY_LIST, PROVEN_ERR_PERMISSION);
@@ -1494,12 +1427,12 @@ proven_err_t proven_fs_sandbox_resolve(const proven_fs_sandbox_t *sb, proven_u8s
                 }
             } else if (why == PROVEN_SYS_FS_OPEN_NOT_DIR && k + 1u == nseg) {
                 proven_sys_fs_stat_t sse = {0};
-                if (proven_sys_fs_stat_at(cur, segs[k].c, &sse) == PROVEN_SYS_FS_STAT_OK) {
+                if (proven_sys_fs_stat_at(cur, seg.c, &sse) == PROVEN_SYS_FS_STAT_OK) {
                     proven_fs_obj_id_t lid = { .volume_id = sse.dev, .file_id_lo = sse.ino, .file_id_hi = 0u,
                                                .nlink = sse.nlink, .reliable = true };
-                    proven_sys_file_handle_t lf = proven_sys_fs_open_at_ex(cur, segs[k].c, PROVEN_SYS_FS_READ, follow, allow_nlr, &why);
+                    proven_sys_file_handle_t lf = proven_sys_fs_open_at_ex(cur, seg.c, PROVEN_SYS_FS_PROBE, follow, allow_nlr, &why);
                     if (why == PROVEN_SYS_FS_OPEN_OK) {
-                        (void)proven_fs_obj_id_file(file_from_sys(lf), &lid);
+                        (void)proven_fs_obj_id_file(fsi_file(lf), &lid);
                         (void)proven_sys_fs_close(lf);
                     }
                     if (obj_id_hits_deny(st, lid)) {
@@ -1536,7 +1469,7 @@ proven_err_t proven_fs_sandbox_resolve(const proven_fs_sandbox_t *sb, proven_u8s
 /* ------------------------------------------------------------------------------------------ */
 
 proven_err_t proven_internal_scope_caps(const proven_fs_scope_t *scope, proven_u32 caps, proven_fs_deny_reason_t *deny) {
-    if (!scope || !SCOPE_DIRH_OK(scope->root)) {
+    if (!scope || !FSI_DIRH_OK(scope->root)) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
         return PROVEN_ERR_INVALID_ARG;
     }
@@ -1553,22 +1486,22 @@ proven_err_t proven_internal_scope_parent(const proven_fs_scope_t *scope, proven
     set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_OK);
     proven_err_t e = proven_internal_scope_caps(scope, caps, deny);
     if (!proven_is_ok(e)) return e;
-    scope_seg_t segs[SCOPE_DEPTH_LIMIT];
+    scope_names_t segs;
     proven_size_t nseg = 0;
-    e = parse_rel_segments(rel, scope->policy.rules, segs, &nseg, deny);
+    e = parse_rel_segments(rel, scope->policy.rules, &segs, &nseg, deny);
     if (!proven_is_ok(e)) return e;
     if (nseg == 0) {
         set_deny(deny, PROVEN_FS_DENY_NONE, PROVEN_ERR_INVALID_ARG);
         return PROVEN_ERR_INVALID_ARG;
     }
     proven_sys_dirh_t d = {0};
-    e = descend_to_parent(scope, segs, nseg - 1u, &d, deny);
+    e = descend_to_parent(scope, &segs, nseg - 1u, &d, deny);
     if (!proven_is_ok(e)) return e;
     if (nseg == 1u) {
         e = check_dirh_rules(scope, d, NULL, deny);
         if (!proven_is_ok(e)) { proven_sys_fs_dirh_close(d); return e; }
     }
-    const scope_seg_t *lf = &segs[nseg - 1u];
+    const scope_seg_t lf_name = seg_at(&segs, nseg - 1u), *lf = &lf_name;
     e = precheck_leaf_stat(scope, d, lf, false, deny);
     if (proven_is_ok(e) && (scope->policy.rules & PROVEN_FS_RULE_NO_CROSS_MOUNT)) {
         proven_sys_fs_stat_t st = {0};
@@ -1581,6 +1514,6 @@ proven_err_t proven_internal_scope_parent(const proven_fs_scope_t *scope, proven
     for (proven_size_t i = 0; i < lf->len; ++i) leaf[i] = (proven_byte_t)lf->c[i];
     leaf[lf->len] = 0;
     *leaf_len = lf->len;
-    *parent = dirh_from_sys(d);
+    *parent = fsi_dirh(d);
     return PROVEN_OK;
 }

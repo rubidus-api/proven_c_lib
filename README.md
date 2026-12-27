@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** — **Proven C library v0.151.1** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.151.1/proven_c_lib-v0.151.1.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.151.1/proven_c_lib-manual-v0.151.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.151.1/proven_c_lib-manual-v0.151.1-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.151.1/proven_c_lib-manual-v0.151.1-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.151.1/proven_c_lib-manual-v0.151.1-ko-html.zip)
+[한국어](README.ko.md) | **English** — **Proven C library v0.152.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.152.0/proven_c_lib-v0.152.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.152.0/proven_c_lib-manual-v0.152.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.152.0/proven_c_lib-manual-v0.152.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.152.0/proven_c_lib-manual-v0.152.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.152.0/proven_c_lib-manual-v0.152.0-ko-html.zip)
 
 # Proven C library
 
@@ -16,7 +16,7 @@ Proven C began in order to bring three ideas in from the bottom up - allocators 
 
 > A twelve-library C23 stack rebuilding the C library from the bottom up - built on one rule: **memory should know where it came from.**
 
-- Version: proven_c_lib-v0.151.1 | Standard: C23 | License: MIT | No dependencies beyond the C library
+- Version: proven_c_lib-v0.152.0 | Standard: C23 | License: MIT | No dependencies beyond the C library
 - Versions are semantic (`MAJOR.MINOR.PATCH` from v0.0.1, 2026-09-04); earlier `v26.MM.DDx` releases stay as published.
 
 ---
@@ -103,7 +103,7 @@ Within `proven_base`, engine and protocol code leans on the lower vocabulary-and
 | Area | What was actually checked |
 |---|---|
 | **Build & sanitizer gates** | C23 (`-std=c23`, falling back to `-std=c2x`), `-Werror` (`strict-error`), ASan, UBSan, TSan, `PROVEN_FREESTANDING`; a 12-entry cross-build matrix (compile and link only); Windows MinGW-w64 x86-64 and i686 run on Windows 11 before releases that reach Windows code (last full run, v0.138.0: three `fs_scope` failures on both, fixed and the 57 affected tests run again with 0 FAIL) |
-| **Tests and documentation** | 251 test executables in every full run (264 test files with the freestanding-only, benchmark and cross-only ones), each described in `TEST.md`; the manual's 262 example programs compiled and run by the maintainers' build before each release |
+| **Tests and documentation** | 252 test executables in every full run (265 test files with the freestanding-only, benchmark and cross-only ones), each described in `TEST.md`; the manual's 262 example programs compiled and run by the maintainers' build before each release |
 | **Decimal-float conversion** | All 4,278,190,080 finite `binary32` values (0 mismatches against the host `strtod`/`snprintf`) and 2,560,000,000 random `binary64` values (0 mismatches); on one x86-64 machine parsing ~1.15-1.7x and shortest formatting ~3.7x faster than glibc ([details](docs/float-correctness-and-performance.md)) |
 | **Math functions** | `float_math.h`'s 35 functions, binary64 and binary32, on both the FPU path and the integer-only path, against expected results computed with GNU MPFR |
 | **Out of memory & decoder bounds** | Tests fail the N-th allocation for N = 1, 2, ... until a whole exchange runs (the HTTP client, the event loop and others); decoders take the caller's bounds on output, window and header sizes |

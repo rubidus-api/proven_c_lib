@@ -2,6 +2,7 @@
 #include "proven/path.h"
 #include "proven/utf.h"
 #include "proven/memory.h"
+#include "fs_internal.h"
 
 static proven_path_style_t resolve_style(proven_path_style_t style) {
     if (style == PROVEN_PATH_STYLE_HOST) {
@@ -59,7 +60,7 @@ bool proven_path_is_sep(proven_byte_t c, proven_path_style_t style) {
     return c == '/';
 }
 
-static bool is_dos_reserved_name(proven_u8str_view_t name) {
+bool proven_internal_path_dos_reserved(proven_u8str_view_t name) {
     if (!name.ptr || name.size == 0) return false;
     proven_size_t stem = 0;
     while (stem < name.size && name.ptr[stem] != '.' && name.ptr[stem] != ':') ++stem;
@@ -73,7 +74,21 @@ static bool is_dos_reserved_name(proven_u8str_view_t name) {
         const proven_u8str_view_t v = { name.ptr, 3 };
         return ascii_ci_eq(v, "COM", 3) || ascii_ci_eq(v, "LPT", 3);
     }
-    return false;
+    if (stem == 5 && name.ptr[3] == 0xC2u && (name.ptr[4] == 0xB9u || name.ptr[4] == 0xB2u || name.ptr[4] == 0xB3u)) {
+        /* Windows reads the superscripts 1, 2 and 3 as the digits. */
+        const proven_u8str_view_t v = { name.ptr, 3 };
+        return ascii_ci_eq(v, "COM", 3) || ascii_ci_eq(v, "LPT", 3);
+    }
+    const proven_u8str_view_t whole = { name.ptr, stem };
+    return ascii_ci_eq(whole, "CONIN$", 6) || ascii_ci_eq(whole, "CONOUT$", 7);
+}
+
+/* Whether `seg`, put first after nothing or after a single separator, would be read as the start of
+ * another kind of Windows path: "C:" as a drive, "??" as the NT prefix. "./" before it keeps it a name. */
+static bool seg_needs_dot(proven_u8str_view_t seg, proven_path_style_t st, bool rooted) {
+    if (st != PROVEN_PATH_STYLE_WINDOWS || seg.size < 2) return false;
+    if (rooted) return seg.size == 2 && seg.ptr[0] == '?' && seg.ptr[1] == '?';
+    return ascii_is_alpha(seg.ptr[0]) && seg.ptr[1] == ':';
 }
 
 static void find_ads_in_rest(proven_path_parts_t *parts) {
@@ -484,6 +499,12 @@ proven_err_t proven_path_normalize(
         if (i > 0) e = proven_u8str_append_grow(alloc, &tmp, (proven_u8str_view_t){ &sep, 1 });
         if (proven_is_ok(e)) e = proven_u8str_append_grow(alloc, &tmp, PROVEN_LIT(".."));
     }
+    const bool rooted = parts.kind == PROVEN_PATH_KIND_WIN_ROOTED;
+    if (proven_is_ok(e) && nsegs > 0 && leading_ups == 0 && (rooted || parts.kind == PROVEN_PATH_KIND_RELATIVE) &&
+        seg_needs_dot((proven_u8str_view_t){ parts.rest.ptr + segs[0].off, segs[0].len }, st, rooted)) {
+        e = proven_u8str_append_grow(alloc, &tmp, PROVEN_LIT("."));
+        if (proven_is_ok(e)) e = proven_u8str_append_grow(alloc, &tmp, (proven_u8str_view_t){ &sep, 1 });
+    }
     for (proven_size_t i = 0; proven_is_ok(e) && i < nsegs; ++i) {
         if (i > 0 || leading_ups > 0) {
             e = proven_u8str_append_grow(alloc, &tmp, (proven_u8str_view_t){ &sep, 1 });
@@ -567,6 +588,7 @@ proven_err_t proven_path_join(
     return PROVEN_OK;
 }
 
+/* The names of a normalized rest; a "." (all of an empty path, or a guard before a first name) is none. */
 static proven_size_t split_segs_into(proven_u8str_view_t rest, proven_path_style_t st, path_seg_t *out) {
     proven_size_t n = 0, pos = 0;
     while (pos < rest.size) {
@@ -574,6 +596,7 @@ static proven_size_t split_segs_into(proven_u8str_view_t rest, proven_path_style
         if (pos >= rest.size) break;
         proven_size_t s = pos;
         while (pos < rest.size && !proven_path_is_sep(rest.ptr[pos], st)) ++pos;
+        if (pos - s == 1 && rest.ptr[s] == '.') continue;
         if (out) out[n] = (path_seg_t){ s, pos - s };
         ++n;
     }
@@ -678,6 +701,11 @@ proven_err_t proven_path_relative(
         if (proven_is_ok(e)) e = proven_u8str_append_grow(alloc, &tmp, PROVEN_LIT(".."));
         wrote = true;
     }
+    if (proven_is_ok(e) && !wrote && common < tc &&
+        seg_needs_dot((proven_u8str_view_t){ pt.rest.ptr + ts[common].off, ts[common].len }, st, false)) {
+        e = proven_u8str_append_grow(alloc, &tmp, PROVEN_LIT("."));
+        wrote = true;
+    }
     for (proven_size_t i = common; proven_is_ok(e) && i < tc; ++i) {
         if (wrote) e = proven_u8str_append_grow(alloc, &tmp, PROVEN_LIT("/"));
         if (proven_is_ok(e)) {
@@ -724,7 +752,16 @@ bool proven_path_name_ok(proven_u8str_view_t name, proven_path_style_t style) {
     }
     const proven_byte_t last = name.ptr[name.size - 1];
     if (last == ' ' || last == '.') return false;
-    return !is_dos_reserved_name(name);
+    return !proven_internal_path_dos_reserved(name);
+}
+
+static proven_byte_t safe_name_byte(proven_byte_t c) {
+    switch (c) {
+        case '<': case '>': case ':': case '"': case '/': case '\\': case '|': case '?': case '*': case 0x7f:
+            return '_';
+        default:
+            return c < 0x20 ? (proven_byte_t)'_' : c;
+    }
 }
 
 proven_err_t proven_path_safe_name(
@@ -744,49 +781,36 @@ proven_err_t proven_path_safe_name(
         else base = (proven_u8str_view_t){ name.ptr, 0 };
     }
 
-    proven_byte_t clean[512];
-    proven_size_t n = 0;
-    for (proven_size_t i = 0; i < base.size && n < sizeof(clean); ++i) {
-        const proven_byte_t c = base.ptr[i];
-        const bool bad = c < 0x20 || c == 0x7f || c == '<' || c == '>' || c == ':' ||
-                         c == '"' || c == '/' || c == '\\' || c == '|' || c == '?' || c == '*';
-        clean[n++] = bad ? '_' : c;
+    /* What Windows drops from the end of a name, and spaces before it. The bytes replaced below are
+     * neither, so the name is trimmed as it came. */
+    while (base.size > 0 && (base.ptr[base.size - 1] == '.' || base.ptr[base.size - 1] == ' ')) --base.size;
+    while (base.size > 0 && base.ptr[0] == ' ') { ++base.ptr; --base.size; }
+
+    proven_size_t stem = base.size, ext = 0;
+    if (stem > cap) {
+        for (proven_size_t i = base.size; i > 0 && base.size - i < 16; --i) {
+            if (base.ptr[i - 1] == '.') { ext = base.size - (i - 1); break; }
+        }
+        if (ext >= cap) ext = 0;
+        stem = cap - ext;
+        while (stem > 0 && (base.ptr[stem] & 0xC0u) == 0x80u) --stem;
+        if (ext == 0) while (stem > 0 && (base.ptr[stem - 1] == '.' || base.ptr[stem - 1] == ' ')) --stem;
     }
-    while (n > 0 && (clean[n - 1] == '.' || clean[n - 1] == ' ')) --n;
-    proven_size_t lead = 0;
-    while (lead < n && clean[lead] == ' ') ++lead;
 
     proven_size_t at = 0;
-    if (n - lead == 0) {
-        static const char fallback[] = "dropped";
-        if (cap < 7) return PROVEN_ERR_OUT_OF_BOUNDS;
-        (void)proven_mem_copy(out, cap, (proven_mem_view_t){ (const proven_byte_t *)fallback, 7 });
+    for (proven_size_t i = 0; i < stem; ++i) out[at++] = safe_name_byte(base.ptr[i]);
+    for (proven_size_t i = base.size - ext; i < base.size; ++i) out[at++] = safe_name_byte(base.ptr[i]);
+    if (at == 0) {
+        (void)proven_mem_copy(out, cap, (proven_mem_view_t){ (const proven_byte_t *)"dropped", 7 });
         at = 7;
-    } else {
-        const proven_u8str_view_t cleaned = { clean + lead, n - lead };
-        if (is_dos_reserved_name(cleaned)) out[at++] = '_';
-        const proven_size_t room = cap - at;
-        if (cleaned.size <= room) {
-            (void)proven_mem_copy(out + at, cap - at, (proven_mem_view_t){ cleaned.ptr, cleaned.size });
-            at += cleaned.size;
-        } else {
-            proven_size_t ext = 0;
-            for (proven_size_t i = cleaned.size; i > 0 && cleaned.size - i < 16; --i) {
-                if (cleaned.ptr[i - 1] == '.') { ext = cleaned.size - (i - 1); break; }
-            }
-            if (ext >= room) ext = 0;
-            proven_size_t stem = room - ext;
-            while (stem > 0 && (cleaned.ptr[stem] & 0xC0u) == 0x80u) --stem;
-            if (stem == 0 && ext == 0) return PROVEN_ERR_OUT_OF_BOUNDS;
-            if (stem > 0) {
-                (void)proven_mem_copy(out + at, cap - at, (proven_mem_view_t){ cleaned.ptr, stem });
-                at += stem;
-            }
-            if (ext > 0) {
-                (void)proven_mem_copy(out + at, cap - at, (proven_mem_view_t){ cleaned.ptr + cleaned.size - ext, ext });
-                at += ext;
-            }
+    }
+    if (proven_internal_path_dos_reserved((proven_u8str_view_t){ out, at })) {
+        /* "_" before it; with no room for that, in place of its first letter. */
+        if (at < cap) {
+            (void)proven_mem_move(out + 1, cap - 1, (proven_mem_view_t){ out, at });
+            ++at;
         }
+        out[0] = '_';
     }
     if (out_len) *out_len = at;
     return PROVEN_OK;
@@ -804,7 +828,7 @@ static bool win_part_is_odd(proven_u8str_view_t seg) {
             return false;
         }
     }
-    return is_dos_reserved_name(seg);
+    return proven_internal_path_dos_reserved(seg);
 }
 
 bool proven_path_win_wants_extended(proven_u8str_view_t path) {

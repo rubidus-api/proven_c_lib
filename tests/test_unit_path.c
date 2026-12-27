@@ -161,6 +161,53 @@ int main(void) {
                        veq(proven_u8str_as_view(&out), "\\\\?\\C:\\dir\\CON.txt"), "win_to_extended odd allowed", NULL);
     proven_u8str_destroy(heap, &out);
 
+    PROVEN_TEST_SECTION("a normal form keeps the kind of the path (RFC-0090 F-P2-8, F-P2-9)",
+                        "Drop '..' and '.' before names that alone would be a drive or the NT prefix.", "Read seg_needs_dot in fs/src/path.c.");
+    static const struct { const char *in, *want; } KIND[] = {
+        { "x/../C:/y", "./C:/y" }, { "./C:/y", "./C:/y" }, { "a/../b:c", "./b:c" }, { "../C:/y", "../C:/y" },
+        { "/a/../?" "?/C:/x", "/./?" "?/C:/x" }, { "x/../ab/C:/y", "ab/C:/y" },
+    };
+    for (size_t i = 0; i < sizeof KIND / sizeof KIND[0]; ++i) {
+        PROVEN_TEST_ASSERT(proven_path_normalize(heap, sv(KIND[i].in), PROVEN_PATH_STYLE_WINDOWS, 0, &out) == PROVEN_OK &&
+                           veq(proven_u8str_as_view(&out), KIND[i].want), KIND[i].in, NULL);
+        PROVEN_TEST_ASSERT(proven_path_classify(proven_u8str_as_view(&out), PROVEN_PATH_STYLE_WINDOWS).kind ==
+                           proven_path_classify(sv(KIND[i].in), PROVEN_PATH_STYLE_WINDOWS).kind, "the kind is the same", NULL);
+        proven_u8str_destroy(heap, &out);
+    }
+    PROVEN_TEST_ASSERT(proven_path_normalize(heap, sv("x/../C:/y"), PROVEN_PATH_STYLE_POSIX, 0, &out) == PROVEN_OK &&
+                       veq(proven_u8str_as_view(&out), "C:/y"), "POSIX has no drives", NULL);
+    proven_u8str_destroy(heap, &out);
+    static const struct { const char *base, *target, *want; } REL[] = {
+        { ".", "a", "a" }, { "a", ".", ".." }, { ".", ".", "." }, { "a/..", "b/c", "b/c" }, { "x", "x/C:/y", "./C:/y" }, { "./C:/a", "./C:/b", "../b" },
+    };
+    for (size_t i = 0; i < sizeof REL / sizeof REL[0]; ++i) {
+        PROVEN_TEST_ASSERT(proven_path_relative(heap, sv(REL[i].base), sv(REL[i].target), PROVEN_PATH_STYLE_WINDOWS, &out) == PROVEN_OK &&
+                           veq(proven_u8str_as_view(&out), REL[i].want), REL[i].want, NULL);
+        proven_u8str_destroy(heap, &out);
+    }
+
+    PROVEN_TEST_SECTION("safe_name: long names, cuts and the rest of the device names (RFC-0090 F-P2-10)",
+                        "A cut leaves valid UTF-8 that Windows takes, with its extension.", "Read proven_path_safe_name.");
+    static const char *const DEV[] = { "COM\xC2\xB9", "lpt\xC2\xB3.txt", "CONIN$", "conout$.log" };
+    for (size_t i = 0; i < sizeof DEV / sizeof DEV[0]; ++i) {
+        PROVEN_TEST_ASSERT(!proven_path_name_ok(sv(DEV[i]), PROVEN_PATH_STYLE_WINDOWS), "a device name is refused", NULL);
+        PROVEN_TEST_ASSERT(proven_path_safe_name(sv(DEV[i]), sbuf, sizeof sbuf, &slen) == PROVEN_OK && sbuf[0] == '_', "and made safe", NULL);
+    }
+    char longname[1300];
+    size_t ln = 0;
+    while (ln < 1200) { memcpy(longname + ln, "\xED\x95\x9C", 3); ln += 3; }
+    memcpy(longname + ln, ".txt", 5);
+    proven_byte_t big[600];
+    for (proven_size_t cap = 16; cap <= sizeof big; ++cap) {
+        PROVEN_TEST_ASSERT(proven_path_safe_name(sv(longname), big, cap, &slen) == PROVEN_OK && slen <= cap && slen + 3 > cap &&
+                           memcmp(big + slen - 4, ".txt", 4) == 0 &&
+                           proven_utf8_validate((proven_u8str_view_t){ .ptr = big, .size = slen }, NULL) == PROVEN_OK, "cut on a character, extension kept", NULL);
+    }
+    PROVEN_TEST_ASSERT(proven_path_safe_name(sv("aaaaaaaaaaaaaa  bbbbbbbbbbbbbbbbbbbbbbbb"), big, 16, &slen) == PROVEN_OK && slen == 14, "no space at a cut", NULL);
+    PROVEN_TEST_ASSERT(proven_path_safe_name(sv("CONxxxxxxxxx.123456789012"), big, 16, &slen) == PROVEN_OK &&
+                       proven_path_name_ok((proven_u8str_view_t){ .ptr = big, .size = slen }, PROVEN_PATH_STYLE_WINDOWS), "a cut makes no device name", NULL);
+    PROVEN_TEST_ASSERT(proven_path_safe_name(sv("CON:x"), big, 16, &slen) == PROVEN_OK && slen == 5 && memcmp(big, "CON_x", 5) == 0, "CON:x", NULL);
+
     PROVEN_TEST_PASS("path algebra ok");
     return 0;
 }

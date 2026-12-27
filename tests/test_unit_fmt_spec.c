@@ -173,6 +173,19 @@ int main(void) {
             "64 binary digits plus a 0b prefix plus 234 zeros.");
     }
 
+    PROVEN_TEST_SECTION("a view without a pointer", "Refused whatever the precision (RFC-0090 F-P5-2).", "The precision reads the bytes to cut on a character.");
+    {
+        static proven_byte_t room[64];
+        const proven_u8str_view_t none = { .ptr = NULL, .size = 8 };
+        static const char *const f[] = { "{}", "{:.3}", "{:.20}" };
+        for (int i = 0; i < 3; ++i) {
+            proven_u8str_t s = proven_u8str_borrow(room, sizeof room);
+            proven_arg_t args[2] = { proven_arg_none(), PROVEN_ARG(none) };
+            proven_fmt_result_t w = proven_u8str_fmt_v2_internal((proven_allocator_t){0}, &s, false, f[i], (proven_allocator_t){0}, args, 2);
+            PROVEN_TEST_ASSERT(w.err == PROVEN_ERR_INVALID_ARG, "INVALID_ARG", "");
+        }
+    }
+
     PROVEN_TEST_PASS("the format spec grammar behaves.");
     return 0;
 }

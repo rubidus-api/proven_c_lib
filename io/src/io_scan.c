@@ -350,13 +350,13 @@ proven_err_t proven_sysio_scanner_scan_v2_impl(proven_sysio_scanner_t *scanner, 
 
     proven_result_mem_mut_t stage_mem = alloc.alloc_fn(alloc.ctx, stage_bytes, alignof(proven_sysio_scan_stage_t));
     if (!proven_is_ok(stage_mem.err) || !stage_mem.value.ptr) {
-        return stage_mem.err;
+        return proven_is_ok(stage_mem.err) ? PROVEN_ERR_NOMEM : stage_mem.err;
     }
 
     proven_result_mem_mut_t scratch_mem = alloc.alloc_fn(alloc.ctx, scratch_bytes, alignof(proven_scan_arg_t));
     if (!proven_is_ok(scratch_mem.err) || !scratch_mem.value.ptr) {
         alloc.free_fn(alloc.ctx, stage_mem.value.ptr);
-        return scratch_mem.err;
+        return proven_is_ok(scratch_mem.err) ? PROVEN_ERR_NOMEM : scratch_mem.err;
     }
 
     proven_sysio_scan_stage_t *stages = (proven_sysio_scan_stage_t *)stage_mem.value.ptr;

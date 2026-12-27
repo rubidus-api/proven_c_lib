@@ -28,8 +28,11 @@
  *   PROVEN_ERR_UNSUPPORTED. Waiting polls the child every 1 to 10 ms.
  * - A write to a child that is gone answers PROVEN_ERR_EOF; it never raises SIGPIPE in this
  *   process. No signal handler is installed and SIGCHLD is not touched.
- * - proven_proc_close never leaves a running child behind: it kills it (its tree with
- *   PROVEN_PROC_NEW_GROUP) and reaps it.
+ * - proven_proc_close does not leave a running child behind: it kills it (its tree with
+ *   PROVEN_PROC_NEW_GROUP) and reaps it. A child this process may not kill (a set-uid program that
+ *   changed its user) is waited for 2 s at most and then left running, in proven_proc_close and also in
+ *   proven_proc_run after `until` or `stop`, which then answers PROVEN_ERR_TIMEOUT. On POSIX such a
+ *   child stays a zombie, once it ends, until this process ends.
  *
  * Deadlines are absolute readings of proven_time_monotonic_now, as proven_net_deadline_t is.
  *
@@ -158,7 +161,7 @@ proven_err_t proven_proc_kill_tree(proven_proc_t *p);
 
 /**
  * @brief Close the pipes, end the child if it runs (its tree with NEW_GROUP, also after the child
- *        itself exited), reap it and free the object. NULL is ignored. Wait first to let it finish.
+ *        itself exited), reap it and free the object; one that may not be killed is left after 2 s. NULL is ignored. Wait first to let it finish.
  */
 void proven_proc_close(proven_proc_t *p);
 
@@ -191,7 +194,8 @@ typedef struct {
  * exit, whichever comes first. A child cut short
  * by `until` or `stop` is killed with its tree (NEW_GROUP is added).
  * @return PROVEN_OK when the child ran (look at timed_out and stopped); a spawn error; or
- *         PROVEN_ERR_INVALID_STATE when its status was lost (as proven_proc_wait). On an error
+ *         PROVEN_ERR_INVALID_STATE when its status was lost (as proven_proc_wait); or PROVEN_ERR_TIMEOUT
+ *         when `until` or `stop` was to end it and this process may not kill it: it still runs. On an error
  *         *res is empty and needs no destroy.
  */
 [[nodiscard]] proven_err_t proven_proc_run(proven_allocator_t alloc, const proven_proc_spec_t *spec,

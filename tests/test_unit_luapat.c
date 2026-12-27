@@ -324,6 +324,30 @@ int main(void) {
             "NULL pat ptr with nonzero size rejected", "");
     }
 
+    PROVEN_TEST_SECTION("the step budget covers what one step reads (RFC-0090 F-P5-1)",
+        "%b and %1 read many bytes in one step; the budget must bound them too.",
+        "Read lp_charge in fmt/src/luapat.c.");
+    {
+        enum { N = 1 << 17 };
+        proven_allocator_t heap = proven_heap_allocator();
+        proven_result_mem_mut_t m = heap.alloc_fn(heap.ctx, N, 1);
+        PROVEN_TEST_ASSERT(m.err == PROVEN_OK, "a long subject", "");
+        const proven_u8str_view_t subj = { m.value.ptr, N };
+        bool found = true;
+        memset(m.value.ptr, '(', N);
+        PROVEN_TEST_ASSERT(proven_luapat_find(subj, sv("%b()"), 0, 0, &found, NULL, NULL, NULL, NULL) == PROVEN_ERR_LIMIT && !found,
+            "unbalanced brackets end at the budget", "");
+        memset(m.value.ptr, 'a', N);
+        PROVEN_TEST_ASSERT(proven_luapat_find(subj, sv("(.*)%1x"), 0, 0, &found, NULL, NULL, NULL, NULL) == PROVEN_ERR_LIMIT && !found,
+            "a back reference compared over and over ends at the budget", "");
+        memset(m.value.ptr, '(', N / 2);
+        memset(m.value.ptr + N / 2, ')', N / 2);
+        proven_size_t end = 0;
+        PROVEN_TEST_ASSERT(proven_luapat_find(subj, sv("^%b()$"), 0, 0, &found, NULL, &end, NULL, NULL) == PROVEN_OK && found && end == N,
+            "one long balanced run is within it", "");
+        heap.free_fn(heap.ctx, m.value.ptr);
+    }
+
     PROVEN_TEST_PASS("every Lua 5.4 pattern rule, limit, and substitution contract holds.");
     return 0;
 }

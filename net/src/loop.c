@@ -807,19 +807,25 @@ static void watch_rearm_after_ready(proven_loop_t *l, loop_watch_t *fw) {
         if (fw->node.flags & F_OVR) return;
 #if LOOP_IOCP
         int ar = fw->ops->win_arm ? fw->ops->win_arm(fw->ctx) : -1;
+        if (ar >= 0) fw->node.flags &= (proven_u8)~F_WAIT;
         if (ar == 1) ov_held(l, &fw->node, F_OVR);
         else if (ar == 0) node_queue(l, &fw->node, D_RECEIVED);
+        else if (!(fw->node.flags & F_WAIT)) {        /* told once: the owner's next read answers the error */
+            fw->node.flags |= F_WAIT;
+            node_queue(l, &fw->node, D_RECEIVED);
+        }
 #else
         proven_u32 bytes = 0;
         proven_sys_net_result_t r = proven_sys_net_ov_recv(l->port, (proven_sys_socket_t)fw->handle,
                                                            &fw->ov, (void *)0, 0, false, &bytes);
         if (r == PROVEN_SYS_NET_IN_PROGRESS) ov_held(l, &fw->node, F_OVR);
+        else node_queue(l, &fw->node, D_RECEIVED);    /* no room now: tried again after the next turn's `ready` */
 #endif
         return;
     }
 #endif
 #if LOOP_HAS_SEL
-    (void)node_watch(l, &fw->node, fw->handle, PROVEN_NET_READABLE);
+    if (node_watch(l, &fw->node, fw->handle, PROVEN_NET_READABLE) != PROVEN_OK) node_queue(l, &fw->node, D_RECEIVED);
 #endif
 }
 

@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #if !defined(_WIN32) && !defined(_WIN64)
+#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ < 8 && !defined(_FILE_OFFSET_BITS)
+#define _FILE_OFFSET_BITS 64           /* off_t of 64 bits on 32-bit systems too */
+#endif
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif
@@ -50,8 +53,9 @@ static bool sw_buf_set(proven_allocator_t a, char **buf, proven_size_t *cap, pro
         *len = n;
         return true;
     }
+    const bool same = *buf && src == *buf;             /* growing copies the old bytes, and frees `src` */
     if (!sw_buf_ensure(a, buf, cap, n + 1)) return false;
-    if (n > 0 && *buf != src) memmove(*buf, src, n);
+    if (n > 0 && !same) memmove(*buf, src, n);
     (*buf)[n] = '\0';
     *len = n;
     return true;
@@ -218,8 +222,10 @@ static void sw_wd_remove_prefix(proven_sys_fs_watch_t *w, const char *old_rel, p
     }
 }
 
-static void sw_wd_rename_prefix(proven_sys_fs_watch_t *w, const char *old_rel, proven_size_t old_len,
+/* False when memory ran out: the watches that could not be given their new path are dropped. */
+static bool sw_wd_rename_prefix(proven_sys_fs_watch_t *w, const char *old_rel, proven_size_t old_len,
                                 const char *new_rel, proven_size_t new_len) {
+    bool all = true;
     for (proven_size_t i = 0; i < w->wd_count; ++i) {
         sw_wd_entry_t *e = &w->wds[i];
         bool match_exact = (e->rel_len == old_len && memcmp(e->rel, old_rel, old_len) == 0);
@@ -228,7 +234,14 @@ static void sw_wd_rename_prefix(proven_sys_fs_watch_t *w, const char *old_rel, p
         proven_size_t tail_len = e->rel_len - old_len;
         proven_size_t total = new_len + tail_len;
         char *nr = (char *)sw_alloc(w->alloc, total + 1, 1);
-        if (!nr) continue;
+        if (!nr) {
+            (void)inotify_rm_watch(w->ifd, e->wd);
+            sw_free(w->alloc, e->rel);
+            w->wds[i] = w->wds[--w->wd_count];
+            --i;                                       /* the entry that took its place */
+            all = false;
+            continue;
+        }
         if (new_len > 0) memcpy(nr, new_rel, new_len);
         if (tail_len > 0) memcpy(nr + new_len, e->rel + old_len, tail_len);
         nr[total] = '\0';
@@ -236,6 +249,7 @@ static void sw_wd_rename_prefix(proven_sys_fs_watch_t *w, const char *old_rel, p
         e->rel = nr;
         e->rel_len = total;
     }
+    return all;
 }
 
 static bool sw_synth_push(proven_sys_fs_watch_t *w, proven_fs_watch_kind_t kind, const char *path, proven_size_t len) {
@@ -283,8 +297,37 @@ static proven_err_t sw_add_dir_fd(proven_sys_fs_watch_t *w, int fd, const char *
     return PROVEN_OK;
 }
 
+static int sw_open_rel_dir_nofollow(int root_fd, const char *rel, proven_size_t rel_len) {
+    int cur = openat(root_fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (cur < 0) return -1;
+    proven_size_t i = 0;
+    while (i < rel_len) {
+        while (i < rel_len && rel[i] == '/') ++i;
+        if (i >= rel_len) break;
+        proven_size_t j = i;
+        while (j < rel_len && rel[j] != '/') ++j;
+        proven_size_t slen = j - i;
+        if (slen == 0 || slen > 255 || (slen == 1 && rel[i] == '.') ||
+            (slen == 2 && rel[i] == '.' && rel[i + 1] == '.')) {
+            close(cur);
+            errno = ENOENT;
+            return -1;
+        }
+        char seg[256];
+        memcpy(seg, rel + i, slen);
+        seg[slen] = '\0';
+        int next = openat(cur, seg, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        const int e = errno;
+        close(cur);
+        if (next < 0) { errno = e; return -1; }
+        cur = next;
+        i = j;
+    }
+    return cur;
+}
+
 typedef struct {
-    int fd;
+    int fd;                 /* the start's; -1: opened when it is visited, so that a wide tree holds one */
     char *rel;
     proven_size_t rel_len;
     proven_size_t depth;
@@ -311,6 +354,17 @@ static proven_err_t sw_walk_add_watches(proven_sys_fs_watch_t *w, int start_fd,
     while (sp > 0) {
         sw_walk_item_t cur = stack[--sp];
         int wd = -1;
+        if (cur.fd < 0) {
+            cur.fd = sw_open_rel_dir_nofollow(w->root_fd, cur.rel, cur.rel_len);
+            if (cur.fd < 0) {
+                const int e = errno;
+                sw_free(w->alloc, cur.rel);
+                /* Gone, not a directory any more, or not ours to read: nothing to watch. Out of
+                 * descriptors or memory: the tree would be watched in part. */
+                if (e == EMFILE || e == ENFILE || e == ENOMEM) { ret = sw_errno_err(e); break; }
+                continue;
+            }
+        }
         proven_err_t ae = sw_add_dir_fd(w, cur.fd, cur.rel, cur.rel_len, (void *)0, is_open && cur.depth == 0 && start_len == 0, &wd);
         if (ae != PROVEN_OK) {
             close(cur.fd);
@@ -337,13 +391,15 @@ static proven_err_t sw_walk_add_watches(proven_sys_fs_watch_t *w, int start_fd,
         while ((ent = readdir(dp)) != (void *)0) {
             const char *name = ent->d_name;
             if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'))) continue;
-            int child_fd = openat(dirfd(dp), name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-            if (child_fd < 0) continue; /* not a dir, symlink (ELOOP), or vanished */
+            if (ent->d_type != DT_DIR) {
+                struct stat st;
+                if (ent->d_type != DT_UNKNOWN || fstatat(dirfd(dp), name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+                    !S_ISDIR(st.st_mode)) continue;
+            }
             proven_size_t nlen = strlen(name);
             proven_size_t clen = cur.rel_len ? (cur.rel_len + 1 + nlen) : nlen;
             char *crel = (char *)sw_alloc(w->alloc, clen + 1, 1);
             if (!crel) {
-                close(child_fd);
                 ret = PROVEN_ERR_NOMEM;
                 break;
             }
@@ -360,7 +416,6 @@ static proven_err_t sw_walk_add_watches(proven_sys_fs_watch_t *w, int start_fd,
                 proven_size_t nscap = scap * 2;
                 sw_walk_item_t *ns = (sw_walk_item_t *)sw_alloc(w->alloc, nscap * sizeof(sw_walk_item_t), alignof(sw_walk_item_t));
                 if (!ns) {
-                    close(child_fd);
                     sw_free(w->alloc, crel);
                     ret = PROVEN_ERR_NOMEM;
                     break;
@@ -370,7 +425,7 @@ static proven_err_t sw_walk_add_watches(proven_sys_fs_watch_t *w, int start_fd,
                 stack = ns;
                 scap = nscap;
             }
-            stack[sp++] = (sw_walk_item_t){ .fd = child_fd, .rel = crel, .rel_len = clen, .depth = cur.depth + 1 };
+            stack[sp++] = (sw_walk_item_t){ .fd = -1, .rel = crel, .rel_len = clen, .depth = cur.depth + 1 };
         }
         closedir(dp); /* closes cur.fd */
         sw_free(w->alloc, cur.rel);
@@ -379,38 +434,11 @@ static proven_err_t sw_walk_add_watches(proven_sys_fs_watch_t *w, int start_fd,
 
     while (sp > 0) {
         --sp;
-        close(stack[sp].fd);
+        if (stack[sp].fd >= 0) close(stack[sp].fd);
         sw_free(w->alloc, stack[sp].rel);
     }
     sw_free(w->alloc, stack);
     return ret;
-}
-
-static int sw_open_rel_dir_nofollow(int root_fd, const char *rel, proven_size_t rel_len) {
-    int cur = openat(root_fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (cur < 0) return -1;
-    proven_size_t i = 0;
-    while (i < rel_len) {
-        while (i < rel_len && rel[i] == '/') ++i;
-        if (i >= rel_len) break;
-        proven_size_t j = i;
-        while (j < rel_len && rel[j] != '/') ++j;
-        proven_size_t slen = j - i;
-        if (slen == 0 || slen > 255 || (slen == 1 && rel[i] == '.') ||
-            (slen == 2 && rel[i] == '.' && rel[i + 1] == '.')) {
-            close(cur);
-            return -1;
-        }
-        char seg[256];
-        memcpy(seg, rel + i, slen);
-        seg[slen] = '\0';
-        int next = openat(cur, seg, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        close(cur);
-        if (next < 0) return -1;
-        cur = next;
-        i = j;
-    }
-    return cur;
 }
 
 static void sw_join_rel(char *dst, const char *dir_rel, proven_size_t dir_len,
@@ -634,7 +662,8 @@ proven_err_t proven_sys_fs_watch_next(proven_sys_fs_watch_t *w, proven_fs_watch_
             if (w->has_pending_move) {
                 w->has_pending_move = false;
                 if (w->pending_is_dir && w->subtree) {
-                    sw_wd_rename_prefix(w, w->pending_old, w->pending_old_len, w->out_path, rel_len);
+                    if (!sw_wd_rename_prefix(w, w->pending_old, w->pending_old_len, w->out_path, rel_len) &&
+                        !sw_synth_push(w, PROVEN_FS_WATCH_OVERFLOW, w->out_path, rel_len)) return PROVEN_ERR_NOMEM;
                 }
                 proven_size_t dummy = 0;
                 if (!sw_buf_set(w->alloc, &w->out_old, &w->out_old_cap, &dummy,
@@ -710,6 +739,7 @@ void proven_sys_fs_watch_win_cancel(proven_sys_fs_watch_t *w) { (void)w; }
  * ========================================================================== */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "proven_sys_fs.h"
 
 #define SW_WIN_FILTER (FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | \
                        FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE | \
@@ -723,6 +753,7 @@ struct proven_sys_fs_watch {
     bool subtree;
     bool pending;
     bool iocp_attached;
+    DWORD arm_err;                                    /* attached: why the last arm failed; what _next answers */
     bool overflow;
 
     proven_byte_t *raw;
@@ -834,32 +865,20 @@ proven_err_t proven_sys_fs_watch_open(proven_allocator_t alloc, proven_u8str_vie
     if (!dir_z) { proven_sys_fs_watch_close(w); return PROVEN_ERR_NOMEM; }
     memcpy(dir_z, dir.ptr, dir.size);
     dir_z[dir.size] = '\0';
-    int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, dir_z, -1, NULL, 0);
-    if (wlen <= 0) {
-        sw_free(alloc, dir_z);
-        proven_sys_fs_watch_close(w);
-        return PROVEN_ERR_INVALID_ARG;
-    }
-    WCHAR *wpath = (WCHAR *)sw_alloc(alloc, (proven_size_t)wlen * sizeof(WCHAR), alignof(WCHAR));
-    if (!wpath) {
-        sw_free(alloc, dir_z);
-        proven_sys_fs_watch_close(w);
-        return PROVEN_ERR_NOMEM;
-    }
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, dir_z, -1, wpath, wlen) <= 0) {
-        sw_free(alloc, wpath);
-        sw_free(alloc, dir_z);
-        proven_sys_fs_watch_close(w);
-        return PROVEN_ERR_INVALID_ARG;
-    }
+    const bool text_ok = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, dir_z, -1, NULL, 0) > 0;
+    WCHAR *wpath = text_ok ? proven_sys_fs_win_path(dir_z) : NULL;
     sw_free(alloc, dir_z);
+    if (!wpath) {
+        proven_sys_fs_watch_close(w);
+        return text_ok ? PROVEN_ERR_NOMEM : PROVEN_ERR_INVALID_ARG;
+    }
 
     w->dir_h = CreateFileW(wpath, FILE_LIST_DIRECTORY,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            NULL, OPEN_EXISTING,
                            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
     DWORD ce = GetLastError();
-    sw_free(alloc, wpath);
+    HeapFree(GetProcessHeap(), 0, wpath);
     if (w->dir_h == INVALID_HANDLE_VALUE) {
         proven_sys_fs_watch_close(w);
         return sw_win_err(ce);
@@ -1010,7 +1029,7 @@ proven_err_t proven_sys_fs_watch_next(proven_sys_fs_watch_t *w, proven_fs_watch_
             return PROVEN_OK;
         }
 
-        if (w->iocp_attached) return PROVEN_ERR_AGAIN;
+        if (w->iocp_attached) return w->arm_err ? sw_win_err(w->arm_err) : PROVEN_ERR_AGAIN;
 
         if (w->pending) {
             proven_err_t pe = sw_win_poll_done(w);
@@ -1081,7 +1100,11 @@ int proven_sys_fs_watch_win_arm(proven_sys_fs_watch_t *w) {
     if (!w || !w->iocp_attached) return -1;
     if (w->pending) return 1;
     if (proven_sys_fs_watch_has_buffered(w)) return 0;
-    if (!sw_win_arm_internal(w, false)) return -1;
+    w->arm_err = 0;
+    if (!sw_win_arm_internal(w, false)) {
+        w->arm_err = GetLastError();
+        return -1;
+    }
     return w->overflow ? 0 : 1;
 }
 

@@ -185,7 +185,12 @@ proven_fs_obj_id_t proven_fs_scope_root_id(const proven_fs_scope_t *scope);
 [[nodiscard]]
 proven_fs_policy_t proven_fs_scope_policy(const proven_fs_scope_t *scope);
 
-/** @brief Open or create a file at `rel_path` confined under `scope`. */
+/**
+ * @brief Open or create a file at `rel_path` confined under `scope`.
+ *
+ * TRUNC takes effect after every check: a refused open leaves the file's bytes. Under
+ * PROVEN_FS_RULE_REQUIRE_OWNER_ONLY a file this call creates is owner-only from the start.
+ */
 [[nodiscard]]
 proven_result_file_t proven_fs_scope_open_file(const proven_fs_scope_t *scope, proven_u8str_view_t rel_path,
                                                int mode, proven_fs_deny_reason_t *deny);
@@ -244,6 +249,8 @@ proven_err_t proven_fs_sandbox_allow(proven_fs_sandbox_t *sb, proven_u8str_view_
  *
  * Stores both the canonical path prefix and (when present on disk) the physical object ID
  * so symlinks, junctions, hard links, 8.3 short names, and case variants are blocked.
+ * A path that is not there yet is resolved as a candidate is - its deepest existing directory
+ * followed, a relative one from the current directory of this call - so the rule holds once it is made.
  */
 [[nodiscard]]
 proven_err_t proven_fs_sandbox_deny(proven_fs_sandbox_t *sb, proven_u8str_view_t deny_path);

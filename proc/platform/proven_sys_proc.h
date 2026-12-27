@@ -46,6 +46,9 @@ proven_err_t proven_sys_proc_read(proven_sys_proc_t *p, proven_mem_mut_t out, pr
 /* *how: 1 exited, 2 signaled. */
 proven_err_t proven_sys_proc_wait(proven_sys_proc_t *p, proven_time_t until, int *how, int *code);
 proven_err_t proven_sys_proc_kill(proven_sys_proc_t *p, bool tree);
+/* End the child itself and wait for it. One this process may not kill is waited for 2 s at most, once:
+ * then PROVEN_ERR_TIMEOUT, and the child is left running. PROVEN_ERR_INVALID_STATE: its status is lost. */
+proven_err_t proven_sys_proc_settle(proven_sys_proc_t *p);
 proven_i64 proven_sys_proc_id(const proven_sys_proc_t *p);
 void proven_sys_proc_destroy(proven_allocator_t alloc, proven_sys_proc_t *p);
 

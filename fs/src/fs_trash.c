@@ -29,10 +29,10 @@
 
 static proven_err_t trash_has(proven_allocator_t a, proven_u8str_view_t path, bool *out) {
     char *p = NULL;
-    proven_err_t err = proven_internal_ops_cstr(a, path, &p);
+    proven_err_t err = fsi_cstr(a, path, &p);
     if (!proven_is_ok(err)) return err;
-    err = proven_internal_ops_err(proven_sys_fs_trash_supported(p, out));
-    proven_internal_ops_cstr_free(a, p);
+    err = fsi_err(proven_sys_fs_trash_supported(p, out));
+    fsi_cstr_free(a, p);
     return err;
 }
 
@@ -48,11 +48,11 @@ static proven_err_t trash_one_ex(proven_allocator_t a, proven_u8str_view_t path,
     if (!proven_is_ok(err)) return err;
     if (!has) return PROVEN_ERR_UNSUPPORTED;
     char *p = NULL;
-    err = proven_internal_ops_cstr(a, path, &p);
+    err = fsi_cstr(a, path, &p);
     if (!proven_is_ok(err)) return err;
     char left[1024];
-    err = proven_internal_ops_err(proven_sys_fs_trash_path(p, allow_rename, left, sizeof left));
-    proven_internal_ops_cstr_free(a, p);
+    err = fsi_err(proven_sys_fs_trash_path(p, allow_rename, left, sizeof left));
+    fsi_cstr_free(a, p);
     if (!proven_is_ok(err) && left[0] && trash_path)   /* renamed for the shell and not put back: where it is */
         (void)proven_internal_ops_join(a, PROVEN_LIT(""), proven_u8str_view_from_cstr(left), trash_path);
     return err;
@@ -83,7 +83,7 @@ static void trash_each_sys(proven_allocator_t a, const proven_u8str_view_t *path
         errs[i] = proven_internal_ops_split(paths[i], &dir, &name);
         if (proven_is_ok(errs[i])) errs[i] = trash_has(a, paths[i], &has);
         if (proven_is_ok(errs[i]) && !has) errs[i] = PROVEN_ERR_UNSUPPORTED;
-        if (proven_is_ok(errs[i])) errs[i] = proven_internal_ops_cstr(a, paths[i], &cs[k]);
+        if (proven_is_ok(errs[i])) errs[i] = fsi_cstr(a, paths[i], &cs[k]);
         if (proven_is_ok(errs[i])) at[k++] = i;
     }
     proven_sys_fs_trash_paths((const char *const *)cs, k, res, lit);
@@ -91,13 +91,13 @@ static void trash_each_sys(proven_allocator_t a, const proven_u8str_view_t *path
         const proven_size_t i = at[j];
         if (lit[j]) {
             char where[1024];
-            errs[i] = proven_internal_ops_err(proven_sys_fs_trash_path(cs[j], true, where, sizeof where));
+            errs[i] = fsi_err(proven_sys_fs_trash_path(cs[j], true, where, sizeof where));
             if (!proven_is_ok(errs[i]) && where[0] && proven_u8str_as_view(left).size == 0)
                 (void)proven_internal_ops_join(a, PROVEN_LIT(""), proven_u8str_view_from_cstr(where), left);
         } else {
-            errs[i] = proven_internal_ops_err(res[j]);
+            errs[i] = fsi_err(res[j]);
         }
-        proven_internal_ops_cstr_free(a, cs[j]);
+        fsi_cstr_free(a, cs[j]);
     }
     a.free_fn(a.ctx, m.value.ptr);
 }
@@ -131,11 +131,11 @@ static proven_err_t trash_dir(proven_allocator_t a, proven_u8str_t *out) {
 /* The device of `path` (followed), with NOT_FOUND told apart: proven_fs_stat answers IO for both. */
 static proven_err_t trash_stat_dev(proven_allocator_t a, proven_u8str_view_t path, unsigned long long *dev) {
     char *c = NULL;
-    proven_err_t err = proven_internal_ops_cstr(a, path, &c);
+    proven_err_t err = fsi_cstr(a, path, &c);
     if (!proven_is_ok(err)) return err;
     proven_sys_fs_stat_t st = {0};
     proven_sys_fs_stat_result_t r = proven_sys_fs_stat_checked(c, &st);
-    proven_internal_ops_cstr_free(a, c);
+    fsi_cstr_free(a, c);
     if (r == PROVEN_SYS_FS_STAT_NOT_FOUND) return PROVEN_ERR_NOT_FOUND;
     if (r != PROVEN_SYS_FS_STAT_OK) return PROVEN_ERR_IO;
     *dev = st.dev;
@@ -295,7 +295,7 @@ static proven_err_t trash_own_dir(proven_fs_dirh_t in, proven_u8str_view_t name,
     proven_fs_stat_t st;
     proven_err_t err = proven_fs_stat_at(in, name, &st);
     if (err == PROVEN_ERR_NOT_FOUND && !create)
-        return proven_sys_fs_dirh_writable(OPS_DIRH_SYS(in)) ? PROVEN_OK : PROVEN_ERR_UNSUPPORTED;
+        return proven_sys_fs_dirh_writable(FSI_DIRH_SYS(in)) ? PROVEN_OK : PROVEN_ERR_UNSUPPORTED;
     bool own = false;
     if (!proven_is_ok(err) || st.is_link || st.type != PROVEN_FS_TYPE_DIR ||
         !proven_is_ok(proven_fs_is_owner_only_at(in, name, &own)) || !own)
@@ -336,7 +336,7 @@ static proven_err_t trash_at_top(proven_allocator_t a, proven_u8str_view_t top, 
     proven_err_t err = PROVEN_ERR_UNSUPPORTED;
     bool admin = false;
     proven_sys_fs_stat_t ss = {0};
-    if (proven_sys_fs_stat_at(OPS_DIRH_SYS(t.value), ".Trash", &ss) == PROVEN_SYS_FS_STAT_OK &&
+    if (proven_sys_fs_stat_at(FSI_DIRH_SYS(t.value), ".Trash", &ss) == PROVEN_SYS_FS_STAT_OK &&
         ss.is_dir && !ss.is_link && (ss.mode & 01000u)) {
         proven_result_dirh_t s = proven_fs_dirh_open_at(t.value, PROVEN_LIT(".Trash"));
         if (proven_is_ok(s.err)) {

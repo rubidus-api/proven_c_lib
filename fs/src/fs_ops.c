@@ -40,26 +40,6 @@ proven_err_t proven_internal_ops_check(const proven_fs_op_opts_t *o) {
     return PROVEN_OK;
 }
 
-proven_err_t proven_internal_ops_err(proven_sys_fs_open_result_t why) {
-    switch (why) {
-        case PROVEN_SYS_FS_OPEN_OK:               return PROVEN_OK;
-        case PROVEN_SYS_FS_OPEN_NOT_FOUND:        return PROVEN_ERR_NOT_FOUND;
-        case PROVEN_SYS_FS_OPEN_DENIED:           return PROVEN_ERR_PERMISSION;
-        case PROVEN_SYS_FS_OPEN_BUSY:             return PROVEN_ERR_BUSY;
-        case PROVEN_SYS_FS_OPEN_EXISTS:           return PROVEN_ERR_EXISTS;
-        case PROVEN_SYS_FS_OPEN_NOT_EMPTY:        return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_CROSS_DEVICE:     return PROVEN_ERR_UNSUPPORTED;
-        case PROVEN_SYS_FS_OPEN_IS_LINK:          return PROVEN_ERR_IS_LINK;
-        case PROVEN_SYS_FS_OPEN_IS_DIR:           return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_NOT_DIR:          return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_NOT_LINK:         return PROVEN_ERR_INVALID_STATE;
-        case PROVEN_SYS_FS_OPEN_UNSUPPORTED:      return PROVEN_ERR_UNSUPPORTED;
-        case PROVEN_SYS_FS_OPEN_NO_SPACE:         return PROVEN_ERR_NO_SPACE;
-        case PROVEN_SYS_FS_OPEN_INVALID_ENCODING: return PROVEN_ERR_INVALID_ENCODING;
-        default:                                  return PROVEN_ERR_IO;
-    }
-}
-
 static bool ops_is_sep(proven_byte_t c) {
     return proven_path_is_sep(c, PROVEN_PATH_STYLE_HOST);
 }
@@ -101,27 +81,6 @@ proven_err_t proven_internal_ops_split(proven_u8str_view_t path, proven_u8str_vi
     return PROVEN_OK;
 }
 
-proven_err_t proven_internal_ops_cstr(proven_allocator_t alloc, proven_u8str_view_t v, char **out) {
-    *out = NULL;
-    if (!v.ptr || v.size == 0) return PROVEN_ERR_INVALID_ARG;
-    proven_size_t cap;
-    if (PROVEN_CKD_ADD(&cap, v.size, 1u)) return PROVEN_ERR_OVERFLOW;
-    proven_result_mem_mut_t m = alloc.alloc_fn(alloc.ctx, cap, 1u);
-    if (!proven_is_ok(m.err)) return m.err;
-    char *s = (char *)m.value.ptr;
-    for (proven_size_t i = 0; i < v.size; ++i) {
-        if (v.ptr[i] == 0) { alloc.free_fn(alloc.ctx, s); return PROVEN_ERR_INVALID_ARG; }
-        s[i] = (char)v.ptr[i];
-    }
-    s[v.size] = '\0';
-    *out = s;
-    return PROVEN_OK;
-}
-
-void proven_internal_ops_cstr_free(proven_allocator_t alloc, char *s) {
-    if (s) alloc.free_fn(alloc.ctx, s);
-}
-
 proven_err_t proven_internal_ops_join(proven_allocator_t alloc, proven_u8str_view_t dir, proven_u8str_view_t name,
                                       proven_u8str_t *out) {
     proven_result_u8str_t r = proven_u8str_create(alloc, 0);
@@ -135,23 +94,13 @@ proven_err_t proven_internal_ops_join(proven_allocator_t alloc, proven_u8str_vie
             && !(dir.size == 2 && dir.ptr[1] == ':')
 #endif
         ) {
-            err = proven_u8str_append_byte(alloc, &r.value, (proven_u8)OPS_PATH_SEP);
+            err = proven_u8str_append_byte(alloc, &r.value, (proven_u8)FSI_PATH_SEP);
         }
     }
     if (proven_is_ok(err)) err = proven_u8str_append_grow(alloc, &r.value, name);
     if (!proven_is_ok(err)) { proven_u8str_destroy(alloc, &r.value); return err; }
     *out = r.value;
     return PROVEN_OK;
-}
-
-static proven_file_t ops_file_wrap(proven_sys_file_handle_t h) {
-    proven_file_t f;
-#if defined(_WIN32) || defined(_WIN64)
-    f.internal.ptr = h.handle;
-#else
-    f.internal.fd = h.fd;
-#endif
-    return f;
 }
 
 static bool ops_same_stat(const proven_fs_stat_t *a, const proven_fs_stat_t *b) {
@@ -544,9 +493,10 @@ typedef struct {
 
 static bool ops_progress(ops_t *c, bool final) {
     if (!c->o->progress) return true;
-    if (!final && c->done - c->reported < OPS_CHUNK) return true;
-    c->reported = c->done;
-    return c->o->progress(c->o->progress_ctx, c->done, c->total);
+    /* `done` goes back when a file is left out after its bytes were copied; what is reported does not. */
+    if (!final && (c->done <= c->reported || c->done - c->reported < OPS_CHUNK)) return true;
+    if (c->done > c->reported) c->reported = c->done;
+    return c->o->progress(c->o->progress_ctx, c->reported, c->total);
 }
 
 static void ops_release(ops_t *c) {
@@ -571,11 +521,7 @@ static proven_u64 ops_rand_bits(const void *salt) {
 /* `<name>.pvtmp<13 chars>` (proven_fs_is_staging_name), the name shortened to fit NAME_MAX. */
 static proven_size_t ops_staging_name(proven_u8str_view_t name, proven_byte_t *out) {
     static const char alpha[] = "0123456789abcdefghijklmnopqrstuv";
-    proven_size_t keep = name.size;
-    if (keep + OPS_TMP_SUFFIX > PROVEN_PATH_NAME_MAX) {
-        keep = PROVEN_PATH_NAME_MAX - OPS_TMP_SUFFIX;
-        while (keep > 0 && (name.ptr[keep] & 0xC0u) == 0x80u) --keep;
-    }
+    const proven_size_t keep = fsi_cut_utf8(name, PROVEN_PATH_NAME_MAX - OPS_TMP_SUFFIX);
     proven_size_t k = 0;
     for (proven_size_t i = 0; i < keep; ++i) out[k++] = name.ptr[i];
     const char *tag = ".pvtmp";
@@ -603,9 +549,9 @@ static proven_err_t ops_rename_at(proven_fs_dirh_t from, proven_u8str_view_t fro
     }
     f[from_name.size] = 0;
     t[to_name.size] = 0;
-    proven_sys_fs_open_result_t why = proven_sys_fs_rename_at(OPS_DIRH_SYS(from), f, OPS_DIRH_SYS(to), t, replace);
+    proven_sys_fs_open_result_t why = proven_sys_fs_rename_at(FSI_DIRH_SYS(from), f, FSI_DIRH_SYS(to), t, replace);
     if (why == PROVEN_SYS_FS_OPEN_CROSS_DEVICE) return PROVEN_ERR_RESERVED_END;   /* told apart below */
-    return proven_internal_ops_err(why);
+    return fsi_err(why);
 }
 #define OPS_ERR_XDEV PROVEN_ERR_RESERVED_END   /* private: "different file systems" from ops_rename_at */
 
@@ -615,9 +561,9 @@ static proven_err_t ops_pump(ops_t *c, proven_file_t in, proven_file_t out, prov
     proven_u64 copied_here = 0;
     while (kernel && copied_here < size_hint) {
         proven_size_t got = 0;
-        proven_sys_fs_open_result_t why = proven_sys_fs_copy_range(OPS_FILE_SYS(in), OPS_FILE_SYS(out), OPS_CHUNK, &got);
+        proven_sys_fs_open_result_t why = proven_sys_fs_copy_range(FSI_FILE_SYS(in), FSI_FILE_SYS(out), OPS_CHUNK, &got);
         if (why == PROVEN_SYS_FS_OPEN_UNSUPPORTED) break;
-        if (why != PROVEN_SYS_FS_OPEN_OK) return proven_internal_ops_err(why);
+        if (why != PROVEN_SYS_FS_OPEN_OK) return fsi_err(why);
         if (got == 0) { kernel = false; break; }   /* short source, or a file system that says 0: read it */
         copied_here += got;
         c->done += got;
@@ -674,7 +620,7 @@ static proven_err_t ops_copy_native(ops_t *c, proven_file_t in, const proven_fs_
         *stage_len = ops_staging_name((proven_u8str_view_t){ .ptr = res->name, .size = res->name_len }, stage);
         stage[*stage_len] = 0;
         bool cancelled = false;
-        proven_sys_fs_open_result_t why = proven_sys_fs_copy_native(OPS_FILE_SYS(in), OPS_DIRH_SYS(dst),
+        proven_sys_fs_open_result_t why = proven_sys_fs_copy_native(FSI_FILE_SYS(in), FSI_DIRH_SYS(dst),
                                                                     (const char *)stage, ops_native_progress, &n,
                                                                     &cancelled);
         if (why == PROVEN_SYS_FS_OPEN_OK) { c->done = n.before + n.size; *used = true; return PROVEN_OK; }
@@ -687,7 +633,7 @@ static proven_err_t ops_copy_native(ops_t *c, proven_file_t in, const proven_fs_
         /* It reopens the source with its own sharing: a file another process holds open for
          * writing is BUSY there, while the loop reads it through `in`, which shares everything. */
         if (why == PROVEN_SYS_FS_OPEN_UNSUPPORTED || why == PROVEN_SYS_FS_OPEN_BUSY) { c->done = n.before; return PROVEN_OK; }
-        return proven_internal_ops_err(why);
+        return fsi_err(why);
     }
     return PROVEN_ERR_EXISTS;
 }
@@ -746,23 +692,23 @@ static proven_err_t ops_copy_into(ops_t *c, proven_file_t in, const proven_fs_st
         /* The bytes are there; times, sync and identity through a handle of our own. */
         if (ops_readonly(ist)) (void)proven_fs_set_attrs_at(dst, (proven_u8str_view_t){ .ptr = stage, .size = stage_len },
                                                             PROVEN_FS_ATTR_READONLY, 0u);   /* copied with the file */
-        sh = proven_sys_fs_open_at(OPS_DIRH_SYS(dst), (const char *)stage, PROVEN_SYS_FS_WRITE, &why);
+        sh = proven_sys_fs_open_at(FSI_DIRH_SYS(dst), (const char *)stage, PROVEN_SYS_FS_WRITE, &why);
         opened = why == PROVEN_SYS_FS_OPEN_OK;
         if (!opened) {
             (void)proven_fs_remove_at(dst, (proven_u8str_view_t){ .ptr = stage, .size = stage_len }, PROVEN_FS_TYPE_FILE);
-            return proven_internal_ops_err(why);
+            return fsi_err(why);
         }
     }
     for (int t = 0; t < OPS_STAGE_TRIES && !opened; ++t) {
         stage_len = ops_staging_name((proven_u8str_view_t){ .ptr = res->name, .size = res->name_len }, stage);
         stage[stage_len] = 0;
-        sh = proven_sys_fs_open_at(OPS_DIRH_SYS(dst), (const char *)stage,
+        sh = proven_sys_fs_open_at(FSI_DIRH_SYS(dst), (const char *)stage,
                                    PROVEN_SYS_FS_WRITE | PROVEN_SYS_FS_CREATE_NEW | PROVEN_SYS_FS_PRIVATE, &why);
         opened = why == PROVEN_SYS_FS_OPEN_OK;
-        if (!opened && why != PROVEN_SYS_FS_OPEN_EXISTS) return proven_internal_ops_err(why);
+        if (!opened && why != PROVEN_SYS_FS_OPEN_EXISTS) return fsi_err(why);
     }
     if (!opened) return PROVEN_ERR_EXISTS;
-    proven_file_t out = ops_file_wrap(sh);
+    proven_file_t out = fsi_file(sh);
     proven_u8str_view_t stage_v = { .ptr = stage, .size = stage_len };
 
     if (!native) err = ops_pump(c, in, out, (proven_u64)ist->size);
@@ -846,6 +792,31 @@ static proven_err_t ops_path_with_name(proven_allocator_t a, proven_u8str_view_t
     return proven_internal_ops_join(a, dir, nv, out);
 }
 
+/* A copy's source, opened without waiting on a FIFO, and a regular file or INVALID_STATE. Under `dir`,
+ * or a path when `dir` is NULL. */
+static proven_result_file_t ops_open_source(proven_allocator_t a, const proven_fs_dirh_t *dir, proven_u8str_view_t name) {
+    proven_result_file_t r = {0};
+    char *cn = NULL;
+    r.err = fsi_cstr(a, name, &cn);
+    if (!proven_is_ok(r.err)) return r;
+    proven_sys_fs_open_result_t why = PROVEN_SYS_FS_OPEN_ERROR;
+    const int flags = PROVEN_SYS_FS_READ | PROVEN_SYS_FS_PROBE;
+    const proven_sys_file_handle_t h = dir ? proven_sys_fs_open_at(FSI_DIRH_SYS(*dir), cn, flags, &why)
+                                           : proven_sys_fs_open_checked(cn, flags, &why);
+    fsi_cstr_free(a, cn);
+    r.err = fsi_err(why);
+    if (!proven_is_ok(r.err)) return r;
+    r.value = fsi_file(h);
+    proven_fs_stat_t st;
+    r.err = proven_fs_fstat(r.value, &st);
+    if (proven_is_ok(r.err) && st.type != PROVEN_FS_TYPE_FILE) r.err = PROVEN_ERR_INVALID_STATE;
+    if (!proven_is_ok(r.err)) {
+        (void)proven_fs_close(r.value);
+        r.value = (proven_file_t){0};
+    }
+    return r;
+}
+
 /* With the source open (or its error) and the destination's parent open: the copy and the receipt. */
 static proven_err_t ops_copy_file_run(proven_allocator_t alloc, const proven_fs_op_opts_t *o, proven_err_t err,
                                       proven_file_t in, bool have_in, ops_ep_t *d, proven_u8str_view_t src_shown,
@@ -902,7 +873,7 @@ proven_err_t proven_fs_copy_file(proven_allocator_t alloc, proven_u8str_view_t s
     err = ops_ep_path(alloc, dst, &d);
     if (proven_is_ok(err) && (!src.ptr || src.size == 0)) err = PROVEN_ERR_INVALID_ARG;
     if (proven_is_ok(err)) {
-        proven_result_file_t r = proven_fs_open(alloc, src, PROVEN_FS_READ);
+        proven_result_file_t r = ops_open_source(alloc, NULL, src);
         err = r.err;
         if (proven_is_ok(err)) { in = r.value; have_in = true; }
         else if (err != PROVEN_ERR_NOT_FOUND) {
@@ -1163,12 +1134,12 @@ static proven_err_t ops_make_link(ops_t *c, proven_fs_dirh_t sdir, proven_u8str_
     proven_u8str_t lp = {0};
     char *ct = NULL, *cp = NULL, *cn = NULL, *cnn = NULL;
     proven_err_t err = proven_internal_ops_join(c->alloc, ddir_path, new_name, &lp);
-    if (proven_is_ok(err)) err = proven_internal_ops_cstr(c->alloc, proven_u8str_as_view(&target.value), &ct);
-    if (proven_is_ok(err)) err = proven_internal_ops_cstr(c->alloc, proven_u8str_as_view(&lp), &cp);
-    if (proven_is_ok(err)) err = proven_internal_ops_cstr(c->alloc, name, &cn);
-    if (proven_is_ok(err)) err = proven_internal_ops_cstr(c->alloc, new_name, &cnn);
+    if (proven_is_ok(err)) err = fsi_cstr(c->alloc, proven_u8str_as_view(&target.value), &ct);
+    if (proven_is_ok(err)) err = fsi_cstr(c->alloc, proven_u8str_as_view(&lp), &cp);
+    if (proven_is_ok(err)) err = fsi_cstr(c->alloc, name, &cn);
+    if (proven_is_ok(err)) err = fsi_cstr(c->alloc, new_name, &cnn);
     if (proven_is_ok(err)) {
-        const proven_sys_fs_open_result_t why = proven_sys_fs_copy_link_at(OPS_DIRH_SYS(sdir), cn, ct, OPS_DIRH_SYS(ddir), cnn, cp);
+        const proven_sys_fs_open_result_t why = proven_sys_fs_copy_link_at(FSI_DIRH_SYS(sdir), cn, ct, FSI_DIRH_SYS(ddir), cnn, cp);
         if (why == PROVEN_SYS_FS_OPEN_OK) {
             c->items++;
         } else if (!c->move_mode && c->o->links == PROVEN_FS_LINKS_COPY_OR_SKIP &&
@@ -1176,13 +1147,13 @@ static proven_err_t ops_make_link(ops_t *c, proven_fs_dirh_t sdir, proven_u8str_
             c->links_left++;
             *left_out = true;
         } else {
-            err = proven_internal_ops_err(why);
+            err = fsi_err(why);
         }
     }
-    proven_internal_ops_cstr_free(c->alloc, ct);
-    proven_internal_ops_cstr_free(c->alloc, cp);
-    proven_internal_ops_cstr_free(c->alloc, cn);
-    proven_internal_ops_cstr_free(c->alloc, cnn);
+    fsi_cstr_free(c->alloc, ct);
+    fsi_cstr_free(c->alloc, cp);
+    fsi_cstr_free(c->alloc, cn);
+    fsi_cstr_free(c->alloc, cnn);
     proven_u8str_destroy(c->alloc, &lp);
     proven_u8str_destroy(c->alloc, &target.value);
     return err;
@@ -1224,7 +1195,7 @@ static proven_err_t ops_copy_dir(ops_t *c, proven_fs_dirh_t sdir, proven_fs_dirh
         }
         if (st.type == PROVEN_FS_TYPE_FILE) {
             if ((c->rules & PROVEN_FS_RULE_NO_HARDLINKED_FILES) && st.links > 1u) { err = PROVEN_ERR_PERMISSION; break; }
-            proven_result_file_t f = proven_fs_open_at(sdir, name, PROVEN_FS_READ);
+            proven_result_file_t f = ops_open_source(c->alloc, &sdir, name);
             if (!proven_is_ok(f.err)) { err = f.err; break; }
             proven_fs_stat_t fst;
             err = proven_fs_fstat(f.value, &fst);
@@ -1595,7 +1566,7 @@ static proven_err_t ops_move_run(proven_allocator_t alloc, const proven_fs_op_op
                         err = ops_remove_entry(&rc, sdh, sname, &sst, true, 0);
                     }
                 } else {
-                    proven_result_file_t f = proven_fs_open_at(sdh, sname, PROVEN_FS_READ);
+                    proven_result_file_t f = ops_open_source(alloc, &sdh, sname);
                     err = f.err;
                     ops_copy_out_t res;
                     if (proven_is_ok(err)) {
@@ -1783,7 +1754,7 @@ static proven_err_t ops_each_one(ops_each_t *e, const proven_fs_op_opts_t *o, pr
             err = ops_copy_tree_run(e->alloc, o, PROVEN_OK, proven_fs_dirh_open_at(s.dir, s.name), &d, src, 0u);
         } else if (sst.type == PROVEN_FS_TYPE_FILE) {
             ran = true;
-            proven_result_file_t f = proven_fs_open_at(s.dir, s.name, PROVEN_FS_READ);
+            proven_result_file_t f = ops_open_source(e->alloc, &s.dir, s.name);
             err = ops_copy_file_run(e->alloc, o, f.err, f.value, proven_is_ok(f.err), &d, src, true);
         } else {
             err = PROVEN_ERR_INVALID_STATE;   /* a FIFO, a device */
@@ -1902,13 +1873,13 @@ void proven_fs_each_release(proven_allocator_t rec_alloc, proven_fs_each_t *resu
  * path, or for a scope the on-disk name of the opened parent and the last name. */
 static proven_err_t ops_ep_cstr(proven_allocator_t a, const ops_ep_t *ep, char **out) {
     *out = NULL;
-    if (!ep->scope) return proven_internal_ops_cstr(a, ep->shown, out);
+    if (!ep->scope) return fsi_cstr(a, ep->shown, out);
     proven_result_u8str_t dp = proven_fs_dirh_final_name(a, ep->dir);
     if (!proven_is_ok(dp.err)) return dp.err;
     proven_u8str_t full = {0};
     proven_err_t err = proven_internal_ops_join(a, proven_u8str_as_view(&dp.value), ep->name, &full);
     proven_u8str_destroy(a, &dp.value);
-    if (proven_is_ok(err)) err = proven_internal_ops_cstr(a, proven_u8str_as_view(&full), out);
+    if (proven_is_ok(err)) err = fsi_cstr(a, proven_u8str_as_view(&full), out);
     proven_u8str_destroy(a, &full);
     return err;
 }
@@ -1980,12 +1951,12 @@ static proven_err_t ops_replace_run(proven_allocator_t alloc, const proven_fs_op
         if (proven_is_ok(err)) err = ops_ep_cstr(alloc, b, &cb);
         if (proven_is_ok(err) && ops_readonly(&tst)) { err = ops_make_writable(t->dir, tname, &tst); cleared = proven_is_ok(err); }
         if (proven_is_ok(err)) why = proven_sys_fs_replace_keeping(ct, cr, cb);
-        proven_internal_ops_cstr_free(alloc, ct);
-        proven_internal_ops_cstr_free(alloc, cr);
-        proven_internal_ops_cstr_free(alloc, cb);
+        fsi_cstr_free(alloc, ct);
+        fsi_cstr_free(alloc, cr);
+        fsi_cstr_free(alloc, cb);
 #endif
         if (proven_is_ok(err) && why != PROVEN_SYS_FS_OPEN_UNSUPPORTED) {
-            err = proven_internal_ops_err(why);
+            err = fsi_err(why);
             kept = proven_is_ok(err);
         } else if (proven_is_ok(err)) {
             /* POSIX: a staging name in the backup's directory becomes a second name of the old file,
@@ -1995,10 +1966,10 @@ static proven_err_t ops_replace_run(proven_allocator_t alloc, const proven_fs_op
             sname = (proven_u8str_view_t){ .ptr = sbuf, .size = ops_staging_name(bname, sbuf) };
             sbuf[sname.size] = 0;
             char *ctn = NULL;
-            err = proven_internal_ops_cstr(alloc, tname, &ctn);
+            err = fsi_cstr(alloc, tname, &ctn);
             bool linked = false;
             if (proven_is_ok(err)) {
-                err = proven_internal_ops_err(proven_sys_fs_link_at(OPS_DIRH_SYS(t->dir), ctn, OPS_DIRH_SYS(b->dir),
+                err = fsi_err(proven_sys_fs_link_at(FSI_DIRH_SYS(t->dir), ctn, FSI_DIRH_SYS(b->dir),
                                                                     (const char *)sbuf));
                 linked = proven_is_ok(err);
                 if (linked) {
@@ -2022,7 +1993,7 @@ static proven_err_t ops_replace_run(proven_allocator_t alloc, const proven_fs_op
                     stranded = !kept;
                 }
             }
-            proven_internal_ops_cstr_free(alloc, ctn);
+            fsi_cstr_free(alloc, ctn);
         }
         if (!proven_is_ok(err) && cleared)
             (void)proven_fs_set_attrs_at(t->dir, tname, PROVEN_FS_ATTR_READONLY, PROVEN_FS_ATTR_READONLY);
