@@ -23,6 +23,7 @@
 typedef struct { char name[MAX_NAMES][300]; int n; } names_t;
 static names_t g_fs, g_fs_own, g_fs_pal, g_io, g_fmt, g_float, g_io_own, g_fmt_own, g_float_own;
 static names_t g_proc_public, g_proc_own, g_proc_pal;
+static names_t g_db_public, g_db_own;
 static names_t g_base_public, g_crypto_public, g_crypto_own, g_crypto_pal, g_codec_public, g_codec_own, g_codec_pal, g_math_public, g_math_own, g_math_pal, g_locale_public, g_locale_own, g_locale_pal, g_regex_public, g_regex_own, g_regex_pal;
 
 static char *slurp(const char *path) {
@@ -122,6 +123,14 @@ static bool proc_may_include(const char *name, size_t len, const char *file) {
     return module_may_include(name, len, &g_proc_public, &g_proc_own, &g_proc_pal, "proven_proc.h");
 }
 
+/* RFC-0074, D-125: proven_db includes the public headers of the base and of proven_fs, and its own. */
+static bool db_may_include(const char *name, size_t len, const char *file) {
+    /* Its text alone writes and reads decimal numbers (D-129). */
+    if (!strcmp(file, "db/src/tdb_text.c") && (is(name, len, "proven/float_format.h") || is(name, len, "proven/float_parse.h"))) return true;
+    return listed(name, len, &g_base_public) || listed(name, len, &g_fs) || listed(name, len, &g_db_public) || listed(name, len, &g_db_own) ||
+           is(name, len, "../../platform/proven_sys_mem.h");
+}
+
 /* RFC-0076 & RFC-0078. Only the adapters cross the module boundaries. */
 static bool text_may_include(const char *name, size_t len, const char *file) {
     if (listed(name, len, &g_base_public) || is(name, len, "../../platform/proven_sys_mem.h")) return true;
@@ -168,6 +177,8 @@ static bool base_may_include(const char *name, size_t len, const char *file) {
     if (listed(name, len, &g_proc_public) || listed(name, len, &g_proc_own) || pal_of(name, len, &g_proc_pal)) return false;
     if (strstr(name, "proc/") && (size_t)(strstr(name, "proc/") - name) < len) return false;
     if (is(name, len, "proven_proc.h")) return strcmp(file, "include/proven.h") == 0;
+    if (listed(name, len, &g_db_public) || listed(name, len, &g_db_own)) return false;
+    if (is(name, len, "proven_db.h")) return strcmp(file, "include/proven.h") == 0;
     return true;
 }
 
@@ -263,6 +274,8 @@ int main(void) {
     names_of("proc/include/proven", "proven/", &g_proc_public);
     names_of("proc/src", "", &g_proc_own);
     names_of("proc/platform", "", &g_proc_pal);
+    names_of("db/include/proven", "proven/", &g_db_public);
+    names_of("db/src", "", &g_db_own);
     PROVEN_TEST_ASSERT(g_base_public.n >= 30 && g_crypto_public.n >= 9 && g_codec_public.n >= 3 && g_crypto_own.n >= 3 && g_codec_own.n >= 4,
         "the three libraries' headers are found", "Run from the repository root.");
 
@@ -344,6 +357,16 @@ int main(void) {
                     stray_in("proc/include", proc_may_include, what, &files) + stray_in("proc/platform", proc_may_include, what, &files);
         PROVEN_TEST_ASSERT(files >= 5, "the proc files are read", "");
         PROVEN_TEST_ASSERT(stray == 0, "no proc file includes a header of another library or one private to the base", "");
+    }
+
+    PROVEN_TEST_SECTION("the table library's includes", "db/src, db/include/proven and db/include (RFC-0074).", "Named above.");
+    {
+        int files = 0;
+        const char *what = "db code includes what is not its own or the public of the base and fs, or the float library's outside tdb_text.c";
+        int stray = stray_in("db/src", db_may_include, what, &files) + stray_in("db/include/proven", db_may_include, what, &files) +
+                    stray_in("db/include", db_may_include, what, &files);
+        PROVEN_TEST_ASSERT(files >= 6, "the db files are read", "");
+        PROVEN_TEST_ASSERT(stray == 0, "no db file includes a header of another library or one private to the base", "");
     }
 
     PROVEN_TEST_SECTION("no crypto or codec source left in the base", "A file in src/proven named like one of their units means a move was missed.",

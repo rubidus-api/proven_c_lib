@@ -18,6 +18,33 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.153.0] - 2026-12-29
+
+A new library, proven_db: small typed tables in memory and in files, changed by transactions.
+
+### Added
+
+- **proven_db** (`db/`, RFC-0074 phases 1 to 3): small typed tables held in memory and changed only by transactions
+  (`proven/tdb.h`). A transaction is a function: `PROVEN_OK` keeps what it did, any other answer undoes it. Rows keep
+  their numbers; searches take conditions (comparison, range, prefix, contained text, NULL), a count, one row or a
+  sorted answer (the first few rows of one cost a pass, not a sort); columns may be hash-indexed or unique; a column
+  can be added to a table with rows.
+  `proven_tdb_open` keeps them in files: a transaction is in the log, and with `PROVEN_TDB_FULL` on the disk, before
+  it is answered. Opening after a crash gives the first k transactions, whole and in order; a file that cannot is
+  `PROVEN_ERR_CORRUPT` and is left as it was. Checkpoints, `PROVEN_TDB_RELAXED`, one opener at a time, and
+  `proven_tdb_backup`. Tested on a played disk that loses what was not synced, not by cutting a real machine's power;
+  file renames on Windows 11 were checked by hard resets of a virtual machine.
+  `proven_tdb_export` writes all tables as JSON Lines and `proven_tdb_import` takes such a text back, into an empty
+  database or merged into one with tables (four modes for a number that is used), all of it or nothing. It uses
+  proven_float for its numbers. Manual chapter 20.
+- `PROVEN_ERR_CORRUPT` (`types.h`): a file of the library's own is damaged. `PROVEN_ERR_LAST` moves to it.
+
+### Fixed
+
+- `proven_fs_write_file_durable` on Windows: the new file could be gone after a power cut, and the old one back, although
+  the call had answered `PROVEN_OK`. A directory cannot be flushed there, and the step was skipped (as documented). The
+  renamed file is now flushed, which on NTFS puts the rename on the disk. If that fails, the call says so.
+
 ## [0.152.1] - 2026-12-28
 
 What the review of v0.152.0 had left to read, fuzz targets for five more parts, and the repair of what they found.

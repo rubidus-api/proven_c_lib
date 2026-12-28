@@ -9,7 +9,7 @@
  *        the network library proven_net (RFC-0043), the filesystem library proven_fs (RFC-0078),
  *        the child-process library proven_proc (RFC-0080) and the floating-point library
  *        proven_math, each when its headers (fs/include, crypto/include, codec/include,
- *        net/include, math/include, locale/include, regex/include, proc/include in the source
+ *        net/include, math/include, locale/include, regex/include, proc/include, db/include in the source
  *        tree) are on the include path.
  */
 
@@ -61,6 +61,9 @@
 #endif
 #if __has_include("proven_proc.h")
 #include "proven_proc.h"
+#endif
+#if __has_include("proven_db.h")
+#include "proven_db.h"
 #endif
 #if __has_include("proven_io.h")
 #include "proven_io.h"

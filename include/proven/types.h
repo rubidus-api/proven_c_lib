@@ -146,7 +146,11 @@ typedef enum {
     PROVEN_ERR_LIMIT,
     /** No space left on device or disk quota exceeded (ENOSPC, EDQUOT, ERROR_DISK_FULL,
      *  ERROR_HANDLE_DISK_FULL) (fs.h, RFC-0078). */
-    PROVEN_ERR_NO_SPACE
+    PROVEN_ERR_NO_SPACE,
+    /** A file of the library's own is damaged: its checksum, its lengths or its parts do not agree
+     *  (tdb.h, RFC-0074). Told apart from PROVEN_ERR_INVALID_FORMAT, which is a file of some other
+     *  kind: the answer to this one is a backup. */
+    PROVEN_ERR_CORRUPT
 } proven_err_t;
 
 /**
@@ -155,7 +159,7 @@ typedef enum {
  * Compare against this, not against a code you happened to know was last: a range check
  * written against `PROVEN_ERR_INVALID_FORMAT` silently stops covering the next code added.
  */
-#define PROVEN_ERR_LAST PROVEN_ERR_NO_SPACE
+#define PROVEN_ERR_LAST PROVEN_ERR_CORRUPT
 
 /**
  * @brief Every proven_err_t value is below this, in this version and every later one.

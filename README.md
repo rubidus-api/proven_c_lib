@@ -1,4 +1,4 @@
-[한국어](README.ko.md) | **English** — **Proven C library v0.152.1** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.152.1/proven_c_lib-v0.152.1.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.152.1/proven_c_lib-manual-v0.152.1-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.152.1/proven_c_lib-manual-v0.152.1-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.152.1/proven_c_lib-manual-v0.152.1-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.152.1/proven_c_lib-manual-v0.152.1-ko-html.zip)
+[한국어](README.ko.md) | **English** — **Proven C library v0.153.0** — [Pages](https://rubidus-api.github.io/proven_c_lib/) — [ZIP](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.153.0/proven_c_lib-v0.153.0.zip) · [PDF(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.153.0/proven_c_lib-manual-v0.153.0-en.pdf) · [PDF(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.153.0/proven_c_lib-manual-v0.153.0-ko.pdf) · [HTML(en)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.153.0/proven_c_lib-manual-v0.153.0-en-html.zip) · [HTML(ko)](https://github.com/rubidus-api/proven_c_lib/releases/download/v0.153.0/proven_c_lib-manual-v0.153.0-ko-html.zip)
 
 # Proven C library
 
@@ -14,9 +14,9 @@ Rust is gaining ground and new languages such as Zig have arrived, but C is not 
 
 Proven C began in order to bring three ideas in from the bottom up - allocators passed explicitly, strings and views that carry their length, and wholehearted use of C23 - and value errors and checked integer arithmetic joined them. The work has grown until it can now be the base of many programs: network servers and clients, text and number processing, command-line tools. It does not throw libc away; it works beside it. It is not a big change that overcomes C's limits. It is a change toward a little more convenience and a little more safety, with the cost visible in the signature and under your control. The price is longer code, and it is still v0.x with no external audit ([Honest fit](#honest-fit-where-it-shines-and-where-it-stops)).
 
-> A twelve-library C23 stack rebuilding the C library from the bottom up - built on one rule: **memory should know where it came from.**
+> A thirteen-library C23 stack rebuilding the C library from the bottom up - built on one rule: **memory should know where it came from.**
 
-- Version: proven_c_lib-v0.152.1 | Standard: C23 | License: MIT | No dependencies beyond the C library
+- Version: proven_c_lib-v0.153.0 | Standard: C23 | License: MIT | No dependencies beyond the C library
 - Versions are semantic (`MAJOR.MINOR.PATCH` from v0.0.1, 2026-09-04); earlier `v26.MM.DDx` releases stay as published.
 
 ---
@@ -59,7 +59,7 @@ What the signatures tell you before you read a single implementation file:
 
 - **Explicit ownership:** `alloc` is passed in (swap `proven_heap_allocator()` for an arena or pool over a static buffer without rewriting callers).
 - **Length-carried text & typed formatting:** `PROVEN_LIT` builds a pointer+length view at compile time; `PROVEN_ARG` picks each argument's type with `_Generic` instead of trusting a `%s` or `%d`.
-- **Errors as values with `[[nodiscard]]`:** fallible calls return `proven_result_*_t` or `proven_err_t`, never `errno` or silent truncation; public headers carry 1,261 `[[nodiscard]]` annotations.
+- **Errors as values with `[[nodiscard]]`:** fallible calls return `proven_result_*_t` or `proven_err_t`, never `errno` or silent truncation; public headers carry 1,299 `[[nodiscard]]` annotations.
 - **Refuse rather than truncate, fail atomically:** inputs that do not fit fail cleanly, and documented grow operations leave the old value intact on error.
 
 Why the project is named after **pointer provenance** (with runnable `-O1` vs `-O2` miscompilation examples and a comparison with Pascal, C++, Rust, and Zig): **[Why provenance matters](docs/why-provenance.md)**.
@@ -69,13 +69,13 @@ Why the project is named after **pointer provenance** (with runnable `-O1` vs `-
 ## Why it pays off in practice
 
 - **Security by default:** bounded views and copies (`PROVEN_ERR_OUT_OF_BOUNDS`), `_Generic` formatting (`-DPROVEN_FMT_CHECK_ARGS`), checked size arithmetic (`PROVEN_CKD_*`), SipHash maps under a per-process random key against HashDoS, introsort against quadratic sort DoS, caller-bounded decoders, `proven_mem_equal_ct`, and `proven_mem_wipe`.
-- **Bugs caught at compile or test time:** 1,261 `[[nodiscard]]` checks block ignored errors; `PROVEN_ALLOC_CHECK` traps wrong-allocator frees, double-frees, and leaks at the call site with zero release cost; `PROVEN_HARDENED` traps pool and map misuse, and `PROVEN_HTTP_STREAM_CHECKS` a stream used after its `on_done`; an injected allocator can fail the N-th allocation, so tests walk every out-of-memory point.
+- **Bugs caught at compile or test time:** 1,299 `[[nodiscard]]` checks block ignored errors; `PROVEN_ALLOC_CHECK` traps wrong-allocator frees, double-frees, and leaks at the call site with zero release cost; `PROVEN_HARDENED` traps pool and map misuse, and `PROVEN_HTTP_STREAM_CHECKS` a stream used after its `on_done`; an injected allocator can fail the N-th allocation, so tests walk every out-of-memory point.
 - **Explicit error flow without `errno`:** every fallible function returns `proven_err_t` or `proven_result_*_t`, `proven_err_name()`/`_message()` return static strings without allocation, reallocations stay failure-atomic, and `PROVEN_ERR_RESERVED_END` (`0x1000`) lets your app add domain error codes without remapping.
 - **Predictable resource lifetimes:** swap `heap` for an `arena` (`proven_arena_reset()` drops an entire request or parse pass at once, eliminating per-object leak classes), use `proven_u8str_borrow()` to format into a stack buffer without allocating, and shut down with no hidden globals or background threads left behind.
 
 ---
 
-## Twelve libraries, one contract
+## Thirteen libraries, one contract
 
 `proven` is not a framework or a monolith that demands your `main`. It has no hidden global state, starts no threads on its own, and allocates nothing without an allocator you pass in. Compile only `proven_base` (or individual translation units from it), and add other libraries as needed:
 
@@ -84,6 +84,7 @@ Why the project is named after **pointer provenance** (with runnable `-O1` vs `-
 | **proven_base** | `include/`, `src/`, `platform/` | 37 + `proven.h` | Allocators (`heap`, `arena`, `pool`, `alloc_check`), `u8str`/`u16str`, `array`/`list`/`ring`/`spsc`/`map`, introsort, FNV/SipHash/CRC-32, `random`, `url`, `unicode` (case, NFC/NFD), `time`/`thread`/`job`/`coro` | libc (PAL-isolated) |
 | **proven_fs** | `fs/` | 6 + `proven_fs.h` | Freestanding path algebra (`path.h`), hosted filesystem handles (`fs.h`), scoped canonical handles and sandboxes (`fs_scope.h`), bulk directory walks (`fs_walk.h`), staged file ops and OS trash (`fs_ops.h`), directory change watching (`fs_watch.h`) | `proven_base` |
 | **proven_proc** | `proc/` | 1 + `proven_proc.h` | Hosted child processes (`proc.h`): spawn with null/pipe/inherited/merged stdio, dual-pipe read, wait, kill, process-tree kill | `proven_base` |
+| **proven_db** | `db/` | 1 + `proven_db.h` | Small typed tables changed only by transactions (`tdb.h`): conditions, hash indexes, unique columns, text search. In memory or in files: a write-ahead log, checkpoints, recovery after a crash, backups. Export and import as JSON Lines | `proven_base`, `proven_fs`, `proven_float` |
 | **proven_io** | `io/` | 6 + `proven_io.h` | Byte I/O, buffers, files, mappings and standard handles | base, fmt for formatted console calls |
 | **proven_fmt** | `fmt/` | 8 + `proven_fmt.h` | Integers, strings, format cursors, lists, record parsing, and Lua 5.4 patterns (`luapat.h`) | base, float for decimal fields |
 | **proven_float** | `float/` | 2 + `proven_float.h` | Decimal floating-point input and output | base |
@@ -103,7 +104,7 @@ Within `proven_base`, engine and protocol code leans on the lower vocabulary-and
 | Area | What was actually checked |
 |---|---|
 | **Build & sanitizer gates** | C23 (`-std=c23`, falling back to `-std=c2x`), `-Werror` (`strict-error`), ASan, UBSan, TSan, `PROVEN_FREESTANDING`; a 12-entry cross-build matrix (compile and link only); Windows MinGW-w64 x86-64 and i686 run on Windows 11 before releases that reach Windows code (last full run, v0.138.0: three `fs_scope` failures on both, fixed and the 57 affected tests run again with 0 FAIL) |
-| **Tests and documentation** | 252 test executables in every full run (265 test files with the freestanding-only, benchmark and cross-only ones), each described in `TEST.md`; the manual's 262 example programs compiled and run by the maintainers' build before each release |
+| **Tests and documentation** | 255 test executables in every full run (268 test files with the freestanding-only, benchmark and cross-only ones), each described in `TEST.md`; the manual's 268 example programs compiled and run by the maintainers' build before each release |
 | **Decimal-float conversion** | All 4,278,190,080 finite `binary32` values (0 mismatches against the host `strtod`/`snprintf`) and 2,560,000,000 random `binary64` values (0 mismatches); on one x86-64 machine parsing ~1.15-1.7x and shortest formatting ~3.7x faster than glibc ([details](docs/float-correctness-and-performance.md)) |
 | **Math functions** | `float_math.h`'s 35 functions, binary64 and binary32, on both the FPU path and the integer-only path, against expected results computed with GNU MPFR |
 | **Out of memory & decoder bounds** | Tests fail the N-th allocation for N = 1, 2, ... until a whole exchange runs (the HTTP client, the event loop and others); decoders take the caller's bounds on output, window and header sizes |

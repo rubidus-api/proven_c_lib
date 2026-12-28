@@ -1347,13 +1347,19 @@ static proven_err_t internal_write_file_atomic(proven_allocator_t scratch, prove
          * disk. Syncing the file alone leaves a window where the bytes are safe and
          * the name that points at them is not.
          *
-         * A platform that cannot do this says so; it does not get to fail the write
-         * over it, because the write did happen and is atomic - it is only the
-         * crash-durability of the rename that is unavailable. */
-        proven_u8str_view_t dir = internal_parent_dir(path);
-        proven_err_t derr = proven_fs_sync_dir(scratch, dir);
-        if (!proven_is_ok(derr) && derr != PROVEN_ERR_UNSUPPORTED) {
-            err = derr;
+         * Windows cannot flush a directory. Flushing the renamed file writes out NTFS's
+         * journal, and the rename with it. The flush before the rename does not count: with
+         * the kernel stopped right after 40 renames, all 40 were lost without this one and
+         * none with it. */
+        err = proven_fs_sync_dir(scratch, internal_parent_dir(path));
+        if (err == PROVEN_ERR_UNSUPPORTED) {
+            proven_result_file_t f = proven_fs_open(scratch, path, (proven_fs_mode_t)(PROVEN_FS_READ | PROVEN_FS_WRITE));
+            err = f.err;
+            if (proven_is_ok(err)) {
+                err = proven_fs_sync(f.value);
+                const proven_err_t cerr = proven_fs_close(f.value);
+                if (proven_is_ok(err)) err = cerr;
+            }
         }
     }
 

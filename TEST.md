@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.152.1)
+# proven Test Matrix (v0.153.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 187 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 190 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 31 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -350,6 +350,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
+v0.153.0, 2026-12-29: the full suite on the release's code (after it only this line and maintainers' notes changed) - 534 targets on each word size, tests and manual examples: x86-64 523 PASS, i686 523 PASS, none failed; 11 on each are for other systems and say SKIP.
+
 v0.152.1, 2026-12-28: the full suite on the release's code (after it only this line changed) - 525 targets on each word size, tests and manual examples: x86-64 514 PASS, i686 514 PASS, none failed; 11 on each are for other systems and say SKIP.
 
 v0.152.0, 2026-12-27: the full suite on the release's code (after it only this line changed) - 525 targets on each word size, tests and manual examples: x86-64 514 PASS, i686 514 PASS, none failed; 11 on each are for other systems and say SKIP.
@@ -385,7 +387,7 @@ Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before
 ## Test catalog
 
 
-The hosted full run builds and executes 252 registered tests - 252 executables in all. The manual's 262 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 37-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 265 test files: the 252 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 255 registered tests - 255 executables in all. The manual's 268 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 37-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 268 test files: the 255 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -2002,7 +2004,7 @@ Sub-checks:
 - `truncate` shortens and grows (zero-filling), and does not move the position either.
 - `proven_fs_sync` succeeds on a writable file; `sync_dir` either works or returns `PROVEN_ERR_UNSUPPORTED` rather than silently returning OK where it does nothing.
 - A FIFO seek is `PROVEN_ERR_UNSUPPORTED`, not `PROVEN_ERR_IO`: not being seekable is a property of a pipe, not a failure.
-- `proven_fs_write_file_durable` round-trips, preserves the target's permissions, and leaves no temp file behind.
+- `proven_fs_write_file_durable` round-trips, preserves the target's permissions, and leaves no temp file behind. That its rename outlives a power cut is not tested here.
 
 Failure tip: inspect `proven_fs_seek` and friends in `fs/src/fs.c`, and the libc calls behind them in `platform/proven_sys_io.c`.
 
@@ -3416,6 +3418,24 @@ Failure tip: inspect the operation named in the failing check in `fs/src/fs_ops.
 Intent: verify RFC-0080 phase 1 with the test's own executable as the child (`--child <mode>`). The pure rules on every system: the Windows command line by the C runtime's quoting (spaces, empty, quotes, backslashes before a quote and at the end, a quote in the program refused, the 32,766-unit limit), batch names (`.bat`/`.cmd` with case ignored, trailing dots and spaces), PATH entries (empty, `.`, relative and drive-relative skipped, quotes stripped), the environment merge (`Path` and `PATH` one name on Windows and two on POSIX, the hidden `=C:` entries kept, unset, clear, the last of two settings winning). Then: argv byte for byte (spaces, empty, quotes, backslashes, Hangul and an emoji, a tab); exit 7, and a signal told apart from an exit code (POSIX); 1 MB on stdout and stderr at once with no deadlock; caps keeping their bytes and dropping the rest; a 300 KB stdin round trip; stderr lines without `\n` or `\r\n`; `MERGE_OUT`; a read and a wait reaching their deadline; a second wait's same status; kill; a write to a gone child `PROVEN_ERR_EOF` with no `SIGPIPE`; close reaping (POSIX) and ending a running child; `NOT_FOUND`, `PERMISSION` (POSIX) and `INVALID_ARG` for bad input; `run`'s deadline and stop; `kill_tree` reaching a grandchild, and `UNSUPPORTED` without `NEW_GROUP`; a grandchild holding stdout after the child exits read about 2 s, then killed; env set and unset; cwd; a copy of the program in the current folder not found through the current folder, `.`, an empty or a relative PATH entry, but found on an absolute one; `./program` taken against cwd; on Windows a `.cmd` refused by its name, with a trailing dot, with a trailing space and through PATHEXT, and run through `cmd.exe /c` with `PROVEN_PROC_WIN_RAW_LINE`; no descriptor above 2 in the child although one without close-on-exec is open (glibc 2.34+), no inheritable event reaching it (Windows); and with `SIGCHLD` ignored, the lost status `PROVEN_ERR_INVALID_STATE` and no kill sent. On Linux, a child that may not be killed (`kill` replaced by one that refuses): `run` answers TIMEOUT after 2 s, `close` returns, and the child still runs.
 
 Failure tip: inspect `proc/src/proc.c` (the rules, `run`) and `proc/platform/proven_sys_proc.c` (the system calls). A hang is the two pipes deadlocking or a wait without its deadline; the scratch folder is `test_unit_proc.d` in the run folder.
+
+### `tests/test_unit_tdb` - transactional tables
+
+Intent: verify RFC-0074 phase 1 (`tdb.h`). A reference model - arrays of plain rows searched one by one and copied whole before each transaction - gets the same random operations as the database, 1,500 transactions without and 1,500 with one allocation in four refused; a quarter of them are undone. After each transaction every cell, count and table is compared, searches with up to three conditions are compared in all their forms (find with `after_row`, `skip` and `limit`, sorted both ways, first, count), and the hash indexes, links, dead rows and heap counts are checked from inside. By hand: every refusal and its code, values borrowed from the table being changed, text found over the whole heap but never across two rows, compaction of rows and heaps, row numbers given by the caller and the last possible one. A fixed script then runs with its k-th allocation and all later ones refused, for every k: all or nothing, and nothing left allocated.
+
+Failure tip: inspect `db/src/tdb_store.c` (rows, indexes, undo, compaction), `db/src/tdb_query.c` (conditions and searches) and `db/src/tdb.c` (transactions). The random sequence is fixed: lower the number of transactions to find the first that differs.
+
+### `tests/test_unit_tdb_file` - the files of proven_db
+
+Intent: verify RFC-0074 phase 2. The engine's file calls go to a disk of the test's own, which knows what was synced, for bytes and for names. When its power goes, each 512-byte piece written since then stayed, did not, or did in part, in any mix, and so did each name; a failed sync may drop its pages for good, as on Linux. 900 databases live 14 openings each on it with random transactions, checkpoints and changes of durability, allocations refused in some; the power, the process or one call fails at a random call, recoveries included. Each opening must find exactly the first k transactions: in `PROVEN_TDB_FULL` none missing that was answered, and at most one that was not. A fixed life is then stopped, and made to fail, at each of its calls in turn. Damage: the log cut at every length, one bit of every byte of both files turned, rubbish and other databases' frames after the log, files missing or exchanged, each field of the `.tdb` wrong under right checksums, 6,000 random changes under right checksums. On the system's files: opening twice in one process, from four threads at once and from another process, leftovers of a checkpoint, backups and restoring, the transaction limit, and a child process killed 24 times while it writes.
+
+Failure tip: inspect `db/src/tdb_log.c` (frames, recovery, checkpoints), `db/src/tdb_snap.c` (the `.tdb`), `db/src/tdb.c` (opening) and `db/src/tdb_file.c` (the system's calls, the lock). The disk's random sequence is fixed: lower the number of lives to find the first that fails. The power cut is played, not real: what a machine's own disk does after a sync is outside this test.
+
+### `tests/test_unit_tdb_text` - proven_db as text
+
+Intent: verify RFC-0074 phase 3, `proven_tdb_export` and `proven_tdb_import`. The text of a small database - every kind, both infinities, the ends of `i64`, control characters, a deleted row, a dropped table - is compared byte for byte. 300 random databases go to text and back, every tenth also through files, its log and its `.tdb`, and must give the same text again. Merging into a database with rows: each mode, columns by name in another order or left out, numbers used, deleted, rising, falling or null, table numbers taken or free, the numbers given out, a byte order mark, blank lines and CR LF. Fifty single cells and twenty-five texts, right and wrong, each error with its code and line. A text cut at every length, and with each byte changed in forty ways: refused with the tables as they were, or taken, and then its own text goes there and back. Each allocation of an import refused in turn; an export whose writer gives up.
+
+Failure tip: inspect `db/src/tdb_text.c`: `put_cell` for what is written, the cursor (`value`, `string`, `number`) for what is read, `add_row` for merging. A row or table number that differs after an import is `proven_tdb_internal_next` in `db/src/tdb_store.c`, or its record in `db/src/tdb_log.c`.
 
 ### `tests/test_regression_fs_walk_errors` - the walk's error branches and TOCTOU safety
 

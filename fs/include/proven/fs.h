@@ -221,7 +221,9 @@ proven_err_t proven_fs_sync(proven_file_t file);
  * leaves a window in which the data is safe and the name that points at it is not.
  *
  * @note POSIX only in effect. On Windows a directory handle cannot be flushed this
- *       way, and this returns PROVEN_ERR_UNSUPPORTED rather than pretending.
+ *       way, and this returns PROVEN_ERR_UNSUPPORTED rather than pretending. There, open
+ *       the renamed file for writing and proven_fs_sync it: on NTFS that puts the rename on
+ *       the disk too. proven_fs_write_file_durable does so.
  */
 [[nodiscard]]
 proven_err_t proven_fs_sync_dir(proven_allocator_t scratch, proven_u8str_view_t path);
@@ -852,7 +854,8 @@ proven_err_t proven_fs_write_file_atomic(proven_allocator_t scratch, proven_u8st
  *
  *   1. write the temp file, then **fsync it** - the data is on the disk;
  *   2. rename it over the target - readers now see the new file, atomically;
- *   3. **fsync the directory** - the rename itself is now on the disk.
+ *   3. **fsync the directory** - the rename itself is now on the disk. Windows cannot, and
+ *      there the renamed file is opened again and flushed, which on NTFS does the same.
  *
  * Syncing the file but not the directory leaves a crash window in which the bytes are
  * safe and the name that points at them is not, which is the corruption an atomic
@@ -861,9 +864,8 @@ proven_err_t proven_fs_write_file_atomic(proven_allocator_t scratch, proven_u8st
  * @note This is slow, and it is meant to be: it waits for the storage device, twice.
  *       Use it when losing the write would be worse than the wait, and use
  *       proven_fs_write_file_atomic when it would not.
- * @note On a platform with no directory sync (Windows), step 3 is skipped rather than
- *       failing the write: the write did happen and is atomic; only the
- *       crash-durability of the rename is unavailable.
+ * @note An error from step 3 comes after the rename: readers see the new file already, and
+ *       only its surviving a power cut is not known. Write it again to be sure.
  */
 [[nodiscard]]
 proven_err_t proven_fs_write_file_durable(proven_allocator_t scratch, proven_u8str_view_t path, proven_mem_view_t data);
