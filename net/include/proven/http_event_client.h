@@ -164,7 +164,8 @@ proven_err_t proven_http_event_client_start(proven_http_event_client_t *client, 
 
 /**
  * @brief Offer request-body bytes, for a request started with a `body_length`. **It may take
- *        fewer than you offer** - as many as fit under `max_buffered_output`, possibly none.
+ *        fewer than you offer** - as many as fit under `max_buffered_output`, possibly none, and
+ *        none once the connection has written about 1 MiB in this round of the loop.
  *        Keep the rest and offer it again when `on_writable` is called. It may be called
  *        before the connection is made: what is taken waits.
  * @return the number of bytes taken; PROVEN_ERR_INVALID_STATE when the request has no body to

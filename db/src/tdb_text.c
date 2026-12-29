@@ -152,7 +152,7 @@ static void put_table(proven_tdb_text_t *w, const proven_tdb_table_t *t) {
 
 proven_err_t proven_tdb_export(proven_tdb_txn_t *t, proven_tdb_write_fn_t write, void *ctx) {
     if (!t || !write) return PROVEN_ERR_INVALID_ARG;
-    if (!t->active) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_live(t)) return PROVEN_ERR_INVALID_STATE;
     proven_tdb_t *db = t->db;
     proven_tdb_text_t w = { .write = write, .ctx = ctx };
     w.err = proven_tdb_internal_reserve(db, &w.buf, TEXT_CHUNK, false);
@@ -585,7 +585,7 @@ static proven_err_t read_text(proven_tdb_import_t *im, proven_u8str_view_t text)
 proven_err_t proven_tdb_import(proven_tdb_txn_t *t, proven_u8str_view_t text, proven_tdb_import_mode_t mode, proven_tdb_import_info_t *info) {
     if (info) *info = (proven_tdb_import_info_t){ 0 };
     if (!t || (text.size && !text.ptr) || (int)mode < PROVEN_TDB_IMPORT_STRICT || mode > PROVEN_TDB_IMPORT_RENUMBER) return PROVEN_ERR_INVALID_ARG;
-    if (!t->active || !t->write) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_live(t) || !t->write) return PROVEN_ERR_INVALID_STATE;
     proven_tdb_t *db = t->db;
     proven_tdb_mem_t m = { 0 };
     proven_err_t e = proven_tdb_internal_reserve(db, &m, sizeof(proven_tdb_import_t), false);

@@ -18,6 +18,33 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.154.0] - 2026-12-29
+
+One proven_db database for many threads, a fairer event-driven HTTP server and client, a faster Zstandard encoder.
+
+### Added
+
+- `tdb_server.h` in proven_db (RFC-0074 phase 4): one database for many threads. `proven_tdb_server_start` gives a
+  database to a thread of its own, which runs the transactions other threads hand in, one at a time and in order.
+  `proven_tdb_server_run` waits for the answer; `proven_tdb_submit` returns at once, and the answer comes by a ticket
+  (`proven_tdb_wait` with a deadline, `proven_tdb_done`, `proven_tdb_cancel`) or by a callback, which an event loop
+  posts to itself. The number of requests held is bounded. While a server has the database, calls on it from other
+  threads are `PROVEN_ERR_INVALID_STATE`. Manual chapter 20, section 7.
+
+### Changed
+
+- The Zstandard encoder is faster with the same output: levels 7 to 9 take 22 to 35 % less time on sources, text and a
+  binary, level 6 4 to 11 %. Its tables are now asked of the allocator with an alignment of 64 bytes instead of 16.
+
+### Fixed
+
+- The event-driven HTTP server and client: one connection could keep the loop to itself. A response body written in
+  pieces (HTTP/1.1 and HTTP/2) or an HTTP/1.1 request body, to a peer that read as fast as it was written, took up to
+  40-60 MiB (the server) and 16 MiB (the client) in one round of the loop, on Linux as on Windows, while the
+  other connections, timers and accepts waited. A connection now writes about 1 MiB a round and goes on in the next;
+  `proven_http_stream_write` and `proven_http_event_request_write` take nothing more until `on_writable`, as when
+  the output is full.
+
 ## [0.153.0] - 2026-12-29
 
 A new library, proven_db: small typed tables in memory and in files, changed by transactions.

@@ -5,6 +5,7 @@
 #include "../net/src/proven_internal_http_event_client.h"
 #include "../net/src/proven_internal_http_event.h"
 #include "../platform/proven_sys_thread.h"
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1247,7 +1248,7 @@ static void visit_request(void *ctx, proven_http_stream_t *s, const proven_http_
 static void visit_body(void *ctx, proven_http_stream_t *s, proven_mem_view_t piece, bool last) { (void)ctx; (void)piece; if (last) (void)proven_http_stream_respond(s, 200, NULL, 0, mv("")); }
 static void *visit_serve(void *ctx) { (void)proven_loop_run(g_visit_loop); return ctx; }
 
-static void visit_bound(void) {
+static void visit_bound(bool http2) {
     proven_http_event_server_config_t scfg = { .alloc = g_heap, .on = { .on_request = visit_request, .on_body = visit_body }, .http2 = true,
                                                .max_body_bytes = (proven_u64)1 << 30, .http2_window_bytes = (proven_u32)256 << 20 };
     proven_http_event_server_t *server = NULL;
@@ -1255,9 +1256,9 @@ static void visit_bound(void) {
     PROVEN_TEST_ASSERT(proven_loop_create(g_heap, &g_visit_loop) == PROVEN_OK && proven_http_event_server_create(g_visit_loop, &scfg, &server) == PROVEN_OK &&
                        proven_http_event_server_listen(server, proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), &at) == PROVEN_OK, "a server on a loop of its own", "");
     const proven_sys_thread_t th = proven_sys_thread_create(visit_serve, NULL);
-    proven_http_event_client_config_t ccfg = { .alloc = g_heap, .http2_cleartext = true };
+    proven_http_event_client_config_t ccfg = { .alloc = g_heap, .http2_cleartext = http2 };
     proven_http_event_client_t *client = NULL;
-    PROVEN_TEST_ASSERT(proven_http_event_client_create(g_loop, &ccfg, &client) == PROVEN_OK, "a client", "");
+    PROVEN_TEST_ASSERT(proven_http_event_client_create(g_loop, &ccfg, &client) == PROVEN_OK, "a client", http2 ? "HTTP/2" : "HTTP/1.1");
     char url[64];
     snprintf(url, sizeof url, "http://127.0.0.1:%u/", (unsigned)at.port);
     visit_t v = { .total = (proven_size_t)128 << 20 };
@@ -1274,13 +1275,79 @@ static void visit_bound(void) {
     PROVEN_TEST_ASSERT(v.done && v.why == PROVEN_OK && v.sent == v.total, "all of it arrives: a connection that left output for its next turn is called back", "Check `yielded` in c_pump.");
     if (most > (proven_size_t)3 << 20) printf("most in one round: %lu\n", (unsigned long)most);
     /* 1 MiB, passed by one write, and what the engine and the request may hold. */
-    PROVEN_TEST_ASSERT(most <= (proven_size_t)3 << 20, "and no round of the loop takes more than about 1 MiB of it, whatever the backend", "Check visit_sent, visit_round and C2_VISIT_BYTES in c_pump, and proven_loop_round_.");
+    PROVEN_TEST_ASSERT(most <= (proven_size_t)3 << 20, "and no round of the loop takes more than about 1 MiB of it, whatever the backend", "Check visit_sent, visit_round and C2_VISIT_BYTES in c_pump (HTTP/1.1: cl_turn_over and CL_VISIT_BYTES in http_event_client.c), and proven_loop_round_.");
     proven_http_event_client_destroy(client);
     spin(50);
     proven_loop_stop(g_visit_loop);
     proven_sys_thread_join(th);
     proven_http_event_server_destroy(server);
     proven_loop_destroy(g_visit_loop);
+}
+
+/* The same the other way: a download to a client on another thread, which reads while it is written.
+ * What ends the server's turn is its own bound. */
+typedef struct { proven_size_t sent, total, in_call; bool done; } visit_down_t;
+static visit_down_t g_down;
+static atomic_bool g_down_ended;
+static proven_size_t g_down_got;                        /* the client's thread; read after it is joined */
+static proven_err_t g_down_why;
+static void down_feed(proven_http_stream_t *s) {
+    static proven_byte_t piece[65536];
+    while (g_down.sent < g_down.total) {
+        const proven_size_t n = g_down.total - g_down.sent < sizeof piece ? g_down.total - g_down.sent : sizeof piece;
+        const proven_result_size_t w = proven_http_stream_write(s, (proven_mem_view_t){ piece, n });
+        if (w.err != PROVEN_OK) return;
+        g_down.sent += w.value; g_down.in_call += w.value;
+        if (w.value < n) return;
+    }
+    (void)proven_http_stream_end(s);
+}
+static void down_request(void *ctx, proven_http_stream_t *s, const proven_http_request_t *req) {
+    (void)ctx; (void)req;
+    if (proven_http_stream_begin(s, 200, NULL, 0, g_down.total) == PROVEN_OK) down_feed(s);
+}
+static void down_writable(void *ctx, proven_http_stream_t *s) { (void)ctx; down_feed(s); }
+static void down_body(void *ctx, proven_http_event_request_t *r, proven_mem_view_t piece, bool last) { (void)ctx; (void)r; (void)last; g_down_got += piece.size; }
+static void down_done(void *ctx, proven_http_event_request_t *r, proven_err_t why) { (void)ctx; (void)r; g_down_why = why; atomic_store(&g_down_ended, true); }
+
+static void visit_bound_server(bool http2, bool tls, proven_size_t buffered) {
+    const char *how = tls ? (http2 ? "HTTP/2 over TLS" : "HTTP/1.1 over TLS") : http2 ? "HTTP/2" : "HTTP/1.1";
+    proven_http_event_server_config_t scfg = { .alloc = g_heap, .on = { .on_request = down_request, .on_writable = down_writable }, .http2 = http2, .max_buffered_output = buffered,
+                                               .tls = tls ? (http2 ? g_server_tls_h2 : g_server_tls_h1) : NULL };
+    proven_http_event_server_t *server = NULL;
+    proven_net_addr_t at;
+    PROVEN_TEST_ASSERT(proven_http_event_server_create(g_loop, &scfg, &server) == PROVEN_OK &&
+                       proven_http_event_server_listen(server, proven_net_addr_loopback(PROVEN_NET_FAMILY_IPV4, 0), &at) == PROVEN_OK, "a server", how);
+    proven_http_event_client_config_t ccfg = { .alloc = g_heap, .http2_cleartext = http2 && !tls, .http2 = tls, .tls = tls ? g_client_tls : NULL, .http2_window_bytes = (proven_u32)256 << 20 };
+    proven_http_event_client_t *client = NULL;
+    PROVEN_TEST_ASSERT(proven_loop_create(g_heap, &g_visit_loop) == PROVEN_OK && proven_http_event_client_create(g_visit_loop, &ccfg, &client) == PROVEN_OK, "a client on a loop of its own", "");
+    g_down = (visit_down_t){ .total = (proven_size_t)128 << 20 };
+    g_down_got = 0; g_down_why = PROVEN_ERR_RESET;
+    atomic_store(&g_down_ended, false);
+    char url_[64];
+    snprintf(url_, sizeof url_, tls ? "https://127.0.0.1:%u/" : "http://127.0.0.1:%u/", (unsigned)at.port);
+    proven_http_event_request_options_t o = { .method = sv("GET"), .url = sv(url_), .on = { .on_body = down_body, .on_done = down_done } };
+    proven_http_event_request_t *r = NULL;
+    PROVEN_TEST_ASSERT(proven_http_event_client_start(client, &o, &r) == PROVEN_OK, "a download of 128 MiB", "");
+    const proven_sys_thread_t th = proven_sys_thread_create(visit_serve, NULL);
+    proven_size_t most = 0;
+    const proven_net_deadline_t until = proven_net_deadline_in(60000);
+    while (!atomic_load(&g_down_ended) && proven_time_monotonic_now() < until) {
+        g_down.in_call = 0;
+        PROVEN_TEST_ASSERT(proven_loop_poll(g_loop, proven_net_deadline_in(10)) == PROVEN_OK, "a round", "");
+        if (g_down.in_call > most) most = g_down.in_call;
+    }
+    proven_loop_stop(g_visit_loop);
+    proven_sys_thread_join(th);
+    PROVEN_TEST_ASSERT(atomic_load(&g_down_ended) && g_down_why == PROVEN_OK && g_down_got == g_down.total, "all of it arrives: a connection that left output for its next turn is called back", "Check ev_next_round and ev_run_due in net/src/http_event.c, and `yielded` in d_pump (http_event_h2.c).");
+    const proven_size_t bound = ((proven_size_t)2 << 20) + 2 * buffered;
+    if (most > bound) printf("most in one round, %s: %lu\n", how, (unsigned long)most);
+    /* 1 MiB, passed by one write, and what the engine may hold before and after. */
+    PROVEN_TEST_ASSERT(most <= bound, "and no round of the loop takes more than about 1 MiB of it, whatever the backend", "Check ev_wrote, ev_turn_over and EV_VISIT_BYTES in net/src/http_event.c, and proven_loop_round_.");
+    proven_http_event_client_destroy(client);
+    proven_loop_destroy(g_visit_loop);
+    proven_http_event_server_destroy(server);
+    spin(20);
 }
 
 int main(void) {
@@ -1363,8 +1430,13 @@ int main(void) {
         proven_http_event_client_t *client = NULL;
         PROVEN_TEST_ASSERT(proven_http_event_client_create(g_loop, &ccfg, &client) == PROVEN_OK, "a client", "");
         static call_t many[6], after;
+        const int served_before = g_served;
         for (int i = 0; i < 6; i++) { PROVEN_TEST_ASSERT(start(client, &many[i], "GET", "/later", mv(""), 0) == PROVEN_OK, "a request is started", ""); many[i].plain = true; }
-        spin(30);                                  /* two are on streams, at a limit of two; four wait */
+        /* Until the server has two, its limit; four wait. Their answers come from a timer, which no
+         * round runs before the goodbye: neither the order nor the outcome is left to the clock. */
+        const proven_net_deadline_t taken = proven_net_deadline_in(5000);
+        while (g_served - served_before < 2 && proven_time_monotonic_now() < taken) PROVEN_TEST_ASSERT(proven_loop_poll(g_loop, proven_net_deadline_in(10)) == PROVEN_OK, "a round", "");
+        PROVEN_TEST_ASSERT(g_served - served_before == 2, "the server has taken two, its limit", "");
         proven_http_event_server_stop_listening(server);
         for (int i = 0; i < 6; i++) spin_until(&many[i].done, 5000);
         int ok = 0, again = 0; bool once = true;
@@ -1633,7 +1705,14 @@ int main(void) {
     PROVEN_TEST_SECTION("turns", "Two request bodies at once to a server whose windows hold them both: what bounds them is the client's own output bound.", "Check `turn` and `sharing` in c_pump and c_room in net/src/http_event_client_h2.c: the round goes on behind the request that had the last turn, and a turn moves C2_TURN_BYTES.");
     turns();
     PROVEN_TEST_SECTION("a visit", "An upload that the socket and the server's window would take without end: the other connections of the loop must have their turns.", "Check C2_VISIT_BYTES in net/src/http_event_client_h2.c.");
-    visit_bound();
+    visit_bound(true);
+    visit_bound(false);
+    PROVEN_TEST_SECTION("a visit, the server's", "A download that the socket and the client's window would take without end: the server's other connections must have their turns.", "Check EV_VISIT_BYTES in net/src/http_event.c.");
+    visit_bound_server(true, false, (proven_size_t)256 << 10);
+    visit_bound_server(true, false, (proven_size_t)4 << 20);
+    visit_bound_server(true, true, (proven_size_t)256 << 10);
+    visit_bound_server(false, false, (proven_size_t)256 << 10);
+    visit_bound_server(false, true, (proven_size_t)256 << 10);
     PROVEN_TEST_SECTION("retry_delay_ms and max_connections", "The wait before a try, and a limit on the connections of the whole client.", "Check r_delay, c_on_delay and r_undelay in http_event_client_h2.c; proven_http_event_client_room_ in c_open, proven_http_event_client_h2_close_idle_.");
     delay_and_limit();
     mixed_limit();

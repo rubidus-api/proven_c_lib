@@ -385,6 +385,7 @@ static void cl_conn_close(proven_cl_conn_t *k, bool serve_waiting) {
     proven_http_event_client_t *cl = k->client;
     if (k->idle) { k->idle = false; cl->idle_count--; }
     proven_loop_timer_cancel(cl->loop, &k->timer);
+    proven_loop_after_cancel_(cl->loop, &k->after);
     proven_loop_close(cl->loop, &k->ls);               /* the loop stops watching before the close; `closed` frees `k` */
     const bool established = k->tls && proven_tls_is_established(k->tls), resumed = established && proven_tls_resumed(k->tls);
     if (k->tls) proven_tls_conn_destroy(k->tls);
@@ -670,6 +671,17 @@ static void cl_settle_early(proven_http_event_request_t *c) {
     c->keep_out = c->stale || taken;
 }
 
+/* The most one connection is given to write in one round of the loop, before the others, the timers and
+ * the posted work have their turn: as EV_VISIT_BYTES in http_event.c, where the reasons are (an upload
+ * to a server on another core kept the loop for 16 MiB). */
+#define CL_VISIT_BYTES ((proven_u32)1 << 20)
+
+static bool cl_turn_over(const proven_cl_conn_t *k) {
+    return k && k->visit_sent >= CL_VISIT_BYTES && k->visit_round == proven_loop_round_(k->client->loop);
+}
+static void cl_on_next_round(void *ctx) { cl_sock_writable(ctx, PROVEN_OK); }
+static void cl_next_round(proven_cl_conn_t *k) { proven_loop_after_(k->client->loop, &k->after, cl_on_next_round, k); }
+
 /* Push what is waiting towards the socket, without waiting. False when the request ended. */
 static bool cl_flush(proven_http_event_request_t *c) {
     if (c->dead) return false;
@@ -700,6 +712,9 @@ static bool cl_flush(proven_http_event_request_t *c) {
          * request that may be sent again keeps its own bytes too: see cl_conn_give.) */
         proven_result_size_t w = proven_loop_send(c->h.client->loop, &k->ls, pending);
         if (w.err != PROVEN_OK || w.value != pending.size) { cl_kill(c, w.err == PROVEN_ERR_NOMEM ? PROVEN_ERR_NOMEM : PROVEN_ERR_RESET); return false; }
+        const proven_u32 now = proven_loop_round_(c->h.client->loop);
+        if (k->visit_round != now) { k->visit_round = now; k->visit_sent = 0; }
+        k->visit_sent = w.value >= CL_VISIT_BYTES - k->visit_sent ? CL_VISIT_BYTES : k->visit_sent + (proven_u32)w.value;   /* never past it */
         if (k->tls) proven_tls_output_sent(k->tls, w.value);
         else { c->out.off += w.value; if (w.value > 0) c->sent = true; }
     }
@@ -1030,6 +1045,7 @@ static void cl_sock_received(void *ctx, proven_err_t err, proven_size_t n) {
 static void cl_sock_writable(void *ctx, proven_err_t err) {
     proven_cl_conn_t *k = ctx;
     if (err == PROVEN_ERR_CANCELLED || k->gone) return;
+    if (err == PROVEN_OK && cl_turn_over(k)) { cl_next_round(k); return; }
     proven_http_event_request_t *c = k->owner;
     if (!c) { if (err != PROVEN_OK) cl_conn_close(k, false); return; }
     cl_enter(c);
@@ -1351,8 +1367,10 @@ proven_result_size_t proven_http_event_request_write(proven_http_event_request_t
     proven_size_t done = 0;
     bool alive = true, tried = false;
     /* Take what fits under the limit, push it at the socket, and look again: a refusal must
-     * mean that the socket itself is not taking more (or that there is no connection yet). */
+     * mean that the socket itself is not taking more (or that there is no connection yet), or that
+     * the connection's turn is over: then the loop's next round is what calls on_writable. */
     while (alive && done < data.size) {
+        if (cl_turn_over(c->k)) { cl_next_round(c->k); break; }
         proven_size_t held = cl_buffered(c);
         proven_size_t room = held < cl->cfg.max_buffered_output ? cl->cfg.max_buffered_output - held : 0;
         if (room == 0) {

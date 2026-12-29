@@ -161,7 +161,6 @@ struct h2d {
     bool early_now;                    /* everything the engine has taken so far arrived as early data (RFC-0027) */
     bool lend;                         /* in the clear: response bodies are lent to the engine, not copied (RFC-0053) */
     h2_lent_t *waits;                  /* streams whose on_done waits for a borrowed body to be sent (d_fire) */
-    proven_size_t visit_sent;          /* written since the loop last called in (d_pump's H2_VISIT_BYTES) */
 };
 
 /* The engine's clock for growing windows: microseconds. */
@@ -804,15 +803,6 @@ static bool d_fire(h2d_t *d, bool all) {
 #define H2_VEC 128
 _Static_assert(H2_VEC <= PROVEN_NET_VEC_WIDE_, "a write gathers no more pieces than the loop takes");
 
-/* The most one connection writes each time the loop calls in, before it lets the others have
- * their turn (and asks to be called again, behind them). On loopback, or wherever the socket
- * takes all it is given, a connection with ten 1 MiB answers owed wrote all ten before the
- * loop moved on; one core's time then went to whoever came first, and the others' requests
- * waited unread: under h2load, 1 MiB bodies on ten connections, one connection made twice the
- * requests of another and a request's 99th percentile was 2-3.5 x its median (libnghttp2's
- * server, writing at most 1 MiB a turn: about 1.5 x). One gather write (H2_VEC pieces) fits. */
-#define H2_VISIT_BYTES ((proven_size_t)1 << 20)
-
 static void d_pump(h2d_t *d) {
     /* While a read is being worked through, what it makes is held back and written when the read
      * is done: a hundred requests that came in one read are answered in one write, not a
@@ -827,7 +817,7 @@ static void d_pump(h2d_t *d) {
     for (;;) {
         bool progress = false;
         while (!d->dead) {
-            if (d->visit_sent >= H2_VISIT_BYTES) { yielded = proven_h2_conn_pending_bytes_(d->engine) > 0; break; }
+            if (proven_http_event_raw_turn_over_(d->conn)) { yielded = proven_h2_conn_pending_bytes_(d->engine) > 0; break; }
             /* Offered even when there is nothing: that withdraws a request to be called back. In
              * pieces: frame headers and the bodies lent between them, in one gather write. */
             proven_mem_view_t parts[H2_VEC];
@@ -835,7 +825,6 @@ static void d_pump(h2d_t *d) {
             proven_size_t n = proven_http_event_raw_offerv_(d->conn, parts, count);     /* a dead transport comes back through on_closed */
             if (d->dead || n == 0) break;
             proven_h2_conn_output_sent(d->engine, n);
-            d->visit_sent += n;
             progress = true;
         }
         /* What was sent may have been the last of a borrowed body. */
@@ -883,7 +872,7 @@ static void d_pump(h2d_t *d) {
     }
     if (!d->dead) {
         /* Output left for the next turn: the loop calls back once the others have had theirs. */
-        if (yielded) proven_http_event_raw_again_(d->conn);
+        if (yielded) proven_http_event_raw_next_round_(d->conn);
         /* Nothing more to take and nothing left to write: the connection is finished with. */
         if (d->eof && d->stream_count == 0) d->over = true;
         if (d->over && d_queued(d) == 0) {
@@ -911,7 +900,6 @@ static void d_pump(h2d_t *d) {
 static proven_size_t h2_on_input(void *raw, proven_mem_mut_t in) {
     h2d_t *d = raw;
     d_enter(d);
-    d->visit_sent = 0;
     proven_size_t pos = 0;
     /* How much of this input arrived early: a request whose HEADERS ended inside it did. */
     const proven_size_t early = proven_http_event_early_ahead_(d->conn);
@@ -967,7 +955,6 @@ static void h2_on_progress(void *raw) {
     h2d_t *d = raw;
     if (d->dead) return;
     d_enter(d);
-    d->visit_sent = 0;
     /* The connection's output moved: a WebSocket that counts it (proven_http_event_h2_buffered_)
      * and was refused is asked again in this round's turns. With sends through io_uring the
      * output stays in the loop until the next round, so a stream's own output having moved

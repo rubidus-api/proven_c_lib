@@ -133,7 +133,7 @@ proven_err_t proven_tdb_open(proven_allocator_t alloc, proven_u8str_view_t path,
 
 proven_err_t proven_tdb_close(proven_tdb_t *db) {
     if (!db) return PROVEN_OK;
-    if (db->txn.active) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_mine(db) || db->txn.active) return PROVEN_ERR_INVALID_STATE;
     const bool sync = db->log_open && db->log_relaxed && PROVEN_IS_OK(db->failure);
     const proven_err_t e = sync ? db->io->sync(db->io_ctx, db->log) : PROVEN_OK;
     destroy(db);
@@ -149,7 +149,7 @@ static void checkpoint_if_long(proven_tdb_t *db) {
 
 proven_err_t proven_tdb_run(proven_tdb_t *db, proven_tdb_fn_t fn, void *ctx, proven_tdb_mode_t mode) {
     if (!db || !fn || (mode != PROVEN_TDB_READ && mode != PROVEN_TDB_WRITE)) return PROVEN_ERR_INVALID_ARG;
-    if (db->txn.active || (mode == PROVEN_TDB_WRITE && !PROVEN_IS_OK(db->failure))) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_mine(db) || db->txn.active || (mode == PROVEN_TDB_WRITE && !PROVEN_IS_OK(db->failure))) return PROVEN_ERR_INVALID_STATE;
     db->txn.active = true;
     db->txn.write = mode == PROVEN_TDB_WRITE;
     proven_err_t e = fn(&db->txn, ctx);
@@ -166,6 +166,7 @@ proven_err_t proven_tdb_run(proven_tdb_t *db, proven_tdb_fn_t fn, void *ctx, pro
 
 proven_err_t proven_tdb_status(const proven_tdb_t *db, proven_tdb_status_t *s) {
     if (!db || !s) return PROVEN_ERR_INVALID_ARG;
+    if (!tdb_mine(db)) return PROVEN_ERR_INVALID_STATE;
     *s = (proven_tdb_status_t){ .in_files = db->filed, .durability = db->log_relaxed ? PROVEN_TDB_RELAXED : PROVEN_TDB_FULL,
                                 .kept = db->seq, .log_bytes = db->log_end, .failure = db->failure, .checkpoint = db->checkpoint_err };
     return PROVEN_OK;
@@ -173,13 +174,13 @@ proven_err_t proven_tdb_status(const proven_tdb_t *db, proven_tdb_status_t *s) {
 
 proven_err_t proven_tdb_checkpoint(proven_tdb_t *db) {
     if (!db) return PROVEN_ERR_INVALID_ARG;
-    if (db->txn.active || !PROVEN_IS_OK(db->failure)) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_mine(db) || db->txn.active || !PROVEN_IS_OK(db->failure)) return PROVEN_ERR_INVALID_STATE;
     return db->filed ? proven_tdb_internal_checkpoint(db, false) : PROVEN_OK;
 }
 
 proven_err_t proven_tdb_set_durability(proven_tdb_t *db, proven_tdb_durability_t durability) {
     if (!db || (durability != PROVEN_TDB_FULL && durability != PROVEN_TDB_RELAXED)) return PROVEN_ERR_INVALID_ARG;
-    if (db->txn.active || !PROVEN_IS_OK(db->failure)) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_mine(db) || db->txn.active || !PROVEN_IS_OK(db->failure)) return PROVEN_ERR_INVALID_STATE;
     const bool relaxed = durability == PROVEN_TDB_RELAXED, before = db->relaxed;
     if (!db->filed || (relaxed == before && relaxed == db->log_relaxed)) return PROVEN_OK;
     db->relaxed = relaxed;
@@ -190,7 +191,7 @@ proven_err_t proven_tdb_set_durability(proven_tdb_t *db, proven_tdb_durability_t
 
 proven_err_t proven_tdb_backup(proven_tdb_txn_t *t, proven_u8str_view_t path) {
     if (!t || !path_ok(path)) return PROVEN_ERR_INVALID_ARG;
-    if (!t->active || t->write) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_live(t) || t->write) return PROVEN_ERR_INVALID_STATE;
     proven_tdb_t *db = t->db;
     proven_err_t e = exists(db, path, ".tdb");
     if (e == PROVEN_ERR_NOT_FOUND) e = exists(db, path, ".tdl");

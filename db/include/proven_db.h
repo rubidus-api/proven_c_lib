@@ -9,6 +9,7 @@
 
 #ifndef PROVEN_FREESTANDING
 #include "proven/tdb.h"
+#include "proven/tdb_server.h"
 #endif
 
 #endif /* PROVEN_DB_UMBRELLA_H */

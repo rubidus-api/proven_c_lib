@@ -749,7 +749,7 @@ static void c_event(c2conn_t *c, const proven_h2_event_t *ev) {
 // -----------------------------------------------------------------------------
 
 /* The most one connection writes in one round of the loop, before it lets the others - and the timers
- * and the posted work - have their turn; as the server's H2_VISIT_BYTES (http_event_h2.c). Where the
+ * and the posted work - have their turn; as the server's EV_VISIT_BYTES (http_event.c). Where the
  * server took all it was given and its window was large, an upload kept the loop for as long as the
  * window lasted: measured, up to 171 MiB and 62 ms in one round. The round and not the call is
  * counted: with a completion port a round calls in many times (36 MiB a round on Windows before). */

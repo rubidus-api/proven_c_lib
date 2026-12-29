@@ -387,8 +387,9 @@ proven_err_t proven_http_stream_begin(proven_http_stream_t *stream, proven_u16 s
 
 /**
  * @brief Offer body bytes. **It may take fewer than you offer** - as many as fit under the
- *        output limit, possibly none. Keep the rest and offer it again when `on_writable` is
- *        called.
+ *        output limit, possibly none, and none once the connection has written about 1 MiB in this
+ *        round of the loop: the others have their turn. Keep the rest and offer it again when
+ *        `on_writable` is called.
  * @return the number of bytes taken; PROVEN_ERR_INVALID_STATE before proven_http_stream_begin,
  *         after proven_http_stream_end, or when the stream is over; PROVEN_ERR_OUT_OF_BOUNDS
  *         for more than the Content-Length that was promised; PROVEN_ERR_RESET when the

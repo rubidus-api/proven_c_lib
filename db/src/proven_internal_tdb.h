@@ -14,6 +14,7 @@
 
 #include "proven/tdb.h"
 #include "proven/fs.h"
+#include <stdatomic.h>
 
 #define TDB_MAX_ROWS 0xfffffffeu /* a position + 1 fits 32 bits, 0 left for "none" */
 
@@ -140,6 +141,7 @@ struct proven_tdb {
     proven_size_t      nhits;
     proven_tdb_mem_t          stash; /* bytes of values that were borrowed from a heap about to move */
     proven_tdb_txn_t   txn;
+    _Atomic(const void *) owner; /* the server whose thread alone may use this, or NULL (tdb_server.c) */
 
     const proven_tdb_io_t *io; /* also of a database in memory: for backups */
     void                  *io_ctx;
@@ -162,6 +164,14 @@ struct proven_tdb {
     proven_size_t          frame_len, record_end;
     proven_tdb_mem_t       chunk; /* the .tdb passes through it */
 };
+
+/* tdb_server.c: this is the thread of the server that has the database. */
+[[nodiscard]] bool proven_tdb_internal_is_owner(const proven_tdb_t *db);
+/* The calling thread may use the database: no server has it, or this is that server's thread. */
+[[nodiscard]] static inline bool tdb_mine(const proven_tdb_t *db) {
+    return !atomic_load_explicit(&db->owner, memory_order_acquire) || proven_tdb_internal_is_owner(db);
+}
+[[nodiscard]] static inline bool tdb_live(const proven_tdb_txn_t *t) { return tdb_mine(t->db) && t->active; }
 
 static inline proven_u64 *tdb_words(const proven_tdb_mem_t *m) { return (proven_u64 *)(void *)m->p; }
 static inline proven_tdb_col_t *tdb_cols(const proven_tdb_table_t *t) { return (proven_tdb_col_t *)(void *)t->cols.p; }

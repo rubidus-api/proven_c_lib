@@ -18,7 +18,8 @@
  *   deleted. Numbers start at 1; 0 is no row. A new row's number is above every kept one, so
  *   the order of numbers is the order of insertion.
  * - **One thread at a time.** The database has no lock. Threads that share one hold a lock of
- *   their own around proven_tdb_run.
+ *   their own around proven_tdb_run, or give it to a server (tdb_server.h), which runs their
+ *   transactions on a thread of its own.
  *
  * - **What was kept stays.** proven_tdb_open keeps the tables in files. A transaction is written to
  *   a log, and in PROVEN_TDB_FULL is on the disk before proven_tdb_run gives PROVEN_OK. After a
@@ -34,8 +35,8 @@
  *
  * Errors every function may give, not repeated below: PROVEN_ERR_INVALID_ARG for a null
  * pointer, a column number past the last or a value of another kind than the column's;
- * PROVEN_ERR_INVALID_STATE for a transaction handle used after its function returned, or a
- * change asked of a PROVEN_TDB_READ transaction; PROVEN_ERR_NOT_FOUND for a table or row that is
+ * PROVEN_ERR_INVALID_STATE for a transaction handle used after its function returned, a
+ * change asked of a PROVEN_TDB_READ transaction, or a database that a server has; PROVEN_ERR_NOT_FOUND for a table or row that is
  * not there; PROVEN_ERR_NOMEM.
  */
 

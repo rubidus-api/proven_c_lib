@@ -45,18 +45,20 @@ static void *ev_alloc(proven_allocator_t a, proven_size_t n) {
 // Buffers
 // -----------------------------------------------------------------------------
 
+/* Bytes that are a read's, looked at where they lie: never written to, never freed. */
+static bool buf_borrowed(const proven_ev_buf_t *b) { return b->ptr && b->cap == 0; }
 static proven_size_t buf_pending(const proven_ev_buf_t *b) { return b->len - b->off; }
 
 static void buf_release(proven_http_event_server_t *s, proven_ev_buf_t *b) {
-    if (b->ptr && !b->borrowed) s->alloc.free_fn(s->alloc.ctx, b->ptr);
+    if (b->ptr && !buf_borrowed(b)) s->alloc.free_fn(s->alloc.ctx, b->ptr);
     *b = (proven_ev_buf_t){ 0 };
 }
 
 /* Make the buffer own its pending bytes, with room for `more` behind them. */
 static bool buf_own(proven_http_event_server_t *s, proven_ev_buf_t *b, proven_size_t more) {
     proven_size_t have = buf_pending(b);
-    if (!b->borrowed && b->off == 0 && b->cap >= have + more) return true;
-    if (!b->borrowed && b->cap >= have + more) {
+    if (!buf_borrowed(b) && b->off == 0 && b->cap >= have + more) return true;
+    if (!buf_borrowed(b) && b->cap >= have + more) {
         proven_net_mem_move(b->ptr, b->ptr + b->off, have);
         b->len = have; b->off = 0;
         return true;
@@ -66,8 +68,8 @@ static bool buf_own(proven_http_event_server_t *s, proven_ev_buf_t *b, proven_si
     proven_byte_t *p = ev_alloc(s->alloc, cap);
     if (!p) return false;
     proven_net_mem_copy(p, PROVEN_NET_AT(b->ptr, b->off), have);
-    if (b->ptr && !b->borrowed) s->alloc.free_fn(s->alloc.ctx, b->ptr);
-    b->ptr = p; b->len = have; b->off = 0; b->cap = cap; b->borrowed = false;
+    if (b->ptr && !buf_borrowed(b)) s->alloc.free_fn(s->alloc.ctx, b->ptr);
+    b->ptr = p; b->len = have; b->off = 0; b->cap = cap;
     return true;
 }
 
@@ -112,6 +114,49 @@ bool proven_http_stream_is_gone_(const void *stream) {
 #endif
 
 static void ev_enter(proven_http_stream_t *c) { c->h.depth++; }
+
+/* The most one connection writes in one round of the loop before it lets the others - and the
+ * timers and the accepts - have their turn, and goes on in the next round. A socket that takes
+ * all it is given is reported again within the round, up to 64 times, and a handler's writes go straight
+ * to it: a download to a client on another core kept the loop for 40-60 MiB. And over HTTP/2, ten
+ * 1 MiB answers owed on one connection were all written before the loop moved on: under h2load,
+ * 1 MiB bodies on ten connections, one connection made twice the requests of another and a
+ * request's 99th percentile was 2-3.5 x its median (libnghttp2's server, writing at most 1 MiB
+ * a turn: about 1.5 x). One gather write of HTTP/2's (H2_VEC pieces) fits. The round is counted
+ * and not the call: with a completion port, too, a round calls in many times. */
+#define EV_VISIT_BYTES ((proven_u32)1 << 20)
+
+static void ev_wrote(proven_http_stream_t *c, proven_size_t n) {
+    const proven_u32 now = proven_loop_round_(c->h.server->loop);
+    if (c->visit_round != now) { c->visit_round = now; c->visit_sent = 0; }
+    c->visit_sent = n >= EV_VISIT_BYTES - c->visit_sent ? EV_VISIT_BYTES : c->visit_sent + (proven_u32)n;   /* never past it */
+}
+
+static bool ev_turn_over(const proven_http_stream_t *c) {
+    return c->visit_sent >= EV_VISIT_BYTES && c->visit_round == proven_loop_round_(c->h.server->loop);
+}
+
+static void ev_run_due(void *ctx);
+
+static void ev_next_round(proven_http_stream_t *c) {
+    if (c->dead || c->is_due) return;
+    proven_http_event_server_t *s = c->h.server;
+    c->is_due = true;
+    c->next_due = (void *)0;
+    if (s->due) s->due_last->next_due = c; else s->due = c;
+    s->due_last = c;
+    proven_loop_after_(s->loop, &s->after, ev_run_due, s);
+}
+
+static void ev_not_due(proven_http_stream_t *c) {
+    if (!c->is_due) return;
+    proven_http_event_server_t *s = c->h.server;
+    proven_http_stream_t *before = (void *)0;
+    for (proven_http_stream_t *x = s->due; x != c; x = x->next_due) before = x;
+    if (before) before->next_due = c->next_due; else s->due = c->next_due;
+    if (s->due_last == c) s->due_last = before;
+    c->is_due = false;
+}
 
 static void ev_server_free(proven_http_event_server_t *s);
 
@@ -170,6 +215,7 @@ static void ev_drain_check(proven_http_event_server_t *s) {
 static void ev_kill(proven_http_stream_t *c, proven_err_t why) {
     if (c->dead) return;
     proven_http_event_server_t *s = c->h.server;
+    ev_not_due(c);
     c->dead = true;
     proven_loop_timer_cancel(s->loop, &c->timer);
     if (c->attached) { proven_loop_close(s->loop, &c->lsock); s->ending++; }    /* before the close */
@@ -258,6 +304,7 @@ static void ev_watch(proven_http_stream_t *c) {
 static bool ev_put(proven_http_stream_t *c, const proven_byte_t *p, proven_size_t n) {
     if (n == 0) return true;
     proven_result_size_t w = proven_loop_send(c->h.server->loop, &c->lsock, (proven_mem_view_t){ .ptr = p, .size = n });
+    ev_wrote(c, w.value);
     if (w.err == PROVEN_OK && w.value == n) return true;
     ev_kill(c, w.err == PROVEN_ERR_NOMEM || w.err == PROVEN_ERR_AGAIN ? PROVEN_ERR_NOMEM : PROVEN_ERR_RESET);
     return false;
@@ -277,6 +324,7 @@ static bool ev_putv(proven_http_stream_t *c, const proven_mem_view_t *parts, pro
     proven_size_t total = 0;
     for (proven_size_t i = 0; i < count; ++i) total += parts[i].size;
     proven_result_size_t w = proven_loop_sendv_(c->h.server->loop, &c->lsock, parts, count);
+    ev_wrote(c, w.value);
     if (w.err == PROVEN_OK && w.value == total) return true;
     ev_kill(c, w.err == PROVEN_ERR_NOMEM || w.err == PROVEN_ERR_AGAIN ? PROVEN_ERR_NOMEM : PROVEN_ERR_RESET);
     return false;
@@ -309,7 +357,7 @@ static bool ev_seal(proven_http_stream_t *c, const proven_byte_t *p, proven_size
         proven_result_size_t r = proven_tls_seal_into_(c->tls, (proven_mem_view_t){ .ptr = p + *taken, .size = n - *taken }, room, &written);
         if (r.err == PROVEN_ERR_UNSUPPORTED) { *fallback = true; return true; }
         if (r.err != PROVEN_OK) { ev_kill(c, r.err == PROVEN_ERR_NOMEM ? PROVEN_ERR_NOMEM : PROVEN_ERR_RESET); return false; }
-        if (written > 0) proven_loop_commit_(loop, &c->lsock, written);
+        if (written > 0) { proven_loop_commit_(loop, &c->lsock, written); ev_wrote(c, written); }
         *taken += r.value;
         if (r.value == 0 && proven_tls_pending_output(c->tls).size == 0) break;
     }
@@ -632,7 +680,7 @@ static void ev_input(proven_http_stream_t *c, const proven_byte_t *p, proven_siz
     if (buf_pending(&c->stash) == 0) {
         /* The common case: parse where the bytes lie, and copy aside only what is left over. */
         buf_release(s, &c->stash);
-        c->stash = (proven_ev_buf_t){ .ptr = (proven_byte_t *)(proven_uintptr_t)p, .len = n, .cap = 0, .off = 0, .borrowed = true };
+        c->stash = (proven_ev_buf_t){ .ptr = (proven_byte_t *)(proven_uintptr_t)p, .len = n, .cap = 0, .off = 0 };
     } else if (!buf_append(s, &c->stash, p, n)) {
         ev_kill(c, PROVEN_ERR_NOMEM);
         return;
@@ -708,10 +756,26 @@ static void ev_sock_received(void *ctx, proven_err_t err, proven_size_t n) {
 static void ev_sock_writable(void *ctx, proven_err_t err) {
     proven_http_stream_t *c = ctx;
     if (c->dead || err == PROVEN_ERR_CANCELLED) return;
+    if (err == PROVEN_OK && ev_turn_over(c)) { ev_next_round(c); return; }
     ev_enter(c);
     if (err != PROVEN_OK) ev_kill(c, PROVEN_ERR_RESET);
     else if (ev_flush(c)) ev_progress(c);
     ev_leave(c);
+}
+
+/* The connections whose turn was over, from the loop. As many as there are now: one that uses up
+ * another turn meanwhile is behind them. A callback may end any of them: it is off the list then. */
+static void ev_run_due(void *ctx) {
+    proven_http_event_server_t *s = ctx;
+    proven_size_t n = 0;
+    for (proven_http_stream_t *c = s->due; c; c = c->next_due) n++;
+    s->ending++;                                   /* a callback may destroy the server: not under this walk */
+    for (; n > 0 && s->due; --n) {
+        proven_http_stream_t *c = s->due;
+        ev_not_due(c);
+        ev_sock_writable(c, PROVEN_OK);
+    }
+    ev_ended(s);
 }
 
 static void ev_sock_closed(void *ctx) {
@@ -1169,6 +1233,7 @@ void proven_http_event_server_destroy(proven_http_event_server_t *s) {
     proven_loop_timer_cancel(s->loop, &s->drain_deadline);
     proven_loop_timer_cancel(s->loop, &s->drain_done);
     s->stopped = true;
+    proven_loop_after_cancel_(s->loop, &s->after);
     proven_http_event_server_stop_listening(s);
     while (s->conns) {
         proven_http_stream_t *c = s->conns;
@@ -1176,6 +1241,7 @@ void proven_http_event_server_destroy(proven_http_event_server_t *s) {
         ev_kill(c, PROVEN_ERR_RESET);
         ev_leave(c);
     }
+    proven_loop_after_cancel_(s->loop, &s->after);     /* a handler's on_done may have written to another */
 #if !defined(PROVEN_NO_HTTP3)
     proven_http_event_h3_destroy_(s);
 #endif
@@ -1421,8 +1487,10 @@ proven_result_size_t proven_http_stream_write(proven_http_stream_t *c, proven_me
     bool alive = true, tried = false;
     /* Take what fits under the limit, push it at the socket, and look again: a refusal must
      * mean that the socket itself is not taking more. Refusing while the socket would take it
-     * leaves the caller waiting for an on_writable that nothing would ever trigger. */
+     * leaves the caller waiting for an on_writable that nothing would ever trigger. Or that the
+     * connection's turn is over: then the next round of the loop is the trigger. */
     while (alive && done < data.size) {
+        if (ev_turn_over(c)) { ev_next_round(c); break; }
         proven_size_t held = ev_buffered(c);
         proven_size_t room = held < s->cfg.max_buffered_output ? s->cfg.max_buffered_output - held : 0;
         if (room == 0) {
@@ -1829,6 +1897,9 @@ void proven_http_event_raw_again_(proven_http_stream_t *c) {
     ev_watch(c);
 }
 
+bool proven_http_event_raw_turn_over_(proven_http_stream_t *c) { return !c || c->dead || ev_turn_over(c); }
+void proven_http_event_raw_next_round_(proven_http_stream_t *c) { if (c && !c->dead && c->h.state == EV_RAW) ev_next_round(c); }
+
 proven_size_t proven_http_event_raw_offer_(proven_http_stream_t *c, proven_mem_view_t data) {
     return proven_http_event_raw_offerv_(c, &data, 1);
 }
@@ -1853,7 +1924,7 @@ proven_size_t proven_http_event_raw_offerv_(proven_http_stream_t *c, const prove
         if (!c->tls) {
             const proven_result_size_t w = proven_loop_send_some_v_(c->h.server->loop, &c->lsock, parts, count, n);
             if (w.err != PROVEN_OK) ev_kill(c, w.err == PROVEN_ERR_NOMEM ? PROVEN_ERR_NOMEM : PROVEN_ERR_RESET);
-            else taken = w.value;
+            else { taken = w.value; ev_wrote(c, taken); }
         } else {
             if (n > data.size) n = data.size;
             /* Sealed into the loop's chunks; a CBC suite through the engine, a record's worth at a time. */

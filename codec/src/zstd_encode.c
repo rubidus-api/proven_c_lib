@@ -743,10 +743,11 @@ static proven_err_t make(const proven_zstd_encoder_options_t *o, proven_u64 size
         z->hash_size = (proven_size_t)1 << z->p.hlog;
         z->tags_size = z->hash_size + (z->hash_size >> z->rowlog);
     }
-    proven_size_t got = 0;
     const proven_size_t tag_words = (z->tags_size + 3) / 4;
-    proven_err_t e = grow(z, (void **)&z->hash, &got, z->hash_size + z->hash2_size + tag_words, sizeof(proven_u32));
-    if (e != PROVEN_OK) { o->alloc.free_fn(o->alloc.ctx, z); return e; }
+    /* On a cache line, so that a row of 16 positions, or its tags, is one line and not parts of two. */
+    proven_result_mem_mut_t hm = o->alloc.alloc_fn(o->alloc.ctx, (z->hash_size + z->hash2_size + tag_words) * sizeof(proven_u32), 64);
+    if (hm.err != PROVEN_OK) { o->alloc.free_fn(o->alloc.ctx, z); return PROVEN_ERR_NOMEM; }
+    z->hash = (proven_u32 *)(void *)hm.value.ptr;
     z->hash2 = z->hash2_size ? z->hash + z->hash_size : NULL;
     z->tags = z->tags_size ? (proven_u8 *)(void *)(z->hash + z->hash_size + z->hash2_size) : NULL;
     for (proven_size_t i = 0; i < z->hash_size + z->hash2_size + tag_words; ++i) z->hash[i] = 0;
@@ -1075,12 +1076,14 @@ ZSTD_HOT proven_size_t match_double_mls(proven_zstd_encoder_t *z, const proven_b
  * compares the tags of a whole row at once and the bytes only where a tag agrees, newest first.
  * The tags are compared eight at a time in plain 64-bit words, so every CPU finds the same. */
 ZSTD_HOT void row_put_h(proven_zstd_encoder_t *z, proven_u32 i, proven_u32 h, const unsigned rowlog) {
+    /* Read before anything is stored: a store of a byte may, for all the compiler knows, change *z. */
     const proven_u32 row = h >> 8;
-    proven_u8 *const head = z->tags + z->hash_size + row;
+    proven_u8 *const tags = z->tags, *const head = tags + z->hash_size + row;
+    proven_u32 *const pos = z->hash;
     const unsigned slot = (unsigned)(*head - 1) & ((1u << rowlog) - 1);
     *head = (proven_u8)slot;
-    z->tags[((proven_size_t)row << rowlog) + slot] = (proven_u8)h;
-    z->hash[((proven_size_t)row << rowlog) + slot] = i;
+    tags[((proven_size_t)row << rowlog) + slot] = (proven_u8)h;
+    pos[((proven_size_t)row << rowlog) + slot] = i;
 }
 
 ZSTD_HOT void row_put(proven_zstd_encoder_t *z, const proven_byte_t *base, proven_u32 i, const unsigned mls, const unsigned rowlog) {
@@ -1100,6 +1103,7 @@ ZSTD_HOT proven_u32 row_hash(proven_zstd_encoder_t *z, const proven_byte_t *base
         [[maybe_unused]] const proven_size_t at = (proven_size_t)(h8 >> 8) << rowlog;   /* unused where ZSTD_PREFETCH is nothing */
         ZSTD_PREFETCH(z->tags + at);
         ZSTD_PREFETCH(z->hash + at);
+        if (rowlog >= 5) ZSTD_PREFETCH(z->hash + at + 16);      /* the row's second cache line */
         z->hc[k] = h8;
         z->hc_pos[k] = i + 8;
     }
@@ -1197,7 +1201,9 @@ gathered:
     const proven_size_t room = (proven_size_t)(iend - ip);
     for (unsigned n = 0; n < nc; ++n) {
         const proven_byte_t *mp = base + cand[n];
-        if (best < room && mp[best] == ip[best]) {
+        /* A longer match agrees in the four bytes that end at `best` too; one byte alone agrees by
+         * chance often enough to cost more in mispredicted branches than it saves. */
+        if (best < room && le32(mp + best - 3) == le32(ip + best - 3)) {
             const proven_size_t len = count_same(ip, mp, iend);
             if (len > best) {
                 best = len;

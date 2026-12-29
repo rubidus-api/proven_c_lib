@@ -73,6 +73,8 @@ typedef struct cl_conn {
     proven_net_addr_t to;              /* the origin: where it leads, */
     proven_time_t idle_since;          /* when it was last put by */
     proven_size_t unfed;               /* bytes of the read in hand that TLS has not been given yet */
+    proven_loop_after_t after;         /* its turn in this round of the loop is over: it goes on in the next */
+    proven_u32 visit_round, visit_sent;       /* bytes given to the loop in its round `visit_round` (CL_VISIT_BYTES) */
     proven_u32 uses;                   /* exchanges it has carried to their end */
     proven_u16 port;                   /* the URL's port, */
     proven_u8 host_len;                /* the URL's host, */

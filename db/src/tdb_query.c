@@ -242,7 +242,7 @@ proven_err_t proven_tdb_internal_select(proven_tdb_t *db, const proven_tdb_table
 
 static proven_err_t enter_read(const proven_tdb_txn_t *x, proven_u32 table, const proven_tdb_table_t **t) {
     if (!x) return PROVEN_ERR_INVALID_ARG;
-    if (!x->active) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_live(x)) return PROVEN_ERR_INVALID_STATE;
     *t = proven_tdb_internal_table(x->db, table);
     return *t ? PROVEN_OK : PROVEN_ERR_NOT_FOUND;
 }

@@ -81,6 +81,12 @@ proven_size_t proven_http_event_raw_offerv_(proven_http_stream_t *stream, const 
  * held, is at once. For an owner that has something to do that it may not do from inside the
  * call it is in. The next offer, of anything or of nothing, withdraws the request. */
 void proven_http_event_raw_again_(proven_http_stream_t *stream);
+/* The connection has written what one may in this round of the loop (EV_VISIT_BYTES). What an owner
+ * offers is still taken; one with much to send stops here and asks for the next round. */
+[[nodiscard]]
+bool proven_http_event_raw_turn_over_(proven_http_stream_t *stream);
+/* on_progress in the loop's next round, once the other connections have had their turn. */
+void proven_http_event_raw_next_round_(proven_http_stream_t *stream);
 
 /* What the transport itself still holds for the client (TLS records not yet written). */
 [[nodiscard]]
@@ -104,7 +110,7 @@ proven_size_t proven_http_event_raw_held_(const proven_http_stream_t *stream);
 #define EV_LINGER 3        /* closing: input is thrown away until the client goes */
 #define EV_RAW 4           /* taken over by another protocol (proven_internal_http_event.h) */
 
-typedef struct { proven_byte_t *ptr; proven_size_t len, cap, off; bool borrowed; } proven_ev_buf_t;
+typedef struct { proven_byte_t *ptr; proven_size_t len, cap, off; } proven_ev_buf_t;     /* `cap` 0 with a `ptr`: borrowed */
 
 /* What every object a handler may hold as a `proven_http_stream_t *` begins with: this
  * connection-and-exchange of HTTP/1.1, and one stream of an HTTP/2 connection, which is another
@@ -144,6 +150,8 @@ struct proven_http_stream {
         void *raw;                     /* EV_RAW: the protocol's object; it begins with its operations */
         proven_http_compressor_t_ *zip; /* any other state: the response body goes through this, or null */
     };
+    struct proven_http_stream *next_due;      /* on the server's `due`, while `is_due` */
+    proven_u32 visit_round, visit_sent;       /* bytes given to the loop in its round `visit_round` (EV_VISIT_BYTES) */
     proven_http_method_t method;
     proven_u16 local_port;             /* the port the connection came in on: the one `Alt-Svc` names */
     proven_u8 compress_coding;         /* what a response asked to be compressed would go in: identity, gzip or zstd */
@@ -165,6 +173,7 @@ struct proven_http_stream {
      * ended among the plaintext the TLS engine counted says so: proven_tls_read_counts_). */
     bool early_req : 1;
     bool deferred : 1;                 /* input left for after another connection's on_request (proven_http_event_request_end_) */
+    bool is_due : 1;                   /* its turn in this round is over: it goes on in the next */
     bool body_over_limit : 1;          /* proven_http_stream_set_body_limit refused the request body */
 };
 
@@ -209,6 +218,8 @@ struct proven_http_event_server {
     bool stopped;
     proven_http_stream_t *conns;
     proven_size_t conn_count;
+    proven_http_stream_t *due, *due_last;     /* connections whose turn is over, in the order they stopped: `after` calls them in the next round */
+    proven_loop_after_t after;
     proven_size_t ending;              /* connections and listeners ended, waiting for the loop's last answer */
     bool destroyed;                    /* destroy was called: the struct goes when `ending` is 0 */
     proven_http_header_t *headers;

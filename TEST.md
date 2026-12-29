@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.153.0)
+# proven Test Matrix (v0.154.0)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -18,7 +18,7 @@ The class says what kind of question the test answers:
 
 | Class | Question | Count |
 |---|---|---|
-| `unit` | Does this module do what it says, used the way a caller uses it? | 190 |
+| `unit` | Does this module do what it says, used the way a caller uses it? | 191 |
 | `contract` | Does it *refuse* what it says it refuses? | 14 |
 | `regression` | Does a defect that actually shipped stay fixed? | 31 |
 | `differential` | Does it agree with an oracle we did not write? | 5 |
@@ -350,6 +350,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
 
+v0.154.0, 2026-12-29: the full suite on the release's code (after it only this line changed) - 537 targets on each word size, tests and manual examples: x86-64 525 PASS, i686 526 PASS, none failed; 11 on each are for other systems and say SKIP. For one x86-64 test (`test_unit_memory_views`) the runner read no exit code; its output said it passed, and it exited 0 in five runs by hand.
+
 v0.153.0, 2026-12-29: the full suite on the release's code (after it only this line and maintainers' notes changed) - 534 targets on each word size, tests and manual examples: x86-64 523 PASS, i686 523 PASS, none failed; 11 on each are for other systems and say SKIP.
 
 v0.152.1, 2026-12-28: the full suite on the release's code (after it only this line changed) - 525 targets on each word size, tests and manual examples: x86-64 514 PASS, i686 514 PASS, none failed; 11 on each are for other systems and say SKIP.
@@ -387,7 +389,7 @@ Last full run, 2026-12-16, Windows 11 test VM (v0.138.0's version commit, before
 ## Test catalog
 
 
-The hosted full run builds and executes 255 registered tests - 255 executables in all. The manual's 268 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 37-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 268 test files: the 255 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
+The hosted full run builds and executes 256 registered tests - 256 executables in all. The manual's 270 example programs and the documentation checks that read its sources are run by the maintainers' build before each release; the examples ship with the manual's web edition, a release asset. `./nob regression` re-runs a 37-test subset, `./nob freestanding` a 5-test subset, and `./nob bench-float` 5 benchmarks. The tree holds 269 test files: the 255 above, the 5 freestanding-only and 5 benchmark entries, and 3 cross-only sources that only `./nob cross` builds (two smoke programs and the no-CRT link).
 
 These counts come from the same preprocessed registry manifest compiled by `nob.c` and
 `tests/test_docs_test_catalog`. The gate also fails when a registry contains duplicates, a
@@ -3436,6 +3438,12 @@ Failure tip: inspect `db/src/tdb_log.c` (frames, recovery, checkpoints), `db/src
 Intent: verify RFC-0074 phase 3, `proven_tdb_export` and `proven_tdb_import`. The text of a small database - every kind, both infinities, the ends of `i64`, control characters, a deleted row, a dropped table - is compared byte for byte. 300 random databases go to text and back, every tenth also through files, its log and its `.tdb`, and must give the same text again. Merging into a database with rows: each mode, columns by name in another order or left out, numbers used, deleted, rising, falling or null, table numbers taken or free, the numbers given out, a byte order mark, blank lines and CR LF. Fifty single cells and twenty-five texts, right and wrong, each error with its code and line. A text cut at every length, and with each byte changed in forty ways: refused with the tables as they were, or taken, and then its own text goes there and back. Each allocation of an import refused in turn; an export whose writer gives up.
 
 Failure tip: inspect `db/src/tdb_text.c`: `put_cell` for what is written, the cursor (`value`, `string`, `number`) for what is read, `add_row` for merging. A row or table number that differs after an import is `proven_tdb_internal_next` in `db/src/tdb_store.c`, or its record in `db/src/tdb_log.c`.
+
+### `tests/test_unit_tdb_server` - one database for many threads
+
+Intent: verify RFC-0074 phase 4 (`tdb_server.h`). Six threads hand in 600 transactions each, some waited for one at a time and some up to four at once, some undone, to a server with room for three and one with room for 200 whose database is in files and folds its log on the way. Row numbers rise in the order of the transactions, so the table itself shows that each thread's were kept in its order, whole, and none lost. Six threads that wait 0 to 18 microseconds and then take the request back, its data on their stacks: run or cancelled, never both. With transactions held at a gate: no room, a deadline, taking back before and after the beginning, tickets released early, stopping while requests and a caller for room are waiting, two threads that stop at once. Each call from the server's own thread and each call on the database from another is refused.
+
+Failure tip: inspect `db/src/tdb_server.c`. A hang is a wake that did not come (`work`, `room`, a ticket's `done`) or a place not given back. Run it under `./nob tsan` first.
 
 ### `tests/test_regression_fs_walk_errors` - the walk's error branches and TOCTOU safety
 

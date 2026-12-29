@@ -1299,7 +1299,7 @@ int main(void) {
         server_stop();
     }
 
-    PROVEN_TEST_SECTION("two connections that each owe many megabytes", "With a large output bound, one connection's lent and copied bodies are many times what it writes in one turn of the loop: it lets the other connection have its turn and is called back, and both are answered whole.", "Check H2_VISIT_BYTES in d_pump and h2_on_progress in net/src/http_event_h2.c: a connection that stops at its turn's bytes must ask the loop to call it again (proven_http_event_raw_again_), or its output stalls until the client writes something.");
+    PROVEN_TEST_SECTION("two connections that each owe many megabytes", "With a large output bound, one connection's lent and copied bodies are many times what it writes in one turn of the loop: it lets the other connection have its turn and is called back, and both are answered whole.", "Check d_pump in net/src/http_event_h2.c and ev_next_round in net/src/http_event.c: a connection that stops at its turn's bytes must ask for the loop's next round, or its output stalls until the client writes something.");
     {
         proven_http_event_server_config_t cfg = { .max_buffered_output = 4u << 20 };
         proven_u16 port = server_start(cfg);

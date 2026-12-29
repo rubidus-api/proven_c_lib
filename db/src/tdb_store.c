@@ -262,7 +262,7 @@ bool proven_tdb_internal_position(const proven_tdb_table_t *t, proven_u64 row, p
 /* A transaction that may do this, and its table. */
 static proven_err_t enter(proven_tdb_txn_t *t, bool write, proven_u32 table, proven_tdb_table_t **out) {
     if (!t) return PROVEN_ERR_INVALID_ARG;
-    if (!t->active || (write && !t->write)) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_live(t) || (write && !t->write)) return PROVEN_ERR_INVALID_STATE;
     *out = proven_tdb_internal_table(t->db, table);
     return *out ? PROVEN_OK : PROVEN_ERR_NOT_FOUND;
 }
@@ -742,7 +742,7 @@ proven_err_t proven_tdb_create_table(proven_tdb_txn_t *x, proven_u8str_view_t na
     if (!x || !table) return PROVEN_ERR_INVALID_ARG;
     const bool fine = proven_tdb_internal_columns_ok(name, columns, n, &e);
     if (!fine && e == PROVEN_ERR_INVALID_ARG) return e;
-    if (!x->active || !x->write) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_live(x) || !x->write) return PROVEN_ERR_INVALID_STATE;
     if (!fine) return e;
     proven_tdb_t *db = x->db;
     proven_u32 taken;
@@ -824,7 +824,7 @@ proven_err_t proven_tdb_add_column(proven_tdb_txn_t *x, proven_u32 table, const 
 
 proven_err_t proven_tdb_next_table(proven_tdb_txn_t *x, proven_u32 after, proven_u32 *table) {
     if (!x || !table) return PROVEN_ERR_INVALID_ARG;
-    if (!x->active) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_live(x)) return PROVEN_ERR_INVALID_STATE;
     proven_tdb_table_t *const *all = (proven_tdb_table_t *const *)(void *)x->db->tables.p;
     for (proven_size_t i = 0; i < x->db->ntables; ++i) {
         if (all[i]->id <= after || all[i]->dropped) continue;
@@ -836,7 +836,7 @@ proven_err_t proven_tdb_next_table(proven_tdb_txn_t *x, proven_u32 after, proven
 
 proven_err_t proven_tdb_table(proven_tdb_txn_t *x, proven_u8str_view_t name, proven_u32 *table) {
     if (!x || !table || (name.size && !name.ptr)) return PROVEN_ERR_INVALID_ARG;
-    if (!x->active) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_live(x)) return PROVEN_ERR_INVALID_STATE;
     proven_tdb_table_t *const *all = (proven_tdb_table_t *const *)(void *)x->db->tables.p;
     for (proven_size_t i = 0; i < x->db->ntables; ++i) {
         if (all[i]->dropped || !same_name(&all[i]->name, all[i]->name_len, name)) continue;
@@ -880,14 +880,14 @@ proven_err_t proven_tdb_column_info(proven_tdb_txn_t *x, proven_u32 table, prove
 
 proven_err_t proven_tdb_app_version(proven_tdb_txn_t *x, proven_u32 *version) {
     if (!x || !version) return PROVEN_ERR_INVALID_ARG;
-    if (!x->active) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_live(x)) return PROVEN_ERR_INVALID_STATE;
     *version = x->db->app_version;
     return PROVEN_OK;
 }
 
 proven_err_t proven_tdb_set_app_version(proven_tdb_txn_t *x, proven_u32 version) {
     if (!x) return PROVEN_ERR_INVALID_ARG;
-    if (!x->active || !x->write) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_live(x) || !x->write) return PROVEN_ERR_INVALID_STATE;
     const proven_tdb_record_t rec = { .op = TDB_R_APP_VERSION, .table = version };
     proven_err_t e;
     if (!PROVEN_IS_OK(e = proven_tdb_internal_record(x->db, &rec)) || !PROVEN_IS_OK(e = undo_reserve(x->db))) return e;
