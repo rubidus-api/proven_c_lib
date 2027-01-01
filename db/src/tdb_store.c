@@ -48,6 +48,7 @@ static void free_col(proven_tdb_t *db, proven_tdb_col_t *c) {
     proven_tdb_internal_release(db, &c->cells);
     proven_tdb_internal_release(db, &c->nulls);
     proven_tdb_internal_release(db, &c->heap);
+    proven_tdb_internal_release(db, &c->moved);
     proven_tdb_internal_release(db, &c->links);
     if (c->entries) db->alloc.free_fn(db->alloc.ctx, c->entries);
     *c = (proven_tdb_col_t){ 0 };
@@ -295,6 +296,14 @@ static void row_comes(proven_tdb_t *db, proven_tdb_table_t *t, proven_u32 pos) {
     ++t->live;
 }
 
+static bool is_moved(const proven_tdb_col_t *c, proven_u32 pos) { return c->nmoved && tdb_bit(&c->moved, pos); }
+static void put_moved(proven_tdb_col_t *c, proven_u32 pos, bool on) {
+    if (is_moved(c, pos) == on) return;
+    tdb_bit_put(&c->moved, pos, on);
+    if (on) ++c->nmoved;
+    else --c->nmoved;
+}
+
 /* Put a cell in place of another: the indexes and counts follow. */
 static void change_cell(proven_tdb_t *db, proven_tdb_col_t *c, proven_u32 pos, proven_u64 cell, bool null) {
     index_drop(db, c, pos);
@@ -343,7 +352,7 @@ static void undo_one(proven_tdb_t *db, const proven_tdb_undo_t *u) {
             proven_tdb_col_t *c = &tdb_cols(t)[u->col];
             change_cell(db, c, u->pos, u->cell, u->null);
             c->heap_len = u->heap_len;
-            c->in_order = u->in_order;
+            put_moved(c, u->pos, u->moved);
             break;
         }
         case TDB_U_NEXT: t->next_row = u->cell; break;
@@ -373,14 +382,17 @@ static void compact_rows(proven_tdb_t *db, proven_tdb_table_t *t) {
                 proven_tdb_col_t *c = &tdb_cols(t)[i];
                 tdb_words(&c->cells)[to] = tdb_words(&c->cells)[pos];
                 if (c->flags & PROVEN_TDB_NULLABLE) tdb_bit_put(&c->nulls, to, tdb_bit(&c->nulls, pos));
+                put_moved(c, to, is_moved(c, pos));
             }
         }
         ++to;
     }
+    const proven_u32 before = t->nrows;
     t->nrows = to;
     proven_sys_mem_zero(t->dead.p, t->dead.cap);
     for (proven_u32 i = 0; i < t->ncols; ++i) {
         proven_tdb_col_t *c = &tdb_cols(t)[i];
+        for (proven_u32 pos = to; c->nmoved && pos < before; ++pos) put_moved(c, pos, false);
         if (!c->entries) continue;
         proven_sys_mem_zero(c->entries, c->nentries * sizeof(proven_tdb_entry_t));
         c->used = 0;
@@ -403,7 +415,8 @@ static void compact_heap(proven_tdb_t *db, const proven_tdb_table_t *t, proven_t
     proven_tdb_internal_release(db, &c->heap);
     c->heap = heap;
     c->heap_len = at;
-    c->in_order = true;
+    if (c->nmoved) proven_sys_mem_zero(c->moved.p, c->moved.cap);
+    c->nmoved = 0;
 }
 
 void proven_tdb_internal_commit(proven_tdb_t *db) {
@@ -497,6 +510,7 @@ static proven_err_t insert_row(proven_tdb_txn_t *x, proven_u32 table, const prov
         proven_tdb_col_t *c = &tdb_cols(t)[i];
         if (!PROVEN_IS_OK(e = reserve_n(db, &c->cells, (proven_size_t)pos + 1, sizeof(proven_u64), false)) ||
             ((c->flags & PROVEN_TDB_NULLABLE) && !PROVEN_IS_OK(e = reserve_bits(db, &c->nulls, (proven_size_t)pos + 1))) ||
+            (c->nmoved && !PROVEN_IS_OK(e = reserve_bits(db, &c->moved, (proven_size_t)pos + 1))) ||
             (linked(c) && !PROVEN_IS_OK(e = reserve_n(db, &c->links, (proven_size_t)pos + 1, sizeof(proven_tdb_link_t), false))) ||
             (hashed(c) && !PROVEN_IS_OK(e = index_reserve(db, c))) ||
             (i < n && !PROVEN_IS_OK(e = heap_reserve(db, c, proven_tdb_internal_bytes(&values[i]).size))))
@@ -545,17 +559,20 @@ static proven_err_t set_at(proven_tdb_t *db, proven_tdb_table_t *t, proven_u32 p
         const proven_u32 holder = proven_tdb_internal_lookup(db, c, v);
         if (holder && holder != pos + 1) return PROVEN_ERR_EXISTS;
     }
+    /* The last row's new bytes are still after every other row's. */
+    const bool was_moved = is_moved(c, pos), moves = tdb_is_bytes(c->kind) && pos + 1 != t->nrows;
     bool stashed;
     proven_err_t e;
     const proven_tdb_record_t rec = { .op = TDB_R_SET, .table = t->id, .row = tdb_words(&t->row_ids)[pos], .column = column, .values = v, .nvalues = 1 };
     if (!PROVEN_IS_OK(e = proven_tdb_internal_record(db, &rec)) || !PROVEN_IS_OK(e = stash_borrowed(db, t, v, 1, &stashed)) || !PROVEN_IS_OK(e = undo_reserve(db)) ||
-        (hashed(c) && !PROVEN_IS_OK(e = index_reserve(db, c))) || !PROVEN_IS_OK(e = heap_reserve(db, c, b.size)))
+        (hashed(c) && !PROVEN_IS_OK(e = index_reserve(db, c))) || (moves && !PROVEN_IS_OK(e = reserve_bits(db, &c->moved, t->nrows))) ||
+        !PROVEN_IS_OK(e = heap_reserve(db, c, b.size)))
         return e;
     undo_push(db, (proven_tdb_undo_t){ .op = TDB_U_SET, .table = t->id, .col = column, .pos = pos, .cell = tdb_words(&c->cells)[pos],
-                                .heap_len = c->heap_len, .null = was_null, .in_order = c->in_order });
+                                .heap_len = c->heap_len, .null = was_null, .moved = was_moved });
     const proven_u64 cell = store_cell(c, v, stashed ? db->stash.p : b.ptr);
     change_cell(db, c, pos, cell, null);
-    if (tdb_is_bytes(c->kind) && pos + 1 != t->nrows) c->in_order = false;
+    if (moves) put_moved(c, pos, true);
     return PROVEN_OK;
 }
 
@@ -678,7 +695,7 @@ static proven_err_t copy_name(proven_tdb_t *db, proven_tdb_mem_t *m, proven_size
 /* An empty column at the end of the table; the table's array has room. */
 static proven_err_t begin_column(proven_tdb_t *db, proven_tdb_table_t *t, const proven_tdb_column_t *def) {
     proven_tdb_col_t *c = &tdb_cols(t)[t->ncols];
-    *c = (proven_tdb_col_t){ .kind = def->kind, .flags = def->flags | (def->flags & PROVEN_TDB_UNIQUE ? PROVEN_TDB_HASH : 0), .in_order = true };
+    *c = (proven_tdb_col_t){ .kind = def->kind, .flags = def->flags | (def->flags & PROVEN_TDB_UNIQUE ? PROVEN_TDB_HASH : 0) };
     return copy_name(db, &c->name, &c->name_len, def->name);
 }
 

@@ -204,14 +204,20 @@ static void check_inside(const proven_tdb_t *db) {
         for (proven_u32 k = 0; k < t->ncols; ++k) {
             const proven_tdb_col_t *c = &tdb_cols(t)[k];
             proven_size_t    bytes = 0, inrow = 0, linked = 0, used = 0;
+            proven_u32       last = 0, moved = 0, all = 0;
             for (proven_u32 p = 0; p < t->nrows; ++p) {
                 const bool bk = tdb_is_bytes(c->kind);
-                if (bk && c->in_order && p)
-                    PROVEN_TEST_ASSERT((proven_u32)tdb_words(&c->cells)[p] >= (proven_u32)tdb_words(&c->cells)[p - 1], "in_order means rising places", "");
+                if (c->nmoved && tdb_bit(&c->moved, p)) ++moved;
+                else if (bk) {
+                    PROVEN_TEST_ASSERT((proven_u32)tdb_words(&c->cells)[p] >= last, "the places of cells that have not moved rise", "Inspect put_moved's callers.");
+                    last = (proven_u32)tdb_words(&c->cells)[p];
+                }
                 if (tdb_bit(&t->dead, p)) continue;
                 if (bk) bytes += tdb_cell_bytes(c, p).size;
                 inrow += !tdb_is_null(c, p);
             }
+            for (proven_u32 b = 0; b < c->moved.cap * 8; ++b) all += tdb_bit(&c->moved, b);
+            PROVEN_TEST_ASSERT(moved == c->nmoved && all == moved && (!moved || c->moved.cap * 8 >= t->nrows), "the moved cells counted, and no bit past the rows", "");
             PROVEN_TEST_ASSERT(bytes == c->live_bytes && bytes <= c->heap_len, "the heap's live bytes", "");
             if (!(c->flags & PROVEN_TDB_HASH)) continue;
             for (proven_size_t e = 0; e < c->nentries; ++e) {
@@ -657,7 +663,8 @@ static proven_err_t borrowed(proven_tdb_txn_t *t, void *ctx) {
 }
 
 /* Text found in the whole heap at once, with deleted rows, empty texts and matches that only
- * exist across two rows; the same after a change ends the heap's order, and after it returns. */
+ * exist across two rows; the same after a change takes a cell out of the heap's order, and after
+ * the heap is written again. */
 typedef struct {
     proven_u32 t;
     int        step;
@@ -694,27 +701,113 @@ static proven_err_t texts(proven_tdb_txn_t *t, void *ctx) {
     return PROVEN_OK;
 }
 
-static bool in_order(const text_t *x) { return tdb_cols(proven_tdb_internal_table(x->db, x->t))[0].in_order; }
+static proven_u32 moved(const text_t *x) { return tdb_cols(proven_tdb_internal_table(x->db, x->t))[0].nmoved; }
 
 static void whole_heap(void) {
     proven_tdb_t *db;
     OK(proven_tdb_open_memory(counting(), NULL, &db));
     text_t x = { .db = db };
     OK(proven_tdb_run(db, texts, &x, PROVEN_TDB_WRITE));
-    PROVEN_TEST_ASSERT(x.seen == 1000 && in_order(&x), "every third row", "");
+    PROVEN_TEST_ASSERT(x.seen == 1000 && !moved(&x), "every third row", "");
     x.step = 1;
     OK(proven_tdb_run(db, texts, &x, PROVEN_TDB_WRITE));
-    PROVEN_TEST_ASSERT(x.seen == 800 && in_order(&x) && proven_tdb_internal_table(db, x.t)->nrows == 3000, "deleted rows' texts are passed over", "");
+    PROVEN_TEST_ASSERT(x.seen == 800 && !moved(&x) && proven_tdb_internal_table(db, x.t)->nrows == 3000, "deleted rows' texts are passed over", "");
     x.step = 2;
     OK(proven_tdb_run(db, texts, &x, PROVEN_TDB_WRITE));
-    PROVEN_TEST_ASSERT(x.seen == 801 && !in_order(&x), "after a change, row by row", "");
+    PROVEN_TEST_ASSERT(x.seen == 801 && moved(&x) == 1, "after a change, that row by itself", "");
     x.step = 3;
     OK(proven_tdb_run(db, texts, &x, PROVEN_TDB_WRITE));
-    PROVEN_TEST_ASSERT(x.seen == 1600 && in_order(&x), "counted beside the old texts; then the commit wrote the heap again", "");
+    PROVEN_TEST_ASSERT(x.seen == 1600 && !moved(&x), "counted beside the old texts; then the commit wrote the heap again", "");
     x.step = 4; /* the new heap */
     OK(proven_tdb_run(db, texts, &x, PROVEN_TDB_READ));
     PROVEN_TEST_ASSERT(x.seen == 1600, "the same afterwards", "");
     OK(proven_tdb_close(db));
+}
+
+/* Some hundreds of rows, more and more of them changed: the sweep with the moved cells between must
+ * answer as the comparison row by row, which a condition before it asks for. */
+typedef struct {
+    proven_u32    t;
+    unsigned      ops, swept;
+    proven_err_t  answer;
+    const proven_tdb_t *db;
+} moving_t;
+
+static proven_tdb_value_t some_letters(char *buf) { /* few letters, so that matches are many and run across rows */
+    const unsigned n = below(8) ? below(24) : 0;
+    for (unsigned i = 0; i < n; ++i) buf[i] = (char)('a' + below(3));
+    return proven_tdb_text((proven_u8str_view_t){ .ptr = (const proven_byte_t *)buf, .size = n });
+}
+
+static proven_err_t moving(proven_tdb_txn_t *t, void *ctx) {
+    moving_t *x = (moving_t *)ctx;
+    char buf[32];
+    if (!x->t) {
+        const proven_tdb_column_t d = { PROVEN_LIT("s"), PROVEN_TDB_TEXT, PROVEN_TDB_NULLABLE };
+        OK(proven_tdb_create_table(t, PROVEN_LIT("s"), &d, 1, &x->t));
+        for (int i = 0; i < 500; ++i) {
+            const proven_tdb_value_t v = some_letters(buf);
+            OK(proven_tdb_insert(t, x->t, &v, 1, NULL));
+        }
+    }
+    proven_tdb_table_info_t info;
+    for (unsigned i = 0; i < x->ops; ++i) {
+        OK(proven_tdb_table_info(t, x->t, &info));
+        const proven_u64 row = below(6) ? 1 + rnd() % (info.next_row - 1) : info.next_row - 1;
+        const unsigned what = below(20);
+        const proven_tdb_value_t v = below(12) ? some_letters(buf) : proven_tdb_null();
+        proven_err_t e = PROVEN_OK;
+        if (what < 2) e = proven_tdb_insert(t, x->t, &v, 1, NULL);
+        else if (what < 4) e = proven_tdb_delete(t, x->t, row);
+        else e = proven_tdb_set(t, x->t, row, 0, v);
+        PROVEN_TEST_ASSERT(PROVEN_IS_OK(e) || e == PROVEN_ERR_NOT_FOUND, "a change", proven_err_name(e));
+    }
+    OK(proven_tdb_table_info(t, x->t, &info));
+    const proven_tdb_col_t *c = &tdb_cols(proven_tdb_internal_table(x->db, x->t))[0];
+    x->swept += c->nmoved && c->heap_len - c->live_bytes <= c->heap_len / 2;
+    for (int k = 0; k < 6; ++k) {
+        const proven_size_t n = 1 + below(4);
+        for (proven_size_t i = 0; i < n; ++i) buf[i] = (char)('a' + below(3));
+        const proven_tdb_cond_t holds = { .column = 0, .op = PROVEN_TDB_CONTAINS, .value = proven_tdb_text((proven_u8str_view_t){ .ptr = (const proven_byte_t *)buf, .size = n }) };
+        const proven_tdb_cond_t both[2] = { { .column = 0, .op = PROVEN_TDB_NOT_NULL }, holds };
+        const proven_tdb_find_opts_t o = { .after_row = below(2) ? rnd() % info.next_row : 0, .limit = below(2) ? 1 + below(9) : 0, .skip = below(3) ? 0 : below(5) };
+        proven_tdb_rows_t a, b;
+        OK(proven_tdb_find(counting(), t, x->t, &holds, 1, &o, &a));
+        OK(proven_tdb_find(counting(), t, x->t, both, 2, &o, &b));
+        PROVEN_TEST_ASSERT(a.count == b.count && (!a.count || memcmp(a.ids, b.ids, a.count * sizeof *a.ids) == 0), "the sweep answers as row by row, in the same order", "Inspect walk_heap and walk_moved in db/src/tdb_query.c.");
+        proven_u64 na, nb, fa = 0, fb = 0;
+        OK(proven_tdb_count(t, x->t, &holds, 1, &na));
+        OK(proven_tdb_count(t, x->t, both, 2, &nb));
+        const proven_err_t ea = proven_tdb_find_one(t, x->t, &holds, 1, &fa), eb = proven_tdb_find_one(t, x->t, both, 2, &fb);
+        PROVEN_TEST_ASSERT(na == nb && ea == eb && fa == fb, "the same count, and the same first row", "");
+        proven_tdb_rows_destroy(&a);
+        proven_tdb_rows_destroy(&b);
+    }
+    return x->answer;
+}
+
+static void moved_cells(void) {
+    unsigned swept = 0, rewritten = 0;
+    for (int round = 0; round < 60; ++round) {
+        proven_tdb_t *db;
+        OK(proven_tdb_open_memory(counting(), NULL, &db));
+        moving_t x = { .db = db };
+        proven_u32 before = 0;
+        for (int i = 0; i < 60; ++i) {
+            x.ops = i ? below(below(4) ? 6 : 200) : 0;
+            x.answer = i && !below(4) ? PROVEN_ERR_CANCELLED : PROVEN_OK;
+            PROVEN_TEST_ASSERT(proven_tdb_run(db, moving, &x, PROVEN_TDB_WRITE) == x.answer, "run gives the function's answer", "");
+            const proven_u32 now = tdb_cols(proven_tdb_internal_table(db, x.t))[0].nmoved;
+            if (x.answer != PROVEN_OK) PROVEN_TEST_ASSERT(now == before, "an undone transaction moves no cell", "Inspect TDB_U_SET in undo_one.");
+            rewritten += before && !now;
+            before = now;
+            check_inside(db);
+        }
+        swept += x.swept;
+        OK(proven_tdb_close(db));
+    }
+    PROVEN_TEST_INFO("{} sweeps with moved cells, {} times the heap was written again", PROVEN_ARG(swept), PROVEN_ARG(rewritten));
+    PROVEN_TEST_ASSERT(swept > 100 && rewritten > 5, "both ways were taken, and the heap was written again", "");
 }
 
 static void by_hand(void) {
@@ -736,6 +829,7 @@ static void by_hand(void) {
     check_inside(h.db);
     OK(proven_tdb_close(h.db));
     whole_heap();
+    moved_cells();
     PROVEN_TEST_ASSERT(g_live == live, "nothing left allocated", "");
 }
 

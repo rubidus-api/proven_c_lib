@@ -18,6 +18,17 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.154.1] - 2027-01-01
+
+A proven_db text search that stays fast after cells were changed.
+
+### Changed
+
+- proven_db: a `PROVEN_TDB_CONTAINS` search stays fast after cells of its column were changed. It compared row by row from
+  the first change until the column's bytes were next written together; now only the changed rows are compared one by one.
+  At 100,000 rows with one cell changed a search takes about 1 ms instead of 6 to 7 ms. The cost is one bit of memory a row,
+  from the first change on. Answers, their order, the API and the files are as before.
+
 ## [0.154.0] - 2026-12-29
 
 One proven_db database for many threads, a fairer event-driven HTTP server and client, a faster Zstandard encoder.

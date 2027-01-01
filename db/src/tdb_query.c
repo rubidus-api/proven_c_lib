@@ -3,6 +3,7 @@
 
 #include "proven_internal_tdb.h"
 #include "proven/algorithm.h"
+#include "proven/bit.h"
 #include "../../platform/proven_sys_mem.h"
 
 /* A condition made ready. Numbers of every kind are one range of integers, or its outside. */
@@ -113,37 +114,63 @@ static bool offer(proven_tdb_walk_t *w, proven_u32 pos, proven_size_t but) {
     return w->take(w, pos);
 }
 
-/* Look for the text in the whole heap at once, and only then for whose text it is. */
+/* The first position from `pos` whose cell has moved in the heap, or has not; `end` if none before it. */
+static proven_u32 next_cell(const proven_tdb_col_t *c, proven_u32 pos, proven_u32 end, bool moved) {
+    if (!c->nmoved) return moved ? end : pos;
+    const proven_u64 *words = tdb_words(&c->moved);
+    for (proven_u64 p = pos; p < end; p = (p | 63) + 1) {
+        const proven_u64 w = words[p >> 6], rest = (moved ? w : ~w) >> (p & 63);
+        if (!rest) continue;
+        p += proven_bit_trailing_zeros_u64(rest);
+        return p < end ? (proven_u32)p : end;
+    }
+    return end;
+}
+
+/* Offer the moved cells from `*from` up to `to`, each compared by itself. */
+static bool walk_moved(proven_tdb_walk_t *w, proven_u32 *from, proven_u32 to) {
+    const proven_tdb_col_t *c = w->c[0].c;
+    for (proven_u32 pos = next_cell(c, *from, to, true); pos < to; pos = next_cell(c, pos + 1, to, true))
+        if (!offer(w, pos, PROVEN_TDB_MAX_CONDS)) return false;
+    *from = to;
+    return true;
+}
+
+/* Look for the text in the whole heap at once, and only then for whose text it is. The cells that
+ * have not moved are found by their rising places; the moved ones take their turn between them. */
 static void walk_heap(proven_tdb_walk_t *w) {
     const proven_tdb_col_t    *c = w->c[0].c;
     const proven_u8str_view_t heap = { .ptr = c->heap.p, .size = c->heap_len }, what = as_text(w->c[0].v);
     const proven_u64   *cells = tdb_words(&c->cells);
-    proven_u32          pos = w->from;
-    if (pos >= w->t->nrows) return;
-    proven_size_t at = (proven_u32)cells[pos];
+    const proven_u32    nrows = w->t->nrows;
+    proven_u32          moved = w->from, pos = next_cell(c, w->from, nrows, false);
+    proven_size_t       at = pos < nrows ? (proven_u32)cells[pos] : heap.size;
     while (at < heap.size) {
         at = proven_u8str_view_find(heap, at, what);
-        if (at == PROVEN_INDEX_NOT_FOUND) return;
-        proven_u32 hi = w->t->nrows; /* the last cell that begins at or before the place holds it */
+        if (at == PROVEN_INDEX_NOT_FOUND) break;
+        proven_u32 hi = nrows; /* the last cell that begins at or before the place holds it */
         while (hi - pos > 1) {
-            const proven_u32 m = pos + (hi - pos) / 2;
-            if ((proven_u32)cells[m] <= at) pos = m;
+            const proven_u32 m = pos + (hi - pos) / 2, k = next_cell(c, m, hi, false);
+            if (k < hi && (proven_u32)cells[k] <= at) pos = k;
             else hi = m;
         }
         const proven_size_t end = (proven_size_t)(proven_u32)cells[pos] + (proven_size_t)(cells[pos] >> 32);
-        if (at >= end) { /* bytes no row holds any more: on to the next row's */
-            if (++pos >= w->t->nrows) return;
-            at = (proven_u32)cells[pos];
-            continue;
-        }
-        if (at + what.size > end) { /* it runs on into the next row's text */
-            ++at;
-            continue;
-        }
-        if (!offer(w, pos, 0) || ++pos >= w->t->nrows) return;
+        if (at < end) {
+            if (at + what.size > end) { /* it runs on into the next row's text */
+                ++at;
+                continue;
+            }
+            if (!walk_moved(w, &moved, pos) || !offer(w, pos, 0)) return;
+        } /* else bytes of no row, or of a moved one: on to the next row's */
+        pos = next_cell(c, pos + 1, nrows, false);
+        if (pos >= nrows) break;
         at = (proven_u32)cells[pos];
     }
+    (void)walk_moved(w, &moved, nrows);
 }
+
+/* In one sweep, unless a transaction has left more unused bytes in the heap than used ones. */
+static bool sweeps(const proven_tdb_col_t *c) { return !c->nmoved || c->heap_len - c->live_bytes <= c->heap_len / 2; }
 
 static void walk_all(proven_tdb_walk_t *w) {
     const proven_u32 nrows = w->t->nrows;
@@ -158,7 +185,7 @@ static void walk_all(proven_tdb_walk_t *w) {
             if (!offer(w, p - 1, i)) return;
         return;
     }
-    if (w->n && w->c[0].op == PROVEN_TDB_CONTAINS && w->c[0].v.size && w->c[0].c->in_order) {
+    if (w->n && w->c[0].op == PROVEN_TDB_CONTAINS && w->c[0].v.size && sweeps(w->c[0].c)) {
         walk_heap(w);
         return;
     }

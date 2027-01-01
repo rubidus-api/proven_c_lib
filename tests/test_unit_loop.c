@@ -199,25 +199,36 @@ int main(void) {
         PROVEN_TEST_ASSERT(g_order_n == 1 && g_order[0] == 2, "and fires once, with what it was last given", "");
 
         /* Precision (RFC-0019 T-1): a timer fires at the time asked for, not at the next 16 ms
-         * boundary - on POSIX within a few milliseconds (12 here, loose for a loaded host; the
-         * wheel alone fired a 3 ms timer 16 to 32 ms late). Windows waits at its system timer's
-         * interval, so there only "not early" is checked. */
+         * boundary of the wheel. Each 3 ms timer here is set within 2 ms after a boundary, so a loop
+         * that waited for the next one would take 14 ms or more, every time. A loaded host can make a
+         * timer late but never early: five that took less than 12 ms show that the loop is right,
+         * however many others were late. Windows waits at its system timer's interval, so there
+         * only "not early" is checked. */
         {
-            int early = 0, late = 0;
-            for (int k = 0; k < 5; ++k) {
+            enum { WHEEL_NS = 16000000 };
+            int early = 0, in_time = 0, tried = 0;
+            const proven_time_t begun = proven_time_monotonic_now();
+            while (tried < 5 || (in_time < 5 && proven_time_monotonic_now() - begun < 20000000000LL)) {
+                const proven_time_t left = WHEEL_NS - proven_time_monotonic_now() % WHEEL_NS;
+                if (left > 2000000) proven_time_sleep((proven_u32)(left / 1000000 - 1));
+                while (proven_time_monotonic_now() % WHEEL_NS >= 2000000) { }
                 g_order_n = 0;
                 const proven_time_t set_at = proven_time_monotonic_now();
                 proven_loop_timer_set(g_loop, &t1, 3, note, (void *)1);
                 for (int i = 0; i < 200 && g_order_n == 0; ++i) (void)proven_loop_poll(g_loop, proven_net_deadline_in(50));
+                PROVEN_TEST_ASSERT(g_order_n == 1, "a 3 ms timer fires", "");
                 const proven_time_t took = g_fired_at[0] - set_at;
+                ++tried;
                 if (took < 3000000) ++early;
-                if (took >= 12000000) ++late;
+                if (set_at % WHEEL_NS < 2000000 && took < 12000000) ++in_time;
+#if defined(_WIN32)
+                if (tried == 5) break;
+#endif
             }
             PROVEN_TEST_ASSERT(early == 0, "a 3 ms timer never fires before 3 ms", "");
 #if !defined(_WIN32)
-            PROVEN_TEST_ASSERT(late <= 1, "and fires within 12 ms (at least four times in five): not rounded up to the wheel's 16 ms", "");
-#else
-            (void)late;
+            PROVEN_TEST_INFO("3 ms timers set after a boundary of the wheel: {}, in time: {}", PROVEN_ARG(tried), PROVEN_ARG(in_time));
+            PROVEN_TEST_ASSERT(in_time >= 5, "and fires within 12 ms, not rounded up to the wheel's 16 ms", "");
 #endif
             /* Two timers in one 16 ms slot, both due by the time the loop looks: earliest first. */
             proven_loop_timer_t a5 = { 0 }, a3 = { 0 };

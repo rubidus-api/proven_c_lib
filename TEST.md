@@ -1,4 +1,4 @@
-# proven Test Matrix (v0.154.0)
+# proven Test Matrix (v0.154.1)
 
 This is the **catalog**: what every test checks, and where to start when one fails. Tests are plain C executables built and run by `nob.c`; no external framework is involved.
 
@@ -349,6 +349,8 @@ The whole hosted suite also runs natively on Windows, cross-built with mingw-w64
 ```
 
 `-no-run` builds and installs every test executable and runs none. The build driver asks the compiler for its target (`-dumpmachine`); for a Windows target the executables are `.exe`, linked `-static` with `-lbcrypt`, and never `-ldl`. A maintainers' script (`win11kd-full-suite.sh`, not in this repository) builds both word sizes, sends the tracked tree and the executables to a Windows machine, and runs them there with `win11kd-run-suite.ps1`, which records PASS, FAIL, SKIP (a POSIX-only test that skipped itself - counted apart, since it proves nothing on Windows) and TIMEOUT per test.
+
+v0.154.1, 2027-01-01: the full suite on the release's code (after it only this line changed) - 537 targets on each word size, tests and manual examples: x86-64 526 PASS, i686 526 PASS, none failed, every exit code read; 11 on each are for other systems and say SKIP.
 
 v0.154.0, 2026-12-29: the full suite on the release's code (after it only this line changed) - 537 targets on each word size, tests and manual examples: x86-64 525 PASS, i686 526 PASS, none failed; 11 on each are for other systems and say SKIP. For one x86-64 test (`test_unit_memory_views`) the runner read no exit code; its output said it passed, and it exited 0 in five runs by hand.
 
@@ -3423,7 +3425,7 @@ Failure tip: inspect `proc/src/proc.c` (the rules, `run`) and `proc/platform/pro
 
 ### `tests/test_unit_tdb` - transactional tables
 
-Intent: verify RFC-0074 phase 1 (`tdb.h`). A reference model - arrays of plain rows searched one by one and copied whole before each transaction - gets the same random operations as the database, 1,500 transactions without and 1,500 with one allocation in four refused; a quarter of them are undone. After each transaction every cell, count and table is compared, searches with up to three conditions are compared in all their forms (find with `after_row`, `skip` and `limit`, sorted both ways, first, count), and the hash indexes, links, dead rows and heap counts are checked from inside. By hand: every refusal and its code, values borrowed from the table being changed, text found over the whole heap but never across two rows, compaction of rows and heaps, row numbers given by the caller and the last possible one. A fixed script then runs with its k-th allocation and all later ones refused, for every k: all or nothing, and nothing left allocated.
+Intent: verify RFC-0074 phase 1 (`tdb.h`). A reference model - arrays of plain rows searched one by one and copied whole before each transaction - gets the same random operations as the database, 1,500 transactions without and 1,500 with one allocation in four refused; a quarter of them are undone. After each transaction every cell, count and table is compared, searches with up to three conditions are compared in all their forms (find with `after_row`, `skip` and `limit`, sorted both ways, first, count), and the hash indexes, links, dead rows and heap counts are checked from inside. By hand: every refusal and its code, values borrowed from the table being changed, text found over the whole heap but never across two rows, 60 tables of a few hundred texts with more and more cells changed, each search in one sweep giving the rows, in the order, of the comparison row by row, compaction of rows and heaps, row numbers given by the caller and the last possible one. A fixed script then runs with its k-th allocation and all later ones refused, for every k: all or nothing, and nothing left allocated.
 
 Failure tip: inspect `db/src/tdb_store.c` (rows, indexes, undo, compaction), `db/src/tdb_query.c` (conditions and searches) and `db/src/tdb.c` (transactions). The random sequence is fixed: lower the number of transactions to find the first that differs.
 

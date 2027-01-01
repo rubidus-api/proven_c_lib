@@ -42,7 +42,9 @@ typedef struct {
     proven_tdb_mem_t         heap;
     proven_size_t     heap_len;   /* at most 2^32 - 1 */
     proven_size_t     live_bytes; /* of the heap, those of cells of rows that are there */
-    bool              in_order;   /* cells' places in the heap rise with their positions */
+    proven_tdb_mem_t         moved;  /* proven_u64 bitmap: the cells whose place in the heap does not rise with their positions;
+                                      * the places of all others do. Only zeros while `nmoved` is 0, and then maybe short */
+    proven_u32        nmoved;
     proven_tdb_entry_t      *entries;    /* only with PROVEN_TDB_HASH; a power of two, or none */
     proven_size_t     nentries, used;
     proven_tdb_mem_t         links;      /* proven_tdb_link_t by position; only when hashed and not unique */
@@ -69,7 +71,7 @@ typedef struct {
     proven_u32    table, col, pos;
     proven_u64    cell; /* SET: the old cell. INSERT: the old next_row. VERSION, CREATE, NEXT: the old number */
     proven_size_t heap_len;
-    bool          null, in_order;
+    bool          null, moved;
     proven_size_t frame_len; /* of the log frame, before this operation */
 } proven_tdb_undo_t;
 
