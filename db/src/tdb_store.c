@@ -369,6 +369,81 @@ void proven_tdb_internal_undo_to(proven_tdb_t *db, proven_size_t mark) {
     }
 }
 
+/* ---- what is not on the disk yet, hidden and shown ------------------------------------------ */
+
+static void swap_u64(proven_u64 *a, proven_u64 *b) {
+    const proven_u64 was = *a;
+    *a = *b;
+    *b = was;
+}
+static void swap_u32(proven_u32 *a, proven_u64 *b) { /* a number that fits both */
+    const proven_u32 was = *a;
+    *a = (proven_u32)*b;
+    *b = was;
+}
+
+/* What undo_one takes away, a row, a table, a column, stays where it was, behind the last one: nothing is
+ * added while it is away, and the bytes it names stay in the heap. */
+static void swap_one(proven_tdb_t *db, proven_tdb_undo_t *u, bool back) {
+    if (u->op == TDB_U_VERSION) {
+        swap_u32(&db->app_version, &u->cell);
+        return;
+    }
+    if (u->op == TDB_U_CREATE || (u->op == TDB_U_NEXT && !u->table)) {
+        if (u->op == TDB_U_CREATE) db->ntables = back ? db->ntables - 1 : db->ntables + 1;
+        swap_u32(&db->next_table, &u->cell);
+        return;
+    }
+    if (u->op == TDB_U_DROP) {
+        for (proven_size_t i = 0; i < db->ntables; ++i) {
+            proven_tdb_table_t *d = ((proven_tdb_table_t **)(void *)db->tables.p)[i];
+            if (d->id == u->table) d->dropped = !back;
+        }
+        return;
+    }
+    proven_tdb_table_t *t = proven_tdb_internal_table(db, u->table);
+    if (!t) return; /* cannot be, as in undo_one */
+    switch (u->op) {
+        case TDB_U_INSERT:
+            if (back) row_leaves(db, t, u->pos);
+            for (proven_u32 i = 0; i < t->ncols; ++i) {
+                proven_tdb_col_t *c = &tdb_cols(t)[i];
+                if (!tdb_is_bytes(c->kind)) continue;
+                const proven_u64 cell = tdb_words(&c->cells)[u->pos];
+                c->heap_len = (proven_size_t)(proven_u32)cell + (back ? 0 : (proven_size_t)(cell >> 32));
+            }
+            swap_u64(&t->next_row, &u->cell);
+            t->nrows = back ? u->pos : u->pos + 1;
+            if (!back) row_comes(db, t, u->pos);
+            break;
+        case TDB_U_DELETE:
+            if (!back) row_leaves(db, t, u->pos);
+            tdb_bit_put(&t->dead, u->pos, !back);
+            if (back) row_comes(db, t, u->pos);
+            break;
+        case TDB_U_SET: {
+            proven_tdb_col_t *c = &tdb_cols(t)[u->col];
+            const proven_tdb_undo_t to = *u;
+            u->cell = tdb_words(&c->cells)[u->pos];
+            u->null = tdb_is_null(c, u->pos);
+            u->moved = is_moved(c, u->pos);
+            u->heap_len = c->heap_len;
+            change_cell(db, c, to.pos, to.cell, to.null);
+            c->heap_len = to.heap_len;
+            put_moved(c, to.pos, to.moved);
+            break;
+        }
+        case TDB_U_NEXT: swap_u64(&t->next_row, &u->cell); break;
+        case TDB_U_ADD_COLUMN: t->ncols = back ? t->ncols - 1 : t->ncols + 1; break;
+        default: break;
+    }
+}
+
+void proven_tdb_internal_swap(proven_tdb_t *db, bool back) {
+    proven_tdb_undo_t *u = (proven_tdb_undo_t *)(void *)db->undo.p;
+    for (proven_size_t i = 0; i < db->nundo; ++i) swap_one(db, &u[back ? db->nundo - 1 - i : i], back);
+}
+
 /* ---- keeping a transaction ----------------------------------------------------------------- */
 
 /* Close the gaps deleted rows left. In place: a row only moves to a lower position. */

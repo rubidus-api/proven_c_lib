@@ -3,6 +3,7 @@
  *
  *   head, 48 bytes: "PVTDBLOG", u32 version, u32 flags (1: PROVEN_TDB_RELAXED), u64 the first frame's
  *                   number, id[16] of the .tdb, u32 0, u32 crc of the 44 bytes before it
+ *   (a frame may hold several transactions of a server, tdb_server.c: they are kept together or not at all)
  *   each frame:     u32 "TDBF", u32 length of the records, u64 number, records, u32 crc
  *   each record:    u8 operation, u32 table, and by the operation what write_record writes
  *
@@ -92,7 +93,7 @@ proven_err_t proven_tdb_internal_record(proven_tdb_t *db, const proven_tdb_recor
     proven_tdb_pen_t w = { 0 };
     write_record(&w, r);
     /* Room is kept for the crc, so that keeping the transaction needs no memory. */
-    if (w.too_much || w.n > db->max_txn - (db->frame_len - TDB_FRAME_HEAD)) return PROVEN_ERR_LIMIT;
+    if (w.too_much || w.n > db->max_txn - (db->frame_len - db->txn_at)) return PROVEN_ERR_LIMIT;
     const proven_err_t e = proven_tdb_internal_reserve(db, &db->frame, db->frame_len + w.n + 4, false);
     if (!PROVEN_IS_OK(e)) return e;
     w = (proven_tdb_pen_t){ .p = db->frame.p + db->frame_len };
@@ -103,24 +104,21 @@ proven_err_t proven_tdb_internal_record(proven_tdb_t *db, const proven_tdb_recor
 
 /* ---- keeping a transaction ------------------------------------------------------------------ */
 
-proven_err_t proven_tdb_internal_log_commit(proven_tdb_t *db) {
+proven_err_t proven_tdb_internal_log_write(proven_tdb_t *db) {
     const proven_size_t n = db->frame_len;
     proven_byte_t *p = db->frame.p;
     proven_store_u32_le(p, FRAME_MAGIC);
     proven_store_u32_le(p + 4, (proven_u32)(n - TDB_FRAME_HEAD));
     proven_store_u64_le(p + 8, db->seq + 1);
     proven_store_u32_le(p + n, proven_crc32_update(id_crc(db), (proven_mem_view_t){ .ptr = p, .size = n }));
-    proven_err_t e = db->io->write(db->io_ctx, db->log, db->log_end, (proven_mem_view_t){ .ptr = p, .size = n + 4 });
-    if (PROVEN_IS_OK(e) && !db->log_relaxed) e = db->io->sync(db->io_ctx, db->log);
-    if (!PROVEN_IS_OK(e)) {
-        db->failure = e;
-        return PROVEN_ERR_IO;
-    }
+    return db->io->write(db->io_ctx, db->log, db->log_end, (proven_mem_view_t){ .ptr = p, .size = n + 4 });
+}
+
+void proven_tdb_internal_log_kept(proven_tdb_t *db) {
     ++db->seq;
-    db->log_end += n + 4;
+    db->log_end += db->frame_len + 4;
     db->frame_len = TDB_FRAME_HEAD;
     if (db->frame.cap > FRAME_KEEP) proven_tdb_internal_release(db, &db->frame);
-    return PROVEN_OK;
 }
 
 /* ---- a new log ------------------------------------------------------------------------------ */

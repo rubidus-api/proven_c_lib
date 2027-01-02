@@ -500,6 +500,42 @@ static proven_size_t heap_bytes(const proven_tdb_t *db) {
     return n;
 }
 
+/* Several transactions before one decision, and their changes hidden in between: as a server does it while the disk
+ * is at work. Hidden, the tables are as before all of them, and from inside as well; shown again, as after. */
+static unsigned g_hidden[2];
+static void hidden(work_t *w, proven_size_t bytes) {
+    static model_t start, now;
+    start = g_m;
+    for (unsigned k = 1 + below(3); k; --k) {
+        w->ops = 1 + below(below(6) ? 12 : 60);
+        w->answer = below(4) ? PROVEN_OK : PROVEN_ERR_CANCELLED;
+        g_before = g_m;
+        PROVEN_TEST_ASSERT(proven_tdb_internal_step(w->db, random_work, w) == w->answer, "a step gives the function's answer", "");
+        if (w->answer != PROVEN_OK) g_m = g_before;
+    }
+    now = g_m;
+    const proven_size_t after = heap_bytes(w->db);
+    for (unsigned k = 1 + below(2); k; --k) {
+        proven_tdb_internal_swap(w->db, true);
+        g_m = start;
+        PROVEN_TEST_ASSERT(heap_bytes(w->db) == bytes, "hidden, the heaps end where they did", "Inspect swap_one.");
+        check_inside(w->db);
+        PROVEN_TEST_ASSERT(PROVEN_IS_OK(proven_tdb_internal_look(w->db, look, NULL)), "a look at what was before", "");
+        proven_tdb_internal_swap(w->db, false);
+        g_m = now;
+        PROVEN_TEST_ASSERT(heap_bytes(w->db) == after, "shown again, they end where they did", "Inspect swap_one.");
+        check_inside(w->db);
+        PROVEN_TEST_ASSERT(PROVEN_IS_OK(proven_tdb_internal_look(w->db, look, NULL)), "a look at what is now", "");
+    }
+    const bool fails = below(4) == 0;
+    ++g_hidden[fails];
+    PROVEN_TEST_ASSERT(proven_tdb_internal_settle(w->db, fails ? PROVEN_ERR_NO_SPACE : PROVEN_OK) == (fails ? PROVEN_ERR_IO : PROVEN_OK), "settled", "");
+    if (!fails) return;
+    g_m = start;
+    PROVEN_TEST_ASSERT(w->db->failure == PROVEN_ERR_NO_SPACE && heap_bytes(w->db) == bytes, "undone together", "");
+    w->db->failure = PROVEN_OK;
+}
+
 static void against_the_model(unsigned txns, unsigned one_in) {
     memset(&g_m, 0, sizeof g_m);
     g_m.next_table = 1;
@@ -513,6 +549,12 @@ static void against_the_model(unsigned txns, unsigned one_in) {
         w.answer = below(4) ? PROVEN_OK : PROVEN_ERR_CANCELLED;
         g_before = g_m;
         const proven_size_t bytes = heap_bytes(w.db);
+        if (i % 3 == 2) {
+            hidden(&w, bytes);
+            check_inside(w.db);
+            PROVEN_TEST_ASSERT(PROVEN_IS_OK(proven_tdb_run(w.db, look, NULL, PROVEN_TDB_READ_KEPT)), "a look", "");
+            continue;
+        }
         PROVEN_TEST_ASSERT(proven_tdb_run(w.db, random_work, &w, PROVEN_TDB_WRITE) == w.answer, "run gives the function's answer", "");
         if (w.answer != PROVEN_OK) {
             g_m = g_before;

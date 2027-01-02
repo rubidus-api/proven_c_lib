@@ -164,6 +164,8 @@ struct proven_tdb {
     proven_err_t           failure, checkpoint_err;
     proven_tdb_mem_t       frame; /* the transaction's log frame as it grows, its head left open */
     proven_size_t          frame_len, record_end;
+    proven_size_t          txn_at;  /* where in the frame this transaction began: a server puts several in one */
+    bool                   pending; /* a frame is being synced: the changes of `undo` are neither kept nor undone yet */
     proven_tdb_mem_t       chunk; /* the .tdb passes through it */
 };
 
@@ -173,6 +175,7 @@ struct proven_tdb {
 [[nodiscard]] static inline bool tdb_mine(const proven_tdb_t *db) {
     return !atomic_load_explicit(&db->owner, memory_order_acquire) || proven_tdb_internal_is_owner(db);
 }
+[[nodiscard]] static inline bool tdb_mode_ok(proven_tdb_mode_t m) { return m == PROVEN_TDB_READ || m == PROVEN_TDB_WRITE || m == PROVEN_TDB_READ_KEPT; }
 [[nodiscard]] static inline bool tdb_live(const proven_tdb_txn_t *t) { return tdb_mine(t->db) && t->active; }
 
 static inline proven_u64 *tdb_words(const proven_tdb_mem_t *m) { return (proven_u64 *)(void *)m->p; }
@@ -212,6 +215,9 @@ void proven_tdb_internal_release(proven_tdb_t *db, proven_tdb_mem_t *m);
 void proven_tdb_internal_free_table(proven_tdb_t *db, proven_tdb_table_t *t);
 void proven_tdb_internal_undo_to(proven_tdb_t *db, proven_size_t mark);
 void proven_tdb_internal_commit(proven_tdb_t *db);
+/* `back`: the tables as they were before the changes of the undo list, which then holds the changes; else
+ * forth again. Needs no memory. In between nothing but reading may happen. */
+void proven_tdb_internal_swap(proven_tdb_t *db, bool back);
 [[nodiscard]] proven_tdb_table_t *proven_tdb_internal_table(const proven_tdb_t *db, proven_u32 id);
 /* A row's position, or false. */
 [[nodiscard]] bool proven_tdb_internal_position(const proven_tdb_table_t *t, proven_u64 row, proven_u32 *pos);
@@ -253,11 +259,17 @@ void proven_tdb_internal_out_seal(proven_tdb_out_t *o);                  /* writ
 
 /* tdb_log.c */
 [[nodiscard]] proven_err_t proven_tdb_internal_record(proven_tdb_t *db, const proven_tdb_record_t *r); /* before the change */
-[[nodiscard]] proven_err_t proven_tdb_internal_log_commit(proven_tdb_t *db);
+[[nodiscard]] proven_err_t proven_tdb_internal_log_write(proven_tdb_t *db); /* the frame, not synced */
+void proven_tdb_internal_log_kept(proven_tdb_t *db);                        /* and now it is as safe as it gets */
 [[nodiscard]] proven_err_t proven_tdb_internal_recover(proven_tdb_t *db, proven_tdb_open_info_t *info);
 [[nodiscard]] proven_err_t proven_tdb_internal_checkpoint(proven_tdb_t *db, bool force);
 
-/* tdb.c: open with other file calls */
+/* tdb.c: the parts of a transaction. A step is one function's changes, undone if it fails; several may
+ * follow one another before they are settled together: kept, or with an error all undone. */
+[[nodiscard]] proven_err_t proven_tdb_internal_step(proven_tdb_t *db, proven_tdb_fn_t fn, void *ctx);
+[[nodiscard]] proven_err_t proven_tdb_internal_look(proven_tdb_t *db, proven_tdb_fn_t fn, void *ctx);
+[[nodiscard]] proven_err_t proven_tdb_internal_settle(proven_tdb_t *db, proven_err_t written);
+/* open with other file calls */
 [[nodiscard]] proven_err_t proven_tdb_internal_open(proven_allocator_t alloc, const proven_tdb_io_t *io, void *io_ctx, proven_u8str_view_t path,
                                                     const proven_tdb_options_t *options, proven_tdb_open_info_t *info, proven_tdb_t **out);
 

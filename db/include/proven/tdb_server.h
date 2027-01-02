@@ -7,8 +7,8 @@
  * @brief One database for many threads: a thread that owns it and a queue of transactions (RFC-0074).
  *
  * proven_tdb_server_start gives a database (tdb.h) to a thread of its own. Any thread then hands it
- * transactions, which run there one at a time, in the order they came. A caller waits for the answer
- * (proven_tdb_server_run), or takes a ticket and asks later, or is called back.
+ * transactions, which run there one at a time, in the order they came; only a PROVEN_TDB_READ_KEPT may go
+ * ahead. A caller waits for the answer (proven_tdb_server_run), or takes a ticket and asks later, or is called back.
  *
  * - **A program with one thread does not need this**, nor one whose threads can hold a lock around
  *   proven_tdb_run. This is for a caller that must not wait for the disk (an event loop), and for one
@@ -20,6 +20,15 @@
  *   copied into `ctx`, with an allocator that both threads may call. A borrowed TEXT or BLOB is gone when the
  *   transaction ends. The database's own allocator is called by the server's thread alone: give it no other
  *   user while the server runs, or one that allows it (the heap's does).
+ * - **With PROVEN_TDB_FULL a transaction that writes waits for the disk.** Those that write and wait one right
+ *   behind another share one sync. If it fails, each of them is told PROVEN_ERR_IO and none is kept in the tables.
+ * - **A PROVEN_TDB_READ_KEPT does not wait for that sync.** It is answered meanwhile, from the tables as they are
+ *   on the disk, so it never shows what a loss of power could still undo. It sees every transaction that was
+ *   answered before it was handed in. It may miss one that was handed in before it and has no answer yet, the same
+ *   thread's too; a PROVEN_TDB_READ never does. It still waits for a `fn` that is running, while the log is folded
+ *   (`checkpoint_bytes`), and behind transactions of more than about 4000 changes.
+ * - **A second thread** does the syncs from the first PROVEN_TDB_READ_KEPT on. If the system gives none, these
+ *   reads wait like the others.
  * - **What was accepted is run**, also after proven_tdb_server_stop was called; only proven_tdb_cancel
  *   takes a request back, before it has begun.
  *
@@ -78,7 +87,7 @@ typedef struct {
     bool              wait;
     /** Optional: called on the server's thread once the transaction is kept or undone, with its answer; never
      *  for a request that was cancelled. It comes before the request counts as done, and it holds up the next one, so
-     *  it does little: proven_loop_post is what an event loop puts here. */
+     *  it does little, and does not use the database: proven_loop_post is what an event loop puts here. */
     void (*on_done)(void *ctx, proven_err_t answer);
 } proven_tdb_request_t;
 

@@ -15,7 +15,7 @@ static proven_err_t make(proven_allocator_t alloc, const proven_tdb_io_t *io, vo
     proven_result_mem_mut_t r = alloc.alloc_fn(alloc.ctx, sizeof(proven_tdb_t), alignof(proven_tdb_t));
     if (!PROVEN_IS_OK(r.err)) return r.err;
     proven_tdb_t *db = (proven_tdb_t *)(void *)r.value.ptr;
-    *db = (proven_tdb_t){ .alloc = alloc, .next_table = 1, .io = io, .io_ctx = io_ctx, .frame_len = TDB_FRAME_HEAD };
+    *db = (proven_tdb_t){ .alloc = alloc, .next_table = 1, .io = io, .io_ctx = io_ctx, .frame_len = TDB_FRAME_HEAD, .txn_at = TDB_FRAME_HEAD };
     const proven_u64 most = o && o->max_value_bytes ? o->max_value_bytes : TDB_DEFAULT_MAX_VALUE;
     db->max_value = most < 0xffffffffu ? (proven_size_t)most : 0xffffffffu; /* what a cell and a record can say */
     if (!proven_random_bytes(db->key, sizeof db->key)) {
@@ -133,7 +133,7 @@ proven_err_t proven_tdb_open(proven_allocator_t alloc, proven_u8str_view_t path,
 
 proven_err_t proven_tdb_close(proven_tdb_t *db) {
     if (!db) return PROVEN_OK;
-    if (!tdb_mine(db) || db->txn.active) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_mine(db) || db->txn.active || db->pending) return PROVEN_ERR_INVALID_STATE;
     const bool sync = db->log_open && db->log_relaxed && PROVEN_IS_OK(db->failure);
     const proven_err_t e = sync ? db->io->sync(db->io_ctx, db->log) : PROVEN_OK;
     destroy(db);
@@ -147,19 +147,46 @@ static void checkpoint_if_long(proven_tdb_t *db) {
     if (!PROVEN_IS_OK(e) && PROVEN_IS_OK(db->failure) && db->log_end / 2 > db->checkpoint_bytes) db->failure = e;
 }
 
-proven_err_t proven_tdb_run(proven_tdb_t *db, proven_tdb_fn_t fn, void *ctx, proven_tdb_mode_t mode) {
-    if (!db || !fn || (mode != PROVEN_TDB_READ && mode != PROVEN_TDB_WRITE)) return PROVEN_ERR_INVALID_ARG;
-    if (!tdb_mine(db) || db->txn.active || (mode == PROVEN_TDB_WRITE && !PROVEN_IS_OK(db->failure))) return PROVEN_ERR_INVALID_STATE;
+proven_err_t proven_tdb_internal_look(proven_tdb_t *db, proven_tdb_fn_t fn, void *ctx) {
     db->txn.active = true;
-    db->txn.write = mode == PROVEN_TDB_WRITE;
-    proven_err_t e = fn(&db->txn, ctx);
-    const bool changed = db->nundo != 0;
-    if (PROVEN_IS_OK(e) && changed && db->filed) e = proven_tdb_internal_log_commit(db);
-    if (!PROVEN_IS_OK(e)) proven_tdb_internal_undo_to(db, 0);
-    else if (changed) proven_tdb_internal_commit(db);
+    db->txn.write = false;
+    const proven_err_t e = fn(&db->txn, ctx);
     db->txn.active = false;
-    if (PROVEN_IS_OK(e) && changed && db->filed) checkpoint_if_long(db);
     return e;
+}
+
+proven_err_t proven_tdb_internal_step(proven_tdb_t *db, proven_tdb_fn_t fn, void *ctx) {
+    if (!PROVEN_IS_OK(db->failure)) return PROVEN_ERR_INVALID_STATE;
+    const proven_size_t mark = db->nundo;
+    db->txn_at = db->frame_len;
+    db->txn.active = db->txn.write = true;
+    const proven_err_t e = fn(&db->txn, ctx);
+    db->txn.active = false;
+    if (!PROVEN_IS_OK(e)) proven_tdb_internal_undo_to(db, mark);
+    return e;
+}
+
+proven_err_t proven_tdb_internal_settle(proven_tdb_t *db, proven_err_t written) {
+    if (!PROVEN_IS_OK(written)) {
+        db->failure = written;
+        proven_tdb_internal_undo_to(db, 0);
+        return PROVEN_ERR_IO;
+    }
+    if (db->filed) proven_tdb_internal_log_kept(db);
+    proven_tdb_internal_commit(db);
+    if (db->filed) checkpoint_if_long(db);
+    return PROVEN_OK;
+}
+
+proven_err_t proven_tdb_run(proven_tdb_t *db, proven_tdb_fn_t fn, void *ctx, proven_tdb_mode_t mode) {
+    if (!db || !fn || !tdb_mode_ok(mode)) return PROVEN_ERR_INVALID_ARG;
+    if (!tdb_mine(db) || db->txn.active || db->pending) return PROVEN_ERR_INVALID_STATE;
+    if (mode != PROVEN_TDB_WRITE) return proven_tdb_internal_look(db, fn, ctx);
+    proven_err_t e = proven_tdb_internal_step(db, fn, ctx);
+    if (!PROVEN_IS_OK(e) || !db->nundo) return e;
+    if (db->filed) e = proven_tdb_internal_log_write(db);
+    if (PROVEN_IS_OK(e) && db->filed && !db->log_relaxed) e = db->io->sync(db->io_ctx, db->log);
+    return proven_tdb_internal_settle(db, e);
 }
 
 /* ---- files, asked for ---------------------------------------------------------------------- */
@@ -174,13 +201,13 @@ proven_err_t proven_tdb_status(const proven_tdb_t *db, proven_tdb_status_t *s) {
 
 proven_err_t proven_tdb_checkpoint(proven_tdb_t *db) {
     if (!db) return PROVEN_ERR_INVALID_ARG;
-    if (!tdb_mine(db) || db->txn.active || !PROVEN_IS_OK(db->failure)) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_mine(db) || db->txn.active || db->pending || !PROVEN_IS_OK(db->failure)) return PROVEN_ERR_INVALID_STATE;
     return db->filed ? proven_tdb_internal_checkpoint(db, false) : PROVEN_OK;
 }
 
 proven_err_t proven_tdb_set_durability(proven_tdb_t *db, proven_tdb_durability_t durability) {
     if (!db || (durability != PROVEN_TDB_FULL && durability != PROVEN_TDB_RELAXED)) return PROVEN_ERR_INVALID_ARG;
-    if (!tdb_mine(db) || db->txn.active || !PROVEN_IS_OK(db->failure)) return PROVEN_ERR_INVALID_STATE;
+    if (!tdb_mine(db) || db->txn.active || db->pending || !PROVEN_IS_OK(db->failure)) return PROVEN_ERR_INVALID_STATE;
     const bool relaxed = durability == PROVEN_TDB_RELAXED, before = db->relaxed;
     if (!db->filed || (relaxed == before && relaxed == db->log_relaxed)) return PROVEN_OK;
     db->relaxed = relaxed;

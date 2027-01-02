@@ -101,7 +101,7 @@ typedef struct {
 /* ---- the database -------------------------------------------------------------------------- */
 
 typedef enum {
-    /** A kept transaction is on the disk (one sync each). */
+    /** A kept transaction is on the disk (one sync each; a server, tdb_server.h, may share one among several). */
     PROVEN_TDB_FULL = 0,
     /** A kept transaction is with the operating system: the end of the process does not lose it, the end
      *  of the system may lose the last ones since a checkpoint. What is left is still whole and in order. */
@@ -140,9 +140,9 @@ typedef struct {
 /** @brief What opening found and did. A server writes it to its own log. */
 typedef struct {
     bool       created;
-    proven_u64 replayed;        /**< transactions taken from the log */
+    proven_u64 replayed;        /**< writes taken from the log: transactions, those a server kept with one sync as one */
     proven_u64 truncated_bytes; /**< cut from the log's end: one write that did not finish, in most cases */
-    proven_u64 dropped;         /**< whole transactions among those bytes, past a gap (PROVEN_TDB_RELAXED, or
+    proven_u64 dropped;         /**< whole writes, counted as above, among those bytes, past a gap (PROVEN_TDB_RELAXED, or
                                      PROVEN_TDB_OPEN_TRUNCATE_AT_DAMAGE) */
     proven_u32 removed_temps;   /**< unfinished files of a checkpoint, removed */
 } proven_tdb_open_info_t;
@@ -170,7 +170,13 @@ typedef struct {
  */
 [[nodiscard]] proven_err_t proven_tdb_close(proven_tdb_t *db);
 
-typedef enum { PROVEN_TDB_READ = 0, PROVEN_TDB_WRITE = 1 } proven_tdb_mode_t;
+typedef enum {
+    PROVEN_TDB_READ = 0,
+    PROVEN_TDB_WRITE = 1,
+    /** A PROVEN_TDB_READ that sees what is kept by now. Given to a server (tdb_server.h) it does not wait for the
+     *  transactions handed in before it, nor for the disk; without one it is a PROVEN_TDB_READ. */
+    PROVEN_TDB_READ_KEPT = 2
+} proven_tdb_mode_t;
 
 /** @brief The work of one transaction. PROVEN_OK keeps it; any other code undoes it all. */
 typedef proven_err_t (*proven_tdb_fn_t)(proven_tdb_txn_t *t, void *ctx);
@@ -195,7 +201,8 @@ typedef proven_err_t (*proven_tdb_fn_t)(proven_tdb_txn_t *t, void *ctx);
 typedef struct {
     bool                    in_files;
     proven_tdb_durability_t durability;
-    proven_u64              kept;       /**< transactions kept since the database was made */
+    proven_u64              kept;       /**< writes to the log since the database was made: transactions, those a
+                                             server kept with one sync as one */
     proven_u64              log_bytes;  /**< how long the log is */
     proven_err_t            failure;    /**< not PROVEN_OK: why nothing can be written any more; open again */
     proven_err_t            checkpoint; /**< the last checkpoint's answer. One that failed is tried again later,

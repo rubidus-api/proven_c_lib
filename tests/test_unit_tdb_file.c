@@ -5,7 +5,7 @@
  * what was not, for bytes and for names. When its power goes, each 512-byte piece written since is
  * there, not there or half there, in any mix, and so is each name. Random transactions run on it;
  * the power goes, the process ends or a call fails at a random call, also in the middle of a
- * recovery; then the database is opened again. It must hold exactly the first k transactions, k
+ * recovery; then the database is opened again. So it is under a server with its second thread. It must hold exactly the first k transactions, k
  * no less than those that were answered PROVEN_OK. Then a log cut at every length, every bit of
  * both files turned, rubbish after the log, contents changed under right checksums, and on the
  * system's own files: a process killed while it writes, and opening twice. */
@@ -13,6 +13,7 @@
 #include "proven.h"
 #include "proven/proc.h"
 #include "proven/tdb.h"
+#include "proven/tdb_server.h"
 #include "proven/thread.h"
 #include "proven/time.h"
 #include "../db/src/proven_internal_tdb.h"
@@ -530,12 +531,44 @@ typedef struct {
     bool       made, relaxed;
 } bounds_t;
 
+/* As a server does it (tdb_server.c): up to four transactions in one frame, and while it is being synced the
+ * tables as they were. One number in the history for all of them. */
+static unsigned long g_batches, g_hidden;
+static proven_err_t together(proven_tdb_t *db, work_t *w, proven_u64 before) {
+    proven_err_t  e = PROVEN_OK, last = PROVEN_OK;
+    proven_u64    digest_now = 0, seen;
+    unsigned      fine = 0;
+    for (unsigned k = 1 + below(4); k; --k) {
+        const proven_err_t one = proven_tdb_internal_step(db, work, w);
+        TRUE(one == PROVEN_OK || one == PROVEN_ERR_CANCELLED || one == PROVEN_ERR_NOMEM);
+        if (PROVEN_IS_OK(one)) ++fine, digest_now = w->digest;
+        else last = one;
+    }
+    TRUE((db->nundo != 0) == (fine != 0));
+    if (!fine) return last;
+    w->digest = digest_now;
+    g_batches += fine > 1;
+    e = proven_tdb_internal_log_write(db);
+    if (PROVEN_IS_OK(e) && below(2)) {
+        ++g_hidden;
+        const proven_size_t n = db->nundo;
+        proven_tdb_internal_swap(db, true);
+        OK(proven_tdb_internal_look(db, digest, &seen));
+        TRUE(seen == before && db->nundo == n);
+        proven_tdb_internal_swap(db, false);
+        OK(proven_tdb_internal_look(db, digest, &seen));
+        TRUE(seen == digest_now);
+    }
+    if (PROVEN_IS_OK(e)) e = db->io->sync(db->io_ctx, db->log);
+    return proven_tdb_internal_settle(db, e);
+}
+
 static void transactions(proven_tdb_t *db, bounds_t *b, unsigned n) {
     proven_tdb_status_t s;
     for (; n; --n) {
         work_t w = { .number = (proven_u32)b->high + 1 };
         TRUE(b->high + 1 < HISTORY);
-        const proven_err_t e = proven_tdb_run(db, work, &w, PROVEN_TDB_WRITE);
+        const proven_err_t e = !b->relaxed && below(2) ? together(db, &w, g_hist[b->high]) : proven_tdb_run(db, work, &w, PROVEN_TDB_WRITE);
         OK(proven_tdb_status(db, &s));
         if (PROVEN_IS_OK(e)) {
             g_hist[++b->high] = w.digest;
@@ -701,6 +734,83 @@ static void each_call(void) {
     }
     printf("[PROVEN][TEST][INFO] a fixed life stopped at each of its %ld calls\n", calls);
     TRUE(calls > 80);
+}
+
+/* The same disk under a server (tdb_server.h), whose second thread does the syncs. It stops, or a call fails, while
+ * transactions and reads of what is kept are waiting. What any of them was told is there at the next opening. */
+#define HANDED 24
+static unsigned long g_behind, g_lost; /* reads during a sync; writes that were told of a failure */
+static proven_err_t slow_sync(void *x, proven_tdb_handle_t h) {
+    proven_time_sleep(1); /* the order is not left to it, only how often reads come in between */
+    return d_sync(x, h);
+}
+typedef struct { proven_u32 v; bool write, undone; } handed_t;
+static proven_err_t handed(proven_tdb_txn_t *t, void *ctx) {
+    handed_t *h = ctx;
+    if (h->write) {
+        OK(one_more(t, &h->v));
+        return h->undone ? PROVEN_ERR_CANCELLED : PROVEN_OK;
+    }
+    OK(proven_tdb_app_version(t, &h->v));
+    g_behind += t->db->pending;
+    proven_u64 n = 0;
+    if (h->v) OK(proven_tdb_count(t, 1, NULL, 0, &n));
+    TRUE(n == h->v); /* whole transactions, also while some are hidden */
+    return PROVEN_OK;
+}
+static void under_a_server(unsigned lives) {
+    proven_tdb_io_t slow = DISK;
+    slow.sync = slow_sync;
+    for (unsigned life = 0; life < lives; ++life) {
+        new_disk();
+        proven_u32 told = 0, most = 0; /* no fewer are there, no more */
+        for (unsigned epoch = 0; epoch < 3; ++epoch) {
+            const proven_tdb_options_t o = { .flags = PROVEN_TDB_OPEN_CREATE, .checkpoint_bytes = 300 + below(2000) };
+            proven_tdb_t *db;
+            handed_t     h[HANDED];
+            OK(open_disk(&o, NULL, &db));
+            const proven_tdb_table_t *t = proven_tdb_internal_table(db, 1);
+            TRUE(db->app_version >= told && db->app_version <= most && (t ? t->live : 0) == db->app_version);
+            most = told = db->app_version;
+            db->io = &slow;
+            /* The disk draws from the same numbers on the server's threads: here all is drawn before they start. */
+            proven_tdb_mode_t mode[HANDED];
+            for (unsigned i = 0; i < HANDED; ++i) {
+                const unsigned what = below(10);
+                h[i] = (handed_t){ .write = what < 5, .undone = what == 0 };
+                mode[i] = what < 5 ? PROVEN_TDB_WRITE : what < 9 ? PROVEN_TDB_READ_KEPT : PROVEN_TDB_READ;
+                most += h[i].write;
+            }
+            const unsigned way = below(4), cut = below(4);
+            if (way < 2) g_d.until_dead = below(40);
+            if (way == 2) g_d.until_fail = below(30);
+            proven_tdb_server_t *s;
+            proven_tdb_ticket_t *k[HANDED];
+            OK(proven_tdb_server_start(db, NULL, &s));
+            for (unsigned i = 0; i < HANDED; ++i) OK(proven_tdb_submit(s, &(proven_tdb_request_t){ .fn = handed, .ctx = &h[i], .mode = mode[i] }, &k[i]));
+            for (unsigned i = 0; i < HANDED; ++i) {
+                proven_err_t e = PROVEN_ERR_TIMEOUT;
+                OK(proven_tdb_wait(k[i], PROVEN_TDB_NO_DEADLINE, &e));
+                proven_tdb_ticket_release(k[i]);
+                if (PROVEN_IS_OK(e)) {
+                    if (h[i].v > told) told = h[i].v;
+                } else {
+                    TRUE(h[i].write && (e == PROVEN_ERR_IO || e == PROVEN_ERR_INVALID_STATE || (h[i].undone && e == PROVEN_ERR_CANCELLED)));
+                    g_lost += e == PROVEN_ERR_IO;
+                }
+            }
+            OK(proven_tdb_server_destroy(s));
+            TRUE(db->app_version >= told && !db->pending);
+            const bool stopped = g_d.dead || g_d.failed;
+            if (way != 3) g_d.dead = true; /* the process ends here */
+            TRUE(PROVEN_IS_OK(proven_tdb_close(db)) || stopped || g_d.dead);
+            if (way != 3 && cut < 3) power_cut(cut);
+            alive();
+            TRUE(g_live == 0);
+        }
+    }
+    printf("[PROVEN][TEST][INFO] under a server: %lu reads during a sync, %lu writes told of a failure\n", g_behind, g_lost);
+    TRUE(g_behind > lives / 4 && g_lost > lives / 4);
 }
 
 /* ---- damage --------------------------------------------------------------------------------- */
@@ -1359,9 +1469,12 @@ int main(int argc, char **argv) {
     PROVEN_TEST_SECTION("a disk that loses its power", "Random transactions, checkpoints and changes of durability; the power, the process or a call fails at any call.", "The bounds printed say how many transactions were found and how many had to be.");
     for (int i = 0; i < 900; ++i) a_life(14, i % 3 == 0);
     each_call();
+    under_a_server(400);
     new_disk();
     printf("[PROVEN][TEST][INFO] %lu transactions; %lu power cuts, %lu ends of the process, %lu failed calls\n", g_done, g_cuts, g_kills, g_fails);
     printf("[PROVEN][TEST][INFO] %lu replayed, %lu logs cut, %lu whole ones past a gap, %lu answers unknown, %lu states after a checkpoint\n", g_replayed, g_truncated, g_dropped, g_unknown, g_checkpoints);
+    printf("[PROVEN][TEST][INFO] %lu frames of several transactions, %lu times hidden\n", g_batches, g_hidden);
+    TRUE(g_batches > 300 && g_hidden > 300);
     TRUE(g_cuts > 1000 && g_kills > 500 && g_fails > 100 && g_truncated > 100 && g_dropped > 10 && g_unknown > 50 && g_checkpoints > 500);
 
     PROVEN_TEST_SECTION("damage", "The log at every length, one bit of every byte, rubbish, the wrong files, contents changed under right checksums.", "Inspect recover_from and proven_tdb_internal_snap_read.");

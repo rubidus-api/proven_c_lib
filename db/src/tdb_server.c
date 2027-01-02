@@ -3,11 +3,22 @@
  *
  * One mutex guards everything here but the database, which only the thread touches while the server runs.
  * Tickets are a fixed array: a request needs one from its acceptance until it is done and its ticket
- * was released, so submitting allocates nothing. */
+ * was released, so submitting allocates nothing.
+ *
+ * With PROVEN_TDB_FULL the transactions that write and wait one behind another are run one after another and put into one frame
+ * of the log, for one sync. Their answers wait for it. Once somebody has asked for PROVEN_TDB_READ_KEPT, a second
+ * thread does the sync, and meanwhile the first one answers such reads from the tables as they were
+ * before that frame: proven_tdb_internal_swap hides its changes. So there are two queues; of their
+ * first requests the older one is next. */
 
 #include "proven_internal_tdb.h"
 #include "proven/tdb_server.h"
 #include "proven/thread.h"
+
+/* A batch ends when its frame is this long or has this many changes. */
+#define BATCH_BYTES ((proven_size_t)1 << 20)
+/* Hiding changes takes about as long as making them did: with more than this, a read waits for the sync. */
+#define HIDE_MAX 4096u
 
 typedef enum { T_FREE, T_WAITING, T_RUNNING, T_DONE } state_t;
 
@@ -18,8 +29,12 @@ struct proven_tdb_ticket {
     proven_err_t          answer;
     state_t               state;
     bool                  held; /* the caller has it */
+    bool                  told_by_sync; /* its answer holds only if the batch's frame is kept */
+    proven_u64            number;       /* rises in the order of acceptance */
     proven_cond_t         done;
 };
+
+typedef struct { proven_tdb_ticket_t *first, *last; } queue_t;
 
 struct proven_tdb_server {
     proven_tdb_t        *db;
@@ -27,9 +42,17 @@ struct proven_tdb_server {
     proven_thread_t      thread;
     proven_mutex_t       m;
     proven_cond_t        work, room, stopped;
-    proven_tdb_ticket_t *first, *last, *free;
+    queue_t              queue, kept; /* kept: the PROVEN_TDB_READ_KEPT */
+    proven_tdb_ticket_t *free;
+    proven_u64           numbers;
     proven_size_t        count;
     bool                 stopping, joining, joined;
+    bool                 kept_asked; /* ever */
+    /* the second thread; made by the first, when it first needs it */
+    proven_thread_t      syncer;
+    proven_cond_t        sync_go;
+    bool                 has_syncer, syncing, sync_end;
+    proven_err_t         sync_answer;
     proven_tdb_ticket_t  tickets[];
 };
 
@@ -40,19 +63,21 @@ bool proven_tdb_internal_is_owner(const proven_tdb_t *db) {
     return atomic_load_explicit(&db->owner, memory_order_acquire) == (const void *)t_server;
 }
 
-static void enqueue(proven_tdb_server_t *s, proven_tdb_ticket_t *k) {
+static queue_t *queue_of(proven_tdb_server_t *s, const proven_tdb_ticket_t *k) { return k->req.mode == PROVEN_TDB_READ_KEPT ? &s->kept : &s->queue; }
+
+static void enqueue(queue_t *q, proven_tdb_ticket_t *k) {
     k->next = NULL;
-    k->prev = s->last;
-    if (s->last) s->last->next = k;
-    else s->first = k;
-    s->last = k;
+    k->prev = q->last;
+    if (q->last) q->last->next = k;
+    else q->first = k;
+    q->last = k;
 }
 
-static void dequeue(proven_tdb_server_t *s, proven_tdb_ticket_t *k) {
+static void dequeue(queue_t *q, proven_tdb_ticket_t *k) {
     if (k->prev) k->prev->next = k->next;
-    else s->first = k->next;
+    else q->first = k->next;
     if (k->next) k->next->prev = k->prev;
-    else s->last = k->prev;
+    else q->last = k->prev;
 }
 
 static void give_back(proven_tdb_server_t *s, proven_tdb_ticket_t *k) {
@@ -69,31 +94,140 @@ static void finish(proven_tdb_server_t *s, proven_tdb_ticket_t *k, proven_err_t 
     else give_back(s, k);
 }
 
-static void serve(void *ctx) {
+static void sync_thread(void *ctx) {
     proven_tdb_server_t *s = ctx;
-    t_server = s;
     proven_mutex_lock(&s->m);
     for (;;) {
-        proven_tdb_ticket_t *k = s->first;
-        if (!k) {
-            if (s->stopping) break;
-            proven_cond_wait(&s->work, &s->m);
-            continue;
-        }
-        dequeue(s, k);
-        k->state = T_RUNNING;
-        const proven_tdb_request_t r = k->req;
+        while (!s->syncing && !s->sync_end) proven_cond_wait(&s->sync_go, &s->m);
+        if (!s->syncing) break;
         proven_mutex_unlock(&s->m);
-        const proven_err_t answer = proven_tdb_run(s->db, r.fn, r.ctx, r.mode);
-        if (r.on_done) r.on_done(r.ctx, answer);
+        /* The database's thread leaves the log alone until `syncing` is false. */
+        const proven_err_t e = s->db->io->sync(s->db->io_ctx, s->db->log);
         proven_mutex_lock(&s->m);
-        finish(s, k, answer);
+        s->sync_answer = e;
+        s->syncing = false;
+        proven_cond_signal(&s->work);
     }
     proven_mutex_unlock(&s->m);
 }
 
+/* The functions from here to serve are called with the mutex, and give it up while they work. */
+
+static void answer_one(proven_tdb_server_t *s, proven_tdb_ticket_t *k, proven_err_t answer) {
+    const proven_tdb_request_t r = k->req;
+    if (r.on_done) {
+        proven_mutex_unlock(&s->m);
+        r.on_done(r.ctx, answer);
+        proven_mutex_lock(&s->m);
+    }
+    finish(s, k, answer);
+}
+
+static proven_tdb_ticket_t *begin(queue_t *q) {
+    proven_tdb_ticket_t *k = q->first;
+    dequeue(q, k);
+    k->state = T_RUNNING;
+    return k;
+}
+
+static void look(proven_tdb_server_t *s, queue_t *q) {
+    proven_tdb_ticket_t *k = begin(q);
+    proven_mutex_unlock(&s->m);
+    const proven_err_t answer = proven_tdb_internal_look(s->db, k->req.fn, k->req.ctx);
+    proven_mutex_lock(&s->m);
+    answer_one(s, k, answer);
+}
+
+/* The frame is written: sync it here, or there while the reads of what was kept go on. */
+static proven_err_t sync_frame(proven_tdb_server_t *s) {
+    proven_tdb_t *db = s->db;
+    if (s->kept_asked && !s->has_syncer) {
+        const proven_thread_options_t o = { .name = "proven_tdb_sync" };
+        s->has_syncer = PROVEN_IS_OK(proven_thread_create(&s->syncer, &o, sync_thread, s));
+    }
+    if (!s->kept_asked || !s->has_syncer || db->nundo > HIDE_MAX) {
+        proven_mutex_unlock(&s->m);
+        const proven_err_t e = db->io->sync(db->io_ctx, db->log);
+        proven_mutex_lock(&s->m);
+        return e;
+    }
+    bool hidden = false;
+    db->pending = true;
+    s->syncing = true;
+    proven_cond_signal(&s->sync_go);
+    while (s->syncing) {
+        if (!s->kept.first) {
+            proven_cond_wait(&s->work, &s->m);
+            continue;
+        }
+        if (!hidden) proven_tdb_internal_swap(db, true);
+        hidden = true;
+        look(s, &s->kept);
+    }
+    if (hidden) proven_tdb_internal_swap(db, false);
+    db->pending = false;
+    return s->sync_answer;
+}
+
+/* The first request and those right behind it that write as well, for one frame. */
+static void write_batch(proven_tdb_server_t *s) {
+    proven_tdb_t *db = s->db;
+    /* The last one may add a whole max_txn to the frame, which has a limit of its own. */
+    const bool several = db->max_txn <= TDB_MAX_FRAME - BATCH_BYTES;
+    queue_t batch = { 0 };
+    do {
+        proven_tdb_ticket_t *k = begin(&s->queue);
+        proven_mutex_unlock(&s->m);
+        k->answer = proven_tdb_internal_step(db, k->req.fn, k->req.ctx);
+        k->told_by_sync = db->nundo != 0; /* it changed something, or saw what one before it did */
+        proven_mutex_lock(&s->m);
+        enqueue(&batch, k);
+    } while (several && s->queue.first && s->queue.first->req.mode == PROVEN_TDB_WRITE && db->frame_len < BATCH_BYTES && db->nundo < HIDE_MAX);
+
+    proven_err_t e = PROVEN_OK;
+    if (db->nundo) {
+        proven_mutex_unlock(&s->m);
+        e = proven_tdb_internal_log_write(db);
+        proven_mutex_lock(&s->m);
+        if (PROVEN_IS_OK(e)) e = sync_frame(s);
+        proven_mutex_unlock(&s->m);
+        e = proven_tdb_internal_settle(db, e);
+        proven_mutex_lock(&s->m);
+    }
+    for (proven_tdb_ticket_t *k; (k = batch.first) != NULL;) {
+        dequeue(&batch, k);
+        answer_one(s, k, k->told_by_sync && !PROVEN_IS_OK(e) ? e : k->answer);
+    }
+}
+
+static void serve(void *ctx) {
+    proven_tdb_server_t *s = ctx;
+    proven_tdb_t *db = s->db;
+    t_server = s;
+    proven_mutex_lock(&s->m);
+    for (;;) {
+        proven_tdb_ticket_t *k = s->queue.first, *r = s->kept.first;
+        if (r && (!k || r->number < k->number)) look(s, &s->kept);
+        else if (k && k->req.mode != PROVEN_TDB_WRITE) look(s, &s->queue);
+        else if (k && db->filed && !db->log_relaxed) write_batch(s);
+        else if (k) {
+            (void)begin(&s->queue);
+            proven_mutex_unlock(&s->m);
+            const proven_err_t answer = proven_tdb_run(db, k->req.fn, k->req.ctx, PROVEN_TDB_WRITE);
+            proven_mutex_lock(&s->m);
+            answer_one(s, k, answer);
+        } else if (s->stopping) break;
+        else proven_cond_wait(&s->work, &s->m);
+    }
+    s->sync_end = true;
+    proven_cond_signal(&s->sync_go);
+    proven_mutex_unlock(&s->m);
+    if (s->has_syncer) (void)proven_thread_join(&s->syncer);
+}
+
 static void free_all(proven_tdb_server_t *s, proven_size_t conds, int made) {
     for (proven_size_t i = 0; i < conds; ++i) proven_cond_destroy(&s->tickets[i].done);
+    if (made > 4) proven_cond_destroy(&s->sync_go);
     if (made > 3) proven_cond_destroy(&s->stopped);
     if (made > 2) proven_cond_destroy(&s->room);
     if (made > 1) proven_cond_destroy(&s->work);
@@ -116,10 +250,10 @@ proven_err_t proven_tdb_server_start(proven_tdb_t *db, const proven_tdb_server_o
     int made = 0;
     proven_size_t conds = 0;
     proven_err_t e = proven_mutex_init(&s->m);
-    proven_cond_t *const own[] = { &s->work, &s->room, &s->stopped };
+    proven_cond_t *const own[] = { &s->work, &s->room, &s->stopped, &s->sync_go };
     for (int i = 0; PROVEN_IS_OK(e); ++i) {
         made++;
-        if (i == 3) break;
+        if (i == 4) break;
         e = proven_cond_init(own[i]);
     }
     for (; PROVEN_IS_OK(e) && conds < n; ++conds) {
@@ -166,13 +300,13 @@ proven_err_t proven_tdb_server_stop(proven_tdb_server_t *s) {
 proven_err_t proven_tdb_server_destroy(proven_tdb_server_t *s) {
     if (!s) return PROVEN_OK;
     const proven_err_t e = proven_tdb_server_stop(s);
-    if (PROVEN_IS_OK(e)) free_all(s, s->count, 4);
+    if (PROVEN_IS_OK(e)) free_all(s, s->count, 5);
     return e;
 }
 
 proven_err_t proven_tdb_submit(proven_tdb_server_t *s, const proven_tdb_request_t *r, proven_tdb_ticket_t **ticket) {
     if (ticket) *ticket = NULL;
-    if (!s || !r || !r->fn || (r->mode != PROVEN_TDB_READ && r->mode != PROVEN_TDB_WRITE)) return PROVEN_ERR_INVALID_ARG;
+    if (!s || !r || !r->fn || !tdb_mode_ok(r->mode)) return PROVEN_ERR_INVALID_ARG;
     if (t_server == s) return PROVEN_ERR_INVALID_STATE;
     proven_mutex_lock(&s->m);
     while (!s->stopping && !s->free && r->wait) proven_cond_wait(&s->room, &s->m);
@@ -185,7 +319,9 @@ proven_err_t proven_tdb_submit(proven_tdb_server_t *s, const proven_tdb_request_
         k->req = *r;
         k->state = T_WAITING;
         k->held = ticket != NULL;
-        enqueue(s, k);
+        k->number = ++s->numbers;
+        if (r->mode == PROVEN_TDB_READ_KEPT) s->kept_asked = true;
+        enqueue(queue_of(s, k), k);
         if (ticket) *ticket = k;
         proven_cond_signal(&s->work);
     }
@@ -223,7 +359,7 @@ proven_err_t proven_tdb_cancel(proven_tdb_ticket_t *k, proven_err_t *answer) {
     if (t_server == s) return PROVEN_ERR_INVALID_STATE;
     proven_mutex_lock(&s->m);
     if (k->state == T_WAITING) {
-        dequeue(s, k);
+        dequeue(queue_of(s, k), k);
         finish(s, k, PROVEN_ERR_CANCELLED);
     }
     while (k->state != T_DONE) proven_cond_wait(&k->done, &s->m);

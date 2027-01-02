@@ -18,6 +18,22 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.156.0] - 2027-01-03
+
+Reads of a proven_db server that do not wait for the disk, and several commits with one sync.
+
+### Added
+
+- proven_db: `PROVEN_TDB_READ_KEPT`, a read that a server (`tdb_server.h`) answers while the disk is at work, from the
+  tables as they are on the disk. It sees all that was answered before it was handed in. From the first one on the
+  server has a second thread, for the syncs. Manual chapter 20, section 7.
+
+### Changed
+
+- proven_db: with `PROVEN_TDB_FULL`, transactions that write and wait one right behind another in a server share one
+  sync, and `PROVEN_ERR_IO` if it fails. `kept` in `proven_tdb_status_t`, and `replayed` and `dropped` in
+  `proven_tdb_open_info_t`, count such a group as one. The files are as before.
+
 ## [0.155.0] - 2027-01-02
 
 One text put in the place of another within a proven_db column.
