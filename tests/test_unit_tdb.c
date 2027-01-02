@@ -810,6 +810,175 @@ static void moved_cells(void) {
     PROVEN_TEST_ASSERT(swept > 100 && rewritten > 5, "both ways were taken, and the heap was written again", "");
 }
 
+/* ---- replacing within texts ---- */
+
+/* The text with every `what` replaced, byte by byte; gives the number of places. */
+static unsigned plainly(const char *in, const char *what, const char *with, char *out) {
+    unsigned k = 0;
+    while (*in) {
+        if (strncmp(in, what, strlen(what)) == 0) {
+            memcpy(out, with, strlen(with));
+            out += strlen(with);
+            in += strlen(what);
+            ++k;
+        } else *out++ = *in++;
+    }
+    *out = 0;
+    return k;
+}
+
+typedef struct { proven_tdb_t *db; unsigned clashes, chains; } replacing_t;
+
+static bool holds_text(proven_tdb_txn_t *t, proven_u32 tab, proven_u64 row, const char *s) {
+    proven_tdb_value_t g;
+    OK(proven_tdb_get(t, tab, row, 0, &g));
+    return g.kind == PROVEN_TDB_TEXT && g.as.text.size == strlen(s) && (!*s || memcmp(g.as.text.ptr, s, strlen(s)) == 0);
+}
+
+static proven_err_t replace_rules(proven_tdb_txn_t *t, void *ctx) {
+    (void)ctx;
+    const proven_tdb_column_t d[] = { { PROVEN_LIT("s"), PROVEN_TDB_TEXT, PROVEN_TDB_NULLABLE }, { PROVEN_LIT("n"), PROVEN_TDB_I64, 0 }, { PROVEN_LIT("b"), PROVEN_TDB_BLOB, PROVEN_TDB_NULLABLE } };
+    proven_u32 tab;
+    OK(proven_tdb_create_table(t, PROVEN_LIT("r"), d, 3, &tab));
+    static const char *const IN[] = { "aaa", "xaay", "", "none", "aa", "ends aa" };
+    for (int i = 0; i < 6; ++i) OK(proven_tdb_insert(t, tab, (proven_tdb_value_t[]){ T(IN[i]), proven_tdb_i64(i) }, 2, NULL));
+    OK(proven_tdb_insert(t, tab, (proven_tdb_value_t[]){ proven_tdb_null(), proven_tdb_i64(6) }, 2, NULL));
+    proven_u64 n = 77;
+    const proven_u8str_view_t aa = PROVEN_LIT("aa"), b = PROVEN_LIT("b"), none = { 0 };
+    IS(proven_tdb_replace_text(t, tab, NULL, 0, 0, none, b, &n), PROVEN_ERR_INVALID_ARG);
+    IS(proven_tdb_replace_text(t, tab, NULL, 0, 1, aa, b, &n), PROVEN_ERR_INVALID_ARG);
+    IS(proven_tdb_replace_text(t, tab, NULL, 0, 2, aa, b, &n), PROVEN_ERR_INVALID_ARG);
+    IS(proven_tdb_replace_text(t, tab, NULL, 0, 3, aa, b, &n), PROVEN_ERR_INVALID_ARG);
+    IS(proven_tdb_replace_text(t, tab, NULL, 1, 0, aa, b, &n), PROVEN_ERR_INVALID_ARG);
+    IS(proven_tdb_replace_text(t, tab + 1, NULL, 0, 0, aa, b, &n), PROVEN_ERR_NOT_FOUND);
+    IS(proven_tdb_replace_text(t, tab, NULL, 0, 0, aa, PROVEN_LIT("\xff"), &n), PROVEN_ERR_INVALID_ENCODING);
+    IS(proven_tdb_replace_text(t, tab, NULL, 0, 0, PROVEN_LIT("\xff"), b, &n), PROVEN_ERR_INVALID_ENCODING);
+    PROVEN_TEST_ASSERT(n == 77, "a refused call leaves the count alone", "");
+    /* Row 2 would be too long (the limit is 10): row 1, done before it, is put back. */
+    IS(proven_tdb_replace_text(t, tab, NULL, 0, 0, aa, PROVEN_LIT("123456789"), &n), PROVEN_ERR_LIMIT);
+    PROVEN_TEST_ASSERT(holds_text(t, tab, 1, "aaa") && holds_text(t, tab, 2, "xaay"), "in all or in none", "");
+    /* As many conditions as there may be: none is left for the engine's own. */
+    proven_tdb_cond_t full[PROVEN_TDB_MAX_CONDS + 1];
+    for (unsigned i = 0; i <= PROVEN_TDB_MAX_CONDS; ++i) full[i] = (proven_tdb_cond_t){ .column = 1, .op = PROVEN_TDB_GE, .value = proven_tdb_i64(5) };
+    OK(proven_tdb_replace_text(t, tab, full, PROVEN_TDB_MAX_CONDS, 0, aa, none, &n));
+    PROVEN_TEST_ASSERT(n == 1 && holds_text(t, tab, 6, "ends ") && holds_text(t, tab, 5, "aa"), "only where the conditions hold", "");
+    IS(proven_tdb_replace_text(t, tab, full, PROVEN_TDB_MAX_CONDS + 1, 0, aa, b, &n), PROVEN_ERR_INVALID_ARG);
+    /* Both texts borrowed from the heap that the call itself moves. */
+    proven_tdb_value_t g, w;
+    OK(proven_tdb_get(t, tab, 5, 0, &g));
+    OK(proven_tdb_get(t, tab, 4, 0, &w));
+    OK(proven_tdb_replace_text(t, tab, NULL, 0, 0, g.as.text, w.as.text, &n));
+    PROVEN_TEST_ASSERT(n == 3 && holds_text(t, tab, 1, "nonea") && holds_text(t, tab, 2, "xnoney") && holds_text(t, tab, 3, "") && holds_text(t, tab, 5, "none"), "from the left, without overlap", "");
+    OK(proven_tdb_replace_text(t, tab, NULL, 0, 0, PROVEN_LIT("n"), PROVEN_LIT("nn"), NULL));
+    PROVEN_TEST_ASSERT(holds_text(t, tab, 4, "nnonne"), "what was put in is not searched again", "");
+    OK(proven_tdb_replace_text(t, tab, NULL, 0, 0, PROVEN_LIT("zz"), b, &n));
+    PROVEN_TEST_ASSERT(n == 0, "nowhere is no error", "");
+    return PROVEN_OK;
+}
+
+/* A unique column of short texts of two letters, so that new texts often equal others' old ones:
+ * EXISTS exactly when the end would hold two alike. */
+static proven_err_t replace_unique(proven_tdb_txn_t *t, void *ctx) {
+    replacing_t *x = (replacing_t *)ctx;
+    const proven_tdb_column_t d[] = { { PROVEN_LIT("s"), PROVEN_TDB_TEXT, PROVEN_TDB_UNIQUE }, { PROVEN_LIT("n"), PROVEN_TDB_I64, 0 } };
+    proven_u32 tab;
+    OK(proven_tdb_create_table(t, PROVEN_LIT("u"), d, 2, &tab));
+    char was[6][8], now[6][32], what[4], with[4];
+    unsigned rows = 0;
+    const unsigned nw = 1 + below(3), nt = below(4), least = below(3) ? 0 : below(5);
+    for (unsigned k = 0; k < nw; ++k) what[k] = (char)('a' + below(2));
+    for (unsigned k = 0; k < nt; ++k) with[k] = (char)('a' + below(2));
+    what[nw] = with[nt] = 0;
+    for (int i = 0; i < 6; ++i) {
+        const unsigned n = below(6);
+        for (unsigned k = 0; k < n; ++k) was[rows][k] = (char)('a' + below(2));
+        was[rows][n] = 0;
+        if (rows && below(2)) { /* what the row before it will be */
+            (void)plainly(was[rows - 1], what, with, now[rows]);
+            if (strlen(now[rows]) < sizeof was[rows]) strcpy(was[rows], now[rows]);
+        }
+        const proven_err_t e = proven_tdb_insert(t, tab, (proven_tdb_value_t[]){ T(was[rows]), proven_tdb_i64(rows) }, 2, NULL);
+        if (e == PROVEN_ERR_EXISTS) continue;
+        OK(e);
+        ++rows;
+    }
+    unsigned places = 0;
+    bool clash = false, chain = false;
+    for (unsigned r = 0; r < rows; ++r) {
+        if (r >= least) places += plainly(was[r], what, with, now[r]);
+        else strcpy(now[r], was[r]);
+    }
+    for (unsigned r = 0; r < rows; ++r)
+        for (unsigned s = 0; s < rows; ++s) {
+            clash |= r != s && strcmp(now[r], now[s]) == 0;
+            chain |= r < s && strcmp(now[r], was[s]) == 0;
+        }
+    proven_u64 n = 0;
+    const proven_tdb_cond_t c = { .column = 1, .op = PROVEN_TDB_GE, .value = proven_tdb_i64(least) };
+    const proven_err_t e = proven_tdb_replace_text(t, tab, &c, 1, 0, sv(what), sv(with), &n);
+    PROVEN_TEST_ASSERT(e == (clash ? PROVEN_ERR_EXISTS : PROVEN_OK) && (clash || n == places), "two alike only as the end has them", "Inspect proven_tdb_replace_text in db/src/tdb_store.c.");
+    for (unsigned r = 0; r < rows; ++r) {
+        PROVEN_TEST_ASSERT(holds_text(t, tab, r + 1, clash ? was[r] : now[r]), "every text as by hand", "");
+        proven_u64 row = 0;
+        OK(proven_tdb_find_one(t, tab, &(proven_tdb_cond_t){ .column = 0, .op = PROVEN_TDB_EQ, .value = T(clash ? was[r] : now[r]) }, 1, &row));
+        PROVEN_TEST_ASSERT(row == r + 1, "and its index finds it", "");
+    }
+    x->clashes += clash;
+    x->chains += chain && !clash;
+    return below(2) ? PROVEN_OK : PROVEN_ERR_CANCELLED;
+}
+
+/* Long texts, and both arguments borrowed from them: every buffer on the way grows and moves. */
+static proven_err_t replace_long(proven_tdb_txn_t *t, void *ctx) {
+    (void)ctx;
+    const proven_tdb_column_t d = { PROVEN_LIT("s"), PROVEN_TDB_TEXT, 0 };
+    proven_u32 tab;
+    OK(proven_tdb_create_table(t, PROVEN_LIT("l"), &d, 1, &tab));
+    static char in[2048], out[8192];
+    OK(proven_tdb_insert(t, tab, (proven_tdb_value_t[]){ T("needle") }, 1, NULL));
+    OK(proven_tdb_insert(t, tab, (proven_tdb_value_t[]){ T("something much longer") }, 1, NULL));
+    for (int i = 1; i <= 60; ++i) {
+        in[0] = 0;
+        for (int k = 0; k < i; ++k) strcat(in, k % 2 ? "a needle, " : "hay and hay; ");
+        OK(proven_tdb_insert(t, tab, (proven_tdb_value_t[]){ T(in) }, 1, NULL));
+    }
+    proven_tdb_value_t what, with;
+    proven_u64 n = 0, sum = 1;
+    OK(proven_tdb_get(t, tab, 1, 0, &what));
+    OK(proven_tdb_get(t, tab, 2, 0, &with));
+    OK(proven_tdb_replace_text(t, tab, NULL, 0, 0, what.as.text, with.as.text, &n));
+    for (int i = 1; i <= 60; ++i) {
+        in[0] = 0;
+        for (int k = 0; k < i; ++k) strcat(in, k % 2 ? "a needle, " : "hay and hay; ");
+        sum += plainly(in, "needle", "something much longer", out);
+        PROVEN_TEST_ASSERT(holds_text(t, tab, (proven_u64)i + 2, out), "a long text as by hand", "Inspect the stash in proven_tdb_replace_text.");
+    }
+    PROVEN_TEST_ASSERT(n == sum && holds_text(t, tab, 1, "something much longer"), "every place counted", "");
+    return PROVEN_OK;
+}
+
+static void replacing(void) {
+    const proven_tdb_options_t o = { .max_value_bytes = 10 };
+    replacing_t x = { 0 };
+    OK(proven_tdb_open_memory(counting(), &o, &x.db));
+    OK(proven_tdb_run(x.db, replace_rules, NULL, PROVEN_TDB_WRITE));
+    check_inside(x.db);
+    OK(proven_tdb_close(x.db));
+    OK(proven_tdb_open_memory(counting(), NULL, &x.db));
+    OK(proven_tdb_run(x.db, replace_long, NULL, PROVEN_TDB_WRITE));
+    check_inside(x.db);
+    OK(proven_tdb_close(x.db));
+    for (int i = 0; i < 4000; ++i) {
+        OK(proven_tdb_open_memory(counting(), NULL, &x.db));
+        const proven_err_t e = proven_tdb_run(x.db, replace_unique, &x, PROVEN_TDB_WRITE);
+        PROVEN_TEST_ASSERT(PROVEN_IS_OK(e) || e == PROVEN_ERR_CANCELLED, "kept or undone", "");
+        check_inside(x.db);
+        OK(proven_tdb_close(x.db));
+    }
+    PROVEN_TEST_INFO("{} replacements refused, {} that pass through a text another row still has", PROVEN_ARG(x.clashes), PROVEN_ARG(x.chains));
+    PROVEN_TEST_ASSERT(x.clashes > 100 && x.chains > 100, "both were met", "");
+}
+
 static void by_hand(void) {
     const long live = g_live;
     hand_t h = { 0 };
@@ -830,6 +999,7 @@ static void by_hand(void) {
     OK(proven_tdb_close(h.db));
     whole_heap();
     moved_cells();
+    replacing();
     PROVEN_TEST_ASSERT(g_live == live, "nothing left allocated", "");
 }
 
@@ -854,6 +1024,7 @@ static proven_err_t script(proven_tdb_txn_t *t, void *ctx) {
         PROVEN_TEST_ASSERT(rows.count == 3 && rows.ids[0] == 15 && rows.ids[2] == 25, "the third to fifth row of the greatest group", "Inspect take_best in db/src/tdb_query.c.");
         proven_tdb_rows_destroy(&rows);
     }
+    if (PROVEN_IS_OK(e)) e = proven_tdb_replace_text(t, tab, NULL, 0, 0, PROVEN_LIT("name"), PROVEN_LIT("a longer name, past what the heap had room for"), NULL);
     const proven_tdb_cond_t c = { .column = 1, .op = PROVEN_TDB_LE, .value = proven_tdb_i64(2) };
     if (PROVEN_IS_OK(e)) e = proven_tdb_update_where(t, tab, &c, 1, 1, proven_tdb_i64(9), NULL);
     if (PROVEN_IS_OK(e)) e = proven_tdb_delete_where(t, tab, &(proven_tdb_cond_t){ .column = 1, .op = PROVEN_TDB_EQ, .value = proven_tdb_i64(9) }, 1, NULL);

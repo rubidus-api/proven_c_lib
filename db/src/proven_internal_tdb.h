@@ -141,7 +141,7 @@ struct proven_tdb {
     proven_size_t      nundo;
     proven_tdb_mem_t          hits; /* proven_u32 positions: a search's answer, reused */
     proven_size_t      nhits;
-    proven_tdb_mem_t          stash; /* bytes of values that were borrowed from a heap about to move */
+    proven_tdb_mem_t          stash; /* bytes of values that were borrowed from a heap about to move; proven_tdb_replace_text's texts */
     proven_tdb_txn_t   txn;
     _Atomic(const void *) owner; /* the server whose thread alone may use this, or NULL (tdb_server.c) */
 
@@ -264,5 +264,7 @@ void proven_tdb_internal_out_seal(proven_tdb_out_t *o);                  /* writ
 /* tdb_query.c: the positions that meet the conditions, rising, into db->hits */
 [[nodiscard]] proven_err_t proven_tdb_internal_select(proven_tdb_t *db, const proven_tdb_table_t *t, const proven_tdb_cond_t *conds,
                                                       proven_size_t n);
+/* db->hits by the length and then the bytes of their cells in `c`, the least first or the greatest. */
+[[nodiscard]] proven_err_t proven_tdb_internal_hits_by_length(proven_tdb_t *db, const proven_tdb_col_t *c, bool greatest_first);
 
 #endif /* PROVEN_INTERNAL_TDB_H */

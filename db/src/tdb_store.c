@@ -632,6 +632,94 @@ proven_err_t proven_tdb_update_where(proven_tdb_txn_t *x, proven_u32 table, cons
     return PROVEN_OK;
 }
 
+/* Into `to`, if it is not NULL, the text with every `what` replaced; the number of places. */
+static proven_size_t replaced(proven_mem_view_t text, proven_u8str_view_t what, proven_u8str_view_t with, proven_byte_t *to) {
+    const proven_u8str_view_t in = { .ptr = text.ptr, .size = text.size };
+    proven_size_t places = 0, from = 0;
+    while (in.size - from >= what.size) {
+        const proven_size_t at = proven_u8str_view_find(in, from, what);
+        if (at == PROVEN_INDEX_NOT_FOUND) break;
+        if (to) {
+            if (at > from) proven_sys_mem_copy(to, in.ptr + from, at - from);
+            to += at - from;
+            if (with.size) proven_sys_mem_copy(to, with.ptr, with.size);
+            to += with.size;
+        }
+        from = at + what.size;
+        ++places;
+    }
+    if (to && in.size > from) proven_sys_mem_copy(to, in.ptr + from, in.size - from);
+    return places;
+}
+
+proven_err_t proven_tdb_replace_text(proven_tdb_txn_t *x, proven_u32 table, const proven_tdb_cond_t *conds, proven_size_t n,
+                                     proven_u32 column, proven_u8str_view_t what, proven_u8str_view_t with, proven_u64 *places) {
+    proven_tdb_table_t *t;
+    proven_err_t e = enter(x, true, table, &t);
+    if (!PROVEN_IS_OK(e)) return e;
+    if (column >= t->ncols || n > PROVEN_TDB_MAX_CONDS || (n && !conds)) return PROVEN_ERR_INVALID_ARG;
+    proven_tdb_t *db = x->db;
+    proven_tdb_col_t *c = &tdb_cols(t)[column];
+    if (c->kind != PROVEN_TDB_TEXT || !what.size || !what.ptr || (with.size && !with.ptr)) return PROVEN_ERR_INVALID_ARG;
+    if (!PROVEN_IS_OK(e = proven_tdb_internal_check_text((proven_mem_view_t){ .ptr = what.ptr, .size = what.size })) ||
+        !PROVEN_IS_OK(e = proven_tdb_internal_check_text((proven_mem_view_t){ .ptr = with.ptr, .size = with.size })))
+        return e;
+
+    /* First the rows that hold it, in one sweep; with no room for that condition they are sorted out below. */
+    proven_tdb_cond_t all[PROVEN_TDB_MAX_CONDS];
+    const bool room = n < PROVEN_TDB_MAX_CONDS;
+    if (room) {
+        all[0] = (proven_tdb_cond_t){ .column = column, .op = PROVEN_TDB_CONTAINS, .value = proven_tdb_text(what) };
+        for (proven_size_t i = 0; i < n; ++i) all[i + 1] = conds[i];
+    }
+    if (!PROVEN_IS_OK(e = proven_tdb_internal_select(db, t, room ? all : conds, n + room))) return e;
+
+    /* A replacement moves a text one way in the order of length, then bytes. Begun from the end they move to,
+     * none meets a text that is itself still to change: what EXISTS is left is so at the end as well. */
+    if (c->flags & PROVEN_TDB_UNIQUE) {
+        const bool up = with.size != what.size ? with.size > what.size
+                                               : proven_tdb_internal_compare((proven_mem_view_t){ .ptr = with.ptr, .size = with.size },
+                                                                             (proven_mem_view_t){ .ptr = what.ptr, .size = what.size }) > 0;
+        if (!PROVEN_IS_OK(e = proven_tdb_internal_hits_by_length(db, c, up))) return e;
+    }
+
+    /* The stash holds both texts, which may be borrowed from a heap that moves below, and then the new one. */
+    proven_size_t both;
+    if (PROVEN_CKD_ADD(&both, what.size, with.size)) return PROVEN_ERR_OVERFLOW;
+    if (!PROVEN_IS_OK(e = proven_tdb_internal_reserve(db, &db->stash, both, false))) return e;
+    proven_sys_mem_copy(db->stash.p, what.ptr, what.size);
+    if (with.size) proven_sys_mem_copy(db->stash.p + what.size, with.ptr, with.size);
+
+    const proven_size_t mark = db->nundo;
+    proven_u64 total = 0;
+    for (proven_size_t i = 0; i < db->nhits; ++i) {
+        const proven_u32 pos = ((const proven_u32 *)(void *)db->hits.p)[i];
+        if (tdb_is_null(c, pos)) continue;
+        const proven_mem_view_t old = tdb_cell_bytes(c, pos);
+        what.ptr = db->stash.p;
+        const proven_size_t k = replaced(old, what, with, NULL);
+        if (!k) continue;
+        proven_size_t put, size, need;
+        if (PROVEN_CKD_MUL(&put, k, with.size) || PROVEN_CKD_ADD(&size, old.size - k * what.size, put) || size > db->max_value) e = PROVEN_ERR_LIMIT;
+        else if (PROVEN_CKD_ADD(&need, both, size)) e = PROVEN_ERR_OVERFLOW;
+        else e = proven_tdb_internal_reserve(db, &db->stash, need, false);
+        if (PROVEN_IS_OK(e)) {
+            what.ptr = db->stash.p;
+            with.ptr = db->stash.p + what.size;
+            (void)replaced(old, what, with, db->stash.p + both);
+            const proven_tdb_value_t v = proven_tdb_text((proven_u8str_view_t){ .ptr = db->stash.p + both, .size = size });
+            e = set_at(db, t, pos, column, &v);
+        }
+        if (!PROVEN_IS_OK(e)) {
+            proven_tdb_internal_undo_to(db, mark);
+            return e;
+        }
+        total += k;
+    }
+    if (places) *places = total;
+    return PROVEN_OK;
+}
+
 proven_err_t proven_tdb_delete_where(proven_tdb_txn_t *x, proven_u32 table, const proven_tdb_cond_t *conds, proven_size_t n,
                                      proven_u64 *deleted) {
     proven_tdb_table_t *t;

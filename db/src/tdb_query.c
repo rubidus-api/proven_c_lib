@@ -265,6 +265,23 @@ proven_err_t proven_tdb_internal_select(proven_tdb_t *db, const proven_tdb_table
     return PROVEN_IS_OK(e) ? collect(&w, db, 0) : e;
 }
 
+typedef struct {
+    const proven_tdb_col_t *c;
+    bool                    greatest_first;
+} proven_tdb_by_length_t;
+
+static int by_length(const void *a, const void *b, void *ctx) {
+    const proven_tdb_by_length_t *o = (const proven_tdb_by_length_t *)ctx;
+    const proven_mem_view_t x = tdb_cell_bytes(o->c, *(const proven_u32 *)a), y = tdb_cell_bytes(o->c, *(const proven_u32 *)b);
+    const int r = x.size != y.size ? (x.size > y.size) - (x.size < y.size) : proven_tdb_internal_compare(x, y);
+    return o->greatest_first ? (r < 0) - (r > 0) : r;
+}
+
+proven_err_t proven_tdb_internal_hits_by_length(proven_tdb_t *db, const proven_tdb_col_t *c, bool greatest_first) {
+    proven_tdb_by_length_t o = { .c = c, .greatest_first = greatest_first };
+    return sort_hits(db, by_length, &o);
+}
+
 /* ---- the searches -------------------------------------------------------------------------- */
 
 static proven_err_t enter_read(const proven_tdb_txn_t *x, proven_u32 table, const proven_tdb_table_t **t) {

@@ -395,6 +395,23 @@ void proven_tdb_rows_destroy(proven_tdb_rows_t *rows);
 [[nodiscard]] proven_err_t proven_tdb_update_where(proven_tdb_txn_t *t, proven_u32 table, const proven_tdb_cond_t *conds,
                                                    proven_size_t n, proven_u32 column, proven_tdb_value_t value,
                                                    proven_u64 *matched);
+/**
+ * @brief Put `with` in the place of every `what` in one TEXT column, in every row that meets the
+ *        conditions; in all or, on an error, in none.
+ * @param what  Compared by its bytes, as PROVEN_TDB_CONTAINS does; empty is INVALID_ARG.
+ * @param with  May be empty: `what` is then taken out.
+ * @param places How many times `what` was replaced, over all rows; may be NULL.
+ * @return PROVEN_ERR_LIMIT when a row's new text would be longer than `max_value_bytes`, or the
+ *         changes more than `max_txn_bytes`; PROVEN_ERR_EXISTS when two rows of a unique column would
+ *         be equal once all is replaced (not when they are so only on the way).
+ *
+ * From the left, without overlap, and what was put in is not searched again: "aa" to "b" makes "ba" of
+ * "aaa". A NULL cell stays. To know the rows beforehand, or to go one place at a time, ask
+ * proven_tdb_find for PROVEN_TDB_CONTAINS in the same transaction (manual chapter 20).
+ */
+[[nodiscard]] proven_err_t proven_tdb_replace_text(proven_tdb_txn_t *t, proven_u32 table, const proven_tdb_cond_t *conds,
+                                                   proven_size_t n, proven_u32 column, proven_u8str_view_t what,
+                                                   proven_u8str_view_t with, proven_u64 *places);
 /** @brief Delete every row that meets the conditions. `deleted` may be NULL. */
 [[nodiscard]] proven_err_t proven_tdb_delete_where(proven_tdb_txn_t *t, proven_u32 table, const proven_tdb_cond_t *conds,
                                                    proven_size_t n, proven_u64 *deleted);

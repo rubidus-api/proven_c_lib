@@ -18,6 +18,16 @@ written; their tags still exist.
 
 ## [Unreleased]
 
+## [0.155.0] - 2027-01-02
+
+One text put in the place of another within a proven_db column.
+
+### Added
+
+- proven_db: `proven_tdb_replace_text` puts one text in the place of another within a TEXT column, in every row that
+  meets the conditions, in all or in none, and tells in how many places. A unique column refuses it only when two
+  rows would be equal at the end. Manual chapter 20, section 4.
+
 ## [0.154.1] - 2027-01-01
 
 A proven_db text search that stays fast after cells were changed.

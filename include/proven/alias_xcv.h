@@ -1916,6 +1916,7 @@
 #define xcv_tdb_open_info_t proven_tdb_open_info_t
 #define xcv_tdb_open_memory proven_tdb_open_memory
 #define xcv_tdb_options_t proven_tdb_options_t
+#define xcv_tdb_replace_text proven_tdb_replace_text
 #define xcv_tdb_request_t proven_tdb_request_t
 #define xcv_tdb_rows_destroy proven_tdb_rows_destroy
 #define xcv_tdb_rows_t proven_tdb_rows_t
